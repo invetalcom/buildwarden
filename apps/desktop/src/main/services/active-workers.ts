@@ -85,6 +85,12 @@ export class ActiveWorkers extends AppService<
     return attempt;
   }
 
+  /** Cancels the run's start that is still preparing, if any, so it launches no worker. Records nothing. */
+  cancelRunStart(runId: string): void {
+    const starting = this.runStarts.get(runId);
+    if (starting) starting.cancelled = true;
+  }
+
   /**
    * Stops a run's worker. With `includeStarting`, a start that is still preparing, and so has no
    * worker yet, is cancelled too: the worker host does not launch a worker for that attempt. A run
@@ -99,7 +105,7 @@ export class ActiveWorkers extends AppService<
     } else if (!options.includeStarting) {
       return;
     } else if (starting) {
-      starting.cancelled = true;
+      this.cancelRunStart(runId);
     } else if (!ACTIVE_RUN_STATUSES.has(this.db.getRun(runId).status)) {
       return;
     }

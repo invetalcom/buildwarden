@@ -264,6 +264,32 @@ describe("run turns", () => {
     expect(serviceOf(controller, "activeWorkers").runWorkers.has(run!.id)).toBe(false);
   });
 
+  it("launches no worker for a reviewer that validation stops while it is prepared", async () => {
+    const { db, controller, provider, model, runInput } = await setup();
+    const run = db.createRun({ ...runInput, kind: "council-review" });
+    const active = serviceOf(controller, "activeWorkers");
+    let releaseSkills!: () => void;
+    const skills = serviceOf(controller, "skills");
+    const prepare = skills.prepareSessionSkills.bind(skills);
+    vi.spyOn(skills, "prepareSessionSkills").mockImplementationOnce((...args) => new Promise((resolve, reject) => {
+      releaseSkills = () => { prepare(...args).then(resolve, reject); };
+    }));
+    const starting = (async () => {
+      using startAttempt = active.beginRunStart(run.id);
+      db.updateRunStatus(run.id, "preparing");
+      return await serviceOf(controller, "runWorkerHost").startWorker(db.getRun(run.id), provider, model, "", undefined, { startAttempt });
+    })();
+    await vi.waitFor(() => expect(releaseSkills).toBeTypeOf("function"));
+
+    const host = (serviceOf(controller, "council").getCouncilService() as unknown as { host: { stopChild: (id: string) => Promise<void> } }).host;
+    await host.stopChild(run.id);
+    releaseSkills();
+
+    await expect(starting).rejects.toThrow("Run cancelled by user.");
+    expect(db.getRun(run.id)).toMatchObject({ status: "cancelled", errorMessage: "Stopped by validation." });
+    expect(workers.instances).toHaveLength(0);
+  });
+
   it("launches only the follow-up sent after a stop, not the stopped first start", async () => {
     const { db, controller, project, request } = await setup();
     let releaseSkills!: () => void;

@@ -103,6 +103,8 @@ export class CouncilRunService extends AppService<
         await this.services.runTurns.followUpRunInternal(childRunId, prompt, { mode: "ask", modelId: child.modelId, yoloMode: false }, { source: "council" }, { background: true });
       },
       stopChild: async (childRunId) => {
+        // A reviewer still preparing has no worker to stop; its start must not launch one afterwards.
+        this.services.activeWorkers.cancelRunStart(childRunId);
         await this.services.processes.stopRunOwnedProcesses(childRunId);
         const child = this.db.getRun(childRunId);
         if (["queued", "preparing", "running"].includes(child.status)) this.db.updateRunStatus(childRunId, "cancelled", { errorMessage: "Stopped by validation." });
