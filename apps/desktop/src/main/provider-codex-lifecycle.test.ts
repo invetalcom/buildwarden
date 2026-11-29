@@ -19,17 +19,19 @@ async function createSession(options: {
   const stdout = new PassThrough();
   const stdin = new PassThrough();
   const methods: string[] = [];
+  const requests: Array<{ id?: number; method?: string; params?: Record<string, unknown> }> = [];
   const child = Object.assign(new EventEmitter(), {
     stdout, stdin, stderr: new PassThrough(), killed: true, kill: vi.fn(() => true),
   }) as unknown as ChildProcessWithoutNullStreams;
   stdin.on("data", (chunk) => {
-    const request = JSON.parse(String(chunk)) as { id?: number; method?: string };
+    const request = JSON.parse(String(chunk)) as typeof requests[number];
     if (!request.method || request.id === undefined) return;
     methods.push(request.method);
+    requests.push(request);
     if (request.method === options.hang) return;
     const response = request.method === "thread/read" && options.readResponse ? options.readResponse : options.failStart && request.method === "turn/start"
       ? { error: { message: "Cannot start turn" } }
-      : { result: { thread: { id: "thread" }, turn: { id: "turn" } } };
+      : { result: { thread: { id: "thread" }, turn: { id: methods.filter((method) => method === "turn/start").length > 1 ? "turn-2" : "turn" } } };
     stdout.write(`${JSON.stringify({ id: request.id, ...response })}\n`);
   });
   const session = new CodexAppServerSession(child, "thread", "C:\\repo", undefined, options.requestUserInput, vi.fn());
@@ -39,8 +41,106 @@ async function createSession(options: {
   const start = () => session.startTurn({ prompt: "Work", modelId: "gpt-5", mode: "code", signal: controller.signal });
   const notify = (method: string, params: unknown = {}) => stdout.write(`${JSON.stringify({ method, params })}\n`);
   const complete = () => notify("turn/completed", { threadId: "thread", turn: { id: "turn", status: "completed" } });
-  return { session, child, stdout, methods, controller, start, notify, complete };
+  return { session, child, stdout, methods, requests, controller, start, notify, complete };
 }
+
+const asyncQuestionItem = {
+  type: "agentMessage", id: "async-questions", delivery: "async", phase: "final_answer", text: "Choose your preferences",
+  questions: ["Format?", "Version?", "Depth?", "Samples?"].map((title) => ({ title, options: ["First", "Second", "Third"] })),
+};
+
+describe("Codex asynchronous questions", () => {
+  it("keeps the synchronous requestUserInput RPC working without starting another turn", async () => {
+    const requestUserInput = vi.fn(async () => ({ format: "Markdown" }));
+    const { start, stdout, child, complete, methods } = await createSession({ requestUserInput });
+    const outgoing = vi.fn();
+    child.stdin.on("data", (chunk) => outgoing(JSON.parse(String(chunk))));
+    const turn = start();
+    await vi.advanceTimersByTimeAsync(0);
+    stdout.write(`${JSON.stringify({ id: 10, method: "item/tool/requestUserInput", params: { questions: [{
+      id: "format", header: "Format", question: "Which format?", options: [{ label: "Markdown", description: "Repository-ready" }],
+    }] } })}\n`);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(requestUserInput).toHaveBeenCalledWith(expect.objectContaining({ questions: [expect.objectContaining({
+      id: "format", options: [{ label: "Markdown", description: "Repository-ready" }],
+    })] }));
+    expect(outgoing).toHaveBeenCalledWith({ id: 10, result: { answers: { format: { answers: ["Markdown"] } } } });
+    complete();
+    await turn;
+    expect(methods.filter((method) => method === "turn/start")).toHaveLength(1);
+  });
+
+  it.each([false, true])("waits for four selectable answers and continues the same thread (snapshot only: %s)", async (snapshotOnly) => {
+    let answer!: (value: RunUserInputAnswers) => void;
+    const requestUserInput = vi.fn(() => new Promise<RunUserInputAnswers>((resolve) => { answer = resolve; }));
+    const { start, notify, methods, requests } = await createSession({ requestUserInput });
+    const finished = vi.fn();
+    const turn = start().then(finished);
+    await vi.advanceTimersByTimeAsync(0);
+    if (!snapshotOnly) {
+      notify("item/started", { threadId: "thread", item: asyncQuestionItem });
+      notify("item/completed", { threadId: "thread", item: asyncQuestionItem });
+    }
+    notify("turn/completed", { threadId: "thread", turn: { id: "turn", status: "completed", items: [asyncQuestionItem] } });
+    await vi.advanceTimersByTimeAsync(90 * MINUTE);
+    expect(finished).not.toHaveBeenCalled();
+    expect(methods).not.toContain("thread/read");
+    expect(requestUserInput).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      requestId: "async-questions", questions: asyncQuestionItem.questions.map((question, index) => ({
+        id: `question_${index + 1}`, header: `Question ${index + 1}`, question: question.title,
+        options: question.options.map((label) => ({ label })), multiSelect: false, allowCustomAnswer: true,
+      })),
+    }));
+    answer({ question_1: "First", question_2: "Second", question_3: "Third", question_4: "Custom answer" });
+    await vi.advanceTimersByTimeAsync(0);
+    const starts = requests.filter((request) => request.method === "turn/start");
+    expect(starts).toHaveLength(2);
+    expect(starts[1]?.params).toMatchObject({ threadId: "thread", model: "gpt-5", input: [expect.objectContaining({
+      type: "text", text: expect.stringContaining('"question":"Format?","answer":"First"'),
+    })] });
+    expect(JSON.stringify(starts[1])).toContain("Custom answer");
+    notify("turn/completed", { threadId: "thread", turn: { id: "turn", status: "completed", items: [asyncQuestionItem] } });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(finished).not.toHaveBeenCalled();
+    notify("item/completed", { threadId: "thread", item: { type: "agentMessage", id: "result", phase: "final_answer", text: "Used your choices." } });
+    notify("turn/completed", { threadId: "thread", turn: { id: "turn-2", status: "completed" } });
+    await turn;
+    expect(finished).toHaveBeenCalledWith(expect.objectContaining({ summary: "Used your choices." }));
+    expect(requestUserInput).toHaveBeenCalledOnce();
+  });
+
+  it.each(["cancel", "disconnect", "stop"])("rejects a waiting async question on %s without continuing", async (action) => {
+    let answer!: (value: RunUserInputAnswers) => void;
+    const requestUserInput = vi.fn(() => new Promise<RunUserInputAnswers>((resolve) => { answer = resolve; }));
+    const { start, notify, complete, controller, child, session, methods } = await createSession({ requestUserInput });
+    const result = expect(start()).rejects.toThrow(/abort|exited early|stopped/i);
+    await vi.advanceTimersByTimeAsync(0);
+    notify("item/completed", { threadId: "thread", item: asyncQuestionItem });
+    complete();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(requestUserInput).toHaveBeenCalledOnce();
+    if (action === "cancel") controller.abort();
+    else if (action === "stop") void session.stop();
+    else child.emit("exit", 1, null);
+    await result;
+    answer({ question_1: "Late answer" });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(methods.filter((method) => method === "turn/start")).toHaveLength(1);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("does not treat a subagent's asynchronous questions as the parent's", async () => {
+    const requestUserInput = vi.fn();
+    const { start, notify, complete } = await createSession({ requestUserInput });
+    const turn = start();
+    await vi.advanceTimersByTimeAsync(0);
+    notify("item/completed", { threadId: "child", item: asyncQuestionItem });
+    notify("turn/completed", { threadId: "child", turn: { status: "completed", items: [asyncQuestionItem] } });
+    complete();
+    await turn;
+    expect(requestUserInput).not.toHaveBeenCalled();
+  });
+});
 
 describe("Codex turn lifecycle", () => {
   it.each([

@@ -52,6 +52,7 @@ import {
 import { createDevLogger } from "./dev-logger";
 import { requestCodexApproval } from "./approvals";
 import { spawnCodexProcess, terminateCodexProcess } from "./process-scope";
+import { answerCodexAsyncQuestion } from "./async-user-input";
 
 const CODEX_DEFAULT_MODEL = getCodexCliRecommendedModelIds()[0] ?? "gpt-5.3-codex";
 const INITIALIZE_TIMEOUT_MS = 20_000;
@@ -140,6 +141,19 @@ type TurnExecutionResult = {
   summary: string;
   threadId: string;
   usage: RunTokenUsage;
+};
+
+type CodexTurnInput = {
+  prompt: string;
+  attachments?: ChatAttachmentPayload[];
+  modelId: string;
+  mode: RunExecutionRequest["mode"];
+  repoContext?: string;
+  isChat?: boolean;
+  nativeCommand?: boolean;
+  modelConfig?: Record<string, unknown>;
+  providerOptions?: ProviderExecutionOptions;
+  signal: AbortSignal;
 };
 
 const readProviderSessionCursorId = (value: RunExecutionRequest["providerSessionRuntime"] | undefined | null): string | null => {
@@ -262,6 +276,7 @@ const normalizeUserInputQuestions = (value: unknown, fallbackPrompt: string): Ru
         asString(questionRecord.question)?.trim() ??
         asString(questionRecord.prompt)?.trim() ??
         asString(questionRecord.message)?.trim() ??
+        asString(questionRecord.title)?.trim() ??
         (typeof candidate === "string" ? candidate.trim() : "") ??
         (index === 0 ? fallbackPrompt.trim() : "");
       if (!question) {
@@ -1408,6 +1423,8 @@ export class CodexAppServerSession {
   private readonly itemOutputs = new Map<string, string>();
   private readonly itemPhases = new Map<string, string>();
   private readonly agentMessages = new Map<string, string>();
+  private readonly asyncQuestions = new Map<string, RunUserInputRequest>();
+  private readonly lifetime = new AbortController();
   private readonly reasoningMessages = new Map<string, string>();
   private readonly planMessages = new Map<string, string>();
   private readonly commandExecutions = new Map<string, CommandExecutionContext>();
@@ -1542,6 +1559,7 @@ export class CodexAppServerSession {
 
   private failPendingRequests(error: Error): void {
     this.transportError = error;
+    this.lifetime.abort(error);
     clearTimeout(this.turnIdleTimer);
     for (const pending of this.pending.values()) {
       clearTimeout(pending.timeout);
@@ -1667,22 +1685,38 @@ export class CodexAppServerSession {
     ])) } };
   }
 
-  async startTurn(input: {
-    prompt: string;
-    attachments?: ChatAttachmentPayload[];
-    modelId: string;
-    mode: RunExecutionRequest["mode"];
-    repoContext?: string;
-    isChat?: boolean;
-    nativeCommand?: boolean;
-    modelConfig?: Record<string, unknown>;
-    providerOptions?: ProviderExecutionOptions;
-    signal: AbortSignal;
-  }): Promise<TurnExecutionResult> {
+  async startTurn(input: CodexTurnInput): Promise<TurnExecutionResult> {
+    let nextInput = input;
+    for (;;) {
+      this.asyncQuestions.clear();
+      const result = await this.startNativeTurn(nextInput);
+      if (!this.requestUserInput || this.asyncQuestions.size === 0) return result;
+      // Async question messages finish their native turn. Keep the worker alive while
+      // the user chooses, then continue the same thread with those answers.
+      const answers: string[] = [];
+      const signal = AbortSignal.any([input.signal, this.lifetime.signal]);
+      for (const request of this.asyncQuestions.values()) {
+        answers.push(await answerCodexAsyncQuestion(request, this.requestUserInput, signal));
+      }
+      signal.throwIfAborted();
+      this.assistantText = "";
+      nextInput = {
+        ...input,
+        prompt: `Answers to your questions:\n${answers.join("\n")}\nContinue using these answers.`,
+        repoContext: undefined,
+        attachments: undefined,
+        nativeCommand: false,
+      };
+    }
+  }
+
+  private async startNativeTurn(input: CodexTurnInput): Promise<TurnExecutionResult> {
     if (!this.threadId) {
       throw new Error("Codex session was not initialized.");
     }
     if (input.signal.aborted) throw new Error("Run cancelled.");
+    this.lifetime.signal.throwIfAborted();
+    this.turnId = null;
 
     const turnCompletion = new Promise<TurnExecutionResult>((resolve, reject) => {
       const abortListener = () => {
@@ -1984,6 +2018,12 @@ export class CodexAppServerSession {
 
   private handleTurnCompleted(params: Record<string, unknown> | undefined): void {
     const turn = asRecord(params?.turn);
+    if (this.turnId && asString(turn?.id) && turn?.id !== this.turnId) return;
+    // Also recover questions when only the terminal turn snapshot was delivered.
+    for (const item of asArray(turn?.items) ?? []) {
+      const record = asRecord(item);
+      if (record?.type === "agentMessage") this.captureAsyncQuestions(record, asString(record.id));
+    }
     const errorMessage = asString(asRecord(turn?.error)?.message);
     // turn/completed carries no usage on current Codex builds; overwriting here would
     // discard the cached/reasoning breakdown collected from thread/tokenUsage/updated.
@@ -2162,6 +2202,7 @@ export class CodexAppServerSession {
     itemId: string | undefined,
   ): void {
     if (!itemId) return;
+    if (method === "item/completed" && this.captureAsyncQuestions(item, itemId)) return;
     const phase = asString(item.phase);
     if (phase) this.itemPhases.set(itemId, phase);
     if (method !== "item/completed" || phase !== "final_answer") return;
@@ -2169,6 +2210,19 @@ export class CodexAppServerSession {
     if (!text) return;
     if (this.activeSubagentId) this.emitSubagentUpdate(this.activeSubagentId, { summary: text });
     else this.assistantText = text;
+  }
+
+  private captureAsyncQuestions(item: Record<string, unknown>, itemId: string | undefined): boolean {
+    if (!itemId || this.activeSubagentId || !this.requestUserInput || item.delivery !== "async" || !asArray(item.questions)?.length) return false;
+    this.asyncQuestions.set(itemId, {
+      requestId: itemId,
+      title: "Codex question",
+      questions: normalizeUserInputQuestions(item, "Codex requested user input.").map((question, index) => ({
+        ...question, id: `question_${index + 1}`, allowCustomAnswer: true,
+      })),
+      metadata: { provider: "codex-cli", source: "codex-async-question", itemId },
+    });
+    return true;
   }
 
   private handleSubagentActivityItem(item: Record<string, unknown>): void {
