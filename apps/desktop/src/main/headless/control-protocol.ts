@@ -144,7 +144,7 @@ interface HostControlApi {
   backupRestore: { input: { filePath: string; password: string }; output: { createdAt: string } };
 }
 
-type HostControlMethod = keyof HostControlApi;
+export type HostControlMethod = keyof HostControlApi;
 
 export type HostControlHandlers = {
   [Method in HostControlMethod]: (input: HostControlApi[Method]["input"]) => Promise<HostControlApi[Method]["output"]>;

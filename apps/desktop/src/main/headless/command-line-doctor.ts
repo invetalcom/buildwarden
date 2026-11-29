@@ -41,7 +41,8 @@ export const runDoctor: Command = async (args, io) => {
   } catch (error) {
     checks.push({
       level: "fail", name: "Host",
-      detail: error instanceof HostNotRunningError ? "not running; start it with: buildwarden serve" : String(error),
+      detail: error instanceof HostNotRunningError ? "not running; start it with: buildwarden serve"
+        : error instanceof Error ? error.message : String(error),
     });
   }
 

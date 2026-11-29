@@ -114,6 +114,7 @@ The Linux desktop app uses the same key file when no keyring is available. Secre
 ## Troubleshooting
 
 - `service install` restarts the service without asking the running host first, so it also recovers one that hangs. It succeeds only when the service itself answers; a host that was started in another way has to be stopped first.
+- A quick command, such as `status`, `doctor`, the lists or `stop`, gives up after 30 seconds when the host does not answer. Commands that take long, like `backup` or `cli update`, wait for it.
 - `service install` reports that the host did not start, or `serve` exits: see `journalctl --user -u <service name>` and the log folder. A port given with `--port` that is already in use is fatal; without `--port` the host takes the next free one and `buildwarden remote` shows it.
 - `No usable sandbox` or a `chrome-sandbox` message: install the `.deb` package. With the archive, run `sudo chown root chrome-sandbox && sudo chmod 4755 chrome-sandbox` in its folder.
 - To use a display server anyway, such as Xvfb, pass `--ozone-platform=x11` before `serve`.
