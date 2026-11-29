@@ -192,8 +192,9 @@ it("keeps one Validate button while the pull request control comes and goes", as
 });
 
 it("adds Cite to the existing selection menu without changing notes or task actions", async () => {
-  const height = vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(600);
-  const width = vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(900);
+  // The timeline virtualizer measures its scroll element with clientHeight/clientWidth.
+  const height = vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(600);
+  const width = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(900);
   const page = await mountDraftPage({ showActivity: true });
   try {
     const content = page.container.querySelector<HTMLElement>('[data-response-content-id="answer"]')!;
