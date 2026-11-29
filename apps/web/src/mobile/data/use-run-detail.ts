@@ -125,10 +125,11 @@ export const useRunDetail = (client: BuildWardenClient, runId: string | null): R
     }
   }, [client, detailRef, historyLoading, load, runId]);
 
-  // `load` changes with the run and the client. The generation advances during the commit: a
-  // passive effect may run after a pending earlier-history response has already continued.
+  // `load` changes with the run and the client. Requests for the previous one are dropped during the
+  // commit: a passive effect may run after a pending response has already continued.
   useLayoutEffect(() => {
     historyRequestRef.current += 1;
+    loadRequestRef.current += 1;
   }, [load]);
 
   useEffect(() => {

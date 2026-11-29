@@ -72,10 +72,11 @@ export const useChatDetail = (client: BuildWardenClient, chatId: string | null):
     }
   }, [client, chatId]);
 
-  // `load` changes with the chat and the client. The generation advances during the commit: a
-  // passive effect may run after a pending earlier-history response has already continued.
+  // `load` changes with the chat and the client. Requests for the previous one are dropped during the
+  // commit: a passive effect may run after a pending response has already continued.
   useLayoutEffect(() => {
     historyRequestRef.current += 1;
+    requestRef.current += 1;
   }, [load]);
 
   useEffect(() => {
