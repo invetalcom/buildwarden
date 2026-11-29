@@ -2106,7 +2106,7 @@ export class AiSdkHarnessAdapter implements HarnessAdapter {
     if (this.requestUserInput && (!isChat || chatToolsSupported)) {
       const requestInput = this.requestUserInput;
       tools.request_user_input = tool({
-        description: "Ask the user one to three questions with clickable choices or a free-text answer. Wait for their answers before continuing.",
+        description: "Ask the user one to four questions with clickable choices or a free-text answer. Wait for their answers before continuing.",
         inputSchema: jsonSchema<{ questions: RunUserInputRequest["questions"] }>(USER_INPUT_TOOL_SCHEMA),
         execute: async ({ questions }) => {
           signal.throwIfAborted();

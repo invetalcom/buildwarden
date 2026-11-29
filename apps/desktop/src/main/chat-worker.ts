@@ -4,13 +4,13 @@ import type {
   ChatAttachmentPayload,
   HarnessAdapter,
   HarnessRunChunk,
-  HarnessToolContext,
   RunExecutionRequest,
   RunUserInputAnswers,
   RunUserInputRequest,
 } from "@buildwarden/shared";
 import { randomUUID } from "node:crypto";
-import { isSteerOutcomeUnknownError, parseUserInputQuestions, USER_INPUT_TOOL_SCHEMA } from "@buildwarden/shared";
+import { isSteerOutcomeUnknownError } from "@buildwarden/shared";
+import { createUserInputToolContext } from "./user-input-tool";
 import { createHarnessAdapter } from "./harness-adapters";
 import { logError, logInfo } from "./logger";
 import { createResponseImageEmbedder } from "./response-images";
@@ -93,15 +93,7 @@ const requestUserInput = async (request: RunUserInputRequest): Promise<RunUserIn
 
 const postChunk = (chunk: HarnessRunChunk) => chunks.post(chunk);
 
-const chatToolContext: HarnessToolContext = {
-  tools: [{ name: "buildwarden_ask_user", description: "Ask one to three questions with clickable choices or free text, and wait for the user's answers.", inputSchema: USER_INPUT_TOOL_SCHEMA }],
-  executeTool: async (call) => {
-    if (call.name !== "buildwarden_ask_user") throw new Error("This tool is not available in chat.");
-    const questions = parseUserInputQuestions(call.arguments.questions);
-    const answers = await requestUserInput({ questions, title: "Question" });
-    return { toolCallId: call.id, name: call.name, ok: true, content: JSON.stringify({ answers }) };
-  },
-};
+const chatToolContext = createUserInputToolContext(requestUserInput);
 
 const run = async () => {
   try {

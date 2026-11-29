@@ -32,6 +32,7 @@ import { VISUAL_REPLY_TOOL } from "./visual-reply-tool";
 import { createSkillRuntime, SKILL_TOOL_NAMES } from "./skill-runtime";
 import { bridgeProjectMcpServers } from "./bridged-mcp-tools";
 import { reportWorkerSpawnedProcesses } from "./worker-process-reporting";
+import { createUserInputToolContext } from "./user-input-tool";
 
 interface WorkerInput {
   request: RunExecutionRequest;
@@ -257,12 +258,14 @@ const run = async () => {
       { yoloMode: request.yoloMode === true },
     );
     const skillRuntime = await createSkillRuntime(request.skills, postChunk);
+    const userInputTools = createUserInputToolContext(requestUserInput);
     const orchestrationTools = request.orchestrationTools ?? [];
     const hostTools = [...orchestrationTools, ...(request.browserToolsEnabled ? [BROWSER_TOOL] : []), ...(request.themeToolsEnabled ? THEME_TOOLS : []), ...(request.visualRepliesEnabled ? [VISUAL_REPLY_TOOL] : [])];
     const hostToolNames = new Set(hostTools.map((tool) => tool.name));
     const toolContext: HarnessToolContext = {
-      tools: [...runToolContext.tools, ...hostTools, ...skillRuntime.tools.tools],
+      tools: [...runToolContext.tools, ...hostTools, ...skillRuntime.tools.tools, ...userInputTools.tools],
       executeTool: async (call: RunToolCall): Promise<RunToolResult> => {
+        if (call.name === "buildwarden_ask_user") return userInputTools.executeTool(call);
         if (SKILL_TOOL_NAMES.some((name) => name === call.name)) return skillRuntime.tools.executeTool(call);
         if (!hostToolNames.has(call.name)) {
           return runToolContext.executeTool(call);
