@@ -198,6 +198,8 @@ export class RunLifecycleService extends AppService<
       await this.services.runDeletion.discardPreparedRunWorkspace(project.repoPath, { workspaceType, branchName, worktreePath });
       throw error;
     }
+    // From here the run reads active, so a stop must reach this start.
+    using startAttempt = this.services.activeWorkers.beginRunStart(run.id);
 
     if (run.projectTaskId) {
       this.db.linkProjectTaskToRun(run.projectTaskId, run.id);
@@ -247,7 +249,8 @@ export class RunLifecycleService extends AppService<
       "Run queued",
       workspaceType === "local" ? `Using ${this.services.workspaceGuard.getRunWorkspaceLabel(run)}` : `Preparing workspace ${worktreePath}`,
     );
-    using startAttempt = this.services.activeWorkers.beginRunStart(run.id);
+    // A stop during the writes above already marked the run cancelled.
+    if (startAttempt.cancelled) return this.db.getRun(run.id);
     run = this.db.updateRunStatus(run.id, "preparing");
     this.services.runEvents.emitEvent({
       runId: run.id,
@@ -373,6 +376,8 @@ export class RunLifecycleService extends AppService<
       await this.services.runDeletion.discardPreparedRunWorkspace(project.repoPath, { workspaceType, branchName, worktreePath });
       throw error;
     }
+    // From here the run reads active, so a stop must reach this start.
+    using startAttempt = this.services.activeWorkers.beginRunStart(run.id);
 
     if (run.projectTaskId) {
       this.db.linkProjectTaskToRun(run.projectTaskId, run.id);
@@ -417,7 +422,8 @@ export class RunLifecycleService extends AppService<
         continuedFromBranch: sourceRun.branchName,
       },
     );
-    using startAttempt = this.services.activeWorkers.beginRunStart(run.id);
+    // A stop during the writes above already marked the run cancelled.
+    if (startAttempt.cancelled) return this.db.getRun(run.id);
     run = this.db.updateRunStatus(run.id, "preparing");
     this.services.runEvents.emitEvent({
       runId: run.id,

@@ -264,6 +264,26 @@ describe("run turns", () => {
     expect(serviceOf(controller, "activeWorkers").runWorkers.has(run!.id)).toBe(false);
   });
 
+  it("keeps a stop that arrives while a new run records that it is queued", async () => {
+    const { db, controller, project, request } = await setup();
+    const runEvents = serviceOf(controller, "runEvents");
+    const append = runEvents.appendRunEvent.bind(runEvents);
+    let releaseQueued!: () => void;
+    vi.spyOn(runEvents, "appendRunEvent").mockImplementation((...args) => args[2] === "Run queued"
+      ? new Promise((resolve, reject) => { releaseQueued = () => { append(...args).then(resolve, reject); }; })
+      : append(...args));
+    const creating = controller.createRun({ ...request, projectId: project.id, workspaceType: "copy" });
+    await vi.waitFor(() => expect(releaseQueued).toBeTypeOf("function"));
+    const [run] = db.listRunsForProject(project.id);
+    expect(run!.status).toBe("queued");
+
+    await controller.cancelRun(run!.id);
+    releaseQueued();
+
+    await expect(creating).resolves.toMatchObject({ id: run!.id, status: "cancelled" });
+    expect(workers.instances).toHaveLength(0);
+  });
+
   it("launches no worker for a reviewer that validation stops while it is prepared", async () => {
     const { db, controller, provider, model, runInput } = await setup();
     const run = db.createRun({ ...runInput, kind: "council-review" });
