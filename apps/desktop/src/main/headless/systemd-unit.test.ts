@@ -52,6 +52,10 @@ describe("systemd units per data directory", () => {
     expect(findInstalledUnits(serviceDataDir(DEFAULT_DIR, CTX), units({ "buildwarden.service": unitFor(null) }), CTX))
       .toEqual(["buildwarden.service"]);
     expect(unitDataDir(unitFor(DEFAULT_DIR), CTX)).toBeNull();
+    // Electron ignores an empty switch; the last one counts, also over an earlier directory.
+    expect(unitDataDir(unitFor(""), CTX)).toBeNull();
+    expect(unitDataDir(buildSystemdUnit({ command: ["/opt/bw", `--user-data-dir=${work}`, "--user-data-dir=", "serve"], environment: {} }), CTX))
+      .toBeNull();
     expect(unitConflict(null, units({ "buildwarden.service": unitFor(DEFAULT_DIR) }), CTX)).toBeNull();
   });
 

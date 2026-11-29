@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { headlessRestartArgs, passThroughSwitches, resolveLaunch, serveArgs } from "./launch";
+import { headlessRestartArgs, namesDataDir, passThroughSwitches, resolveLaunch, serveArgs } from "./launch";
 
 const packaged = (...args: string[]) => resolveLaunch(["/opt/BuildWarden/buildwarden", ...args], false);
 const development = (...args: string[]) => resolveLaunch(["electron", ...args], true);
@@ -47,6 +47,14 @@ describe("headlessRestartArgs", () => {
   it("respects a chosen display platform and other operating systems", () => {
     expect(headlessRestartArgs(["buildwarden", "--ozone-platform=x11", "serve"], "linux")).toBeNull();
     expect(headlessRestartArgs(["buildwarden", "serve"], "darwin")).toBeNull();
+  });
+});
+
+describe("namesDataDir", () => {
+  it("needs a switch with a folder; Electron ignores an empty one", () => {
+    expect(namesDataDir(["bw", "--user-data-dir=/srv/a", "status"])).toBe(true);
+    expect(namesDataDir(["bw", "--user-data-dir=", "status"])).toBe(false);
+    expect(namesDataDir(["bw", "status"])).toBe(false);
   });
 });
 

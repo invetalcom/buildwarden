@@ -44,7 +44,10 @@ export const unitDataDir = (unit: string, context: UnitContext = {}): string | n
   // Chromium takes the last switch.
   for (const match of execStart?.matchAll(/"((?:[^"\\]|\\.)*)"/g) ?? []) {
     const argument = unquoteUnitValue(match[1]);
-    if (argument.startsWith(DATA_DIR_SWITCH)) dataDir = resolve(context.home ?? homedir(), argument.slice(DATA_DIR_SWITCH.length));
+    if (!argument.startsWith(DATA_DIR_SWITCH)) continue;
+    const value = argument.slice(DATA_DIR_SWITCH.length);
+    // Electron ignores an empty switch, which older units could store as typed.
+    dataDir = value ? resolve(context.home ?? homedir(), value) : null;
   }
   return serviceDataDir(dataDir, context);
 };
