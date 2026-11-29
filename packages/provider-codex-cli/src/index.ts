@@ -1,5 +1,5 @@
-import { resolveCodexCliExecutable } from "./configuration";
-export { resolveCodexCliExecutable } from "./configuration";
+import { resolveCodexCliExecutable, resolveCodexProcessLaunch } from "./configuration";
+export { resolveCodexCliExecutable, resolveCodexProcessLaunch } from "./configuration";
 import { presentToolResult, toolPresentation } from "@buildwarden/shared";
 import { RESPONSE_PRESENTATION_INSTRUCTIONS, SteerOutcomeUnknownError } from "@buildwarden/shared";
 import { Buffer } from "node:buffer";
@@ -1148,7 +1148,6 @@ export async function withCodexAccountClient<T>(options: {
   const child = spawnCodexProcess(binaryPath, ["-c", "shell_environment_policy.inherit=all", "app-server"], {
     cwd,
     env: buildCodexProcessEnv(cwd, homePath, options.networkProxy),
-    shell: process.platform === "win32",
   });
   const client = new CodexAppServerProbeClient(child);
   try {
@@ -2484,7 +2483,6 @@ async function executeCodexTurn(options: TurnExecutionOptions): Promise<TurnExec
   const child = spawnCodexProcess(binaryPath, childArgs, {
     cwd: options.cwd,
     env: buildCodexProcessEnv(options.cwd, homePath, options.networkProxy),
-    shell: process.platform === "win32",
   });
 
   const session = new CodexAppServerSession(
@@ -2580,12 +2578,14 @@ export class CodexCliProviderAdapter implements ProviderAdapter {
 
 export function assertCodexCliAvailable(config: Record<string, unknown> | undefined): void {
   const { binaryPath, homePath } = resolveCodexCliConfig(config);
-  const result = spawnSync(binaryPath, ["--version"], {
+  const launch = resolveCodexProcessLaunch(binaryPath, ["--version"]);
+  const result = spawnSync(launch.command, launch.args, {
     env: {
       ...process.env,
       ...(homePath ? { CODEX_HOME: homePath } : {}),
     },
-    shell: process.platform === "win32",
+    windowsVerbatimArguments: launch.windowsVerbatimArguments,
+    windowsHide: true,
     timeout: 4_000,
     encoding: "utf8",
   });
