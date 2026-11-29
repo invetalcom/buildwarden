@@ -17,11 +17,12 @@ import {
   type ProcessTreeRow,
 } from "./owned-processes-model";
 import type { OwnedProcessesState } from "./use-owned-processes";
+import { writeClipboardText } from "../../lib/clipboard";
 
 const OUTPUT_REFRESH_MS = 1_500;
 
 const copyText = (text: string) => {
-  void navigator.clipboard?.writeText(text).catch(() => undefined);
+  void writeClipboardText(text);
 };
 
 const statusDotClass = (process: OwnedProcessRecord) =>

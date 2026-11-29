@@ -1234,12 +1234,12 @@ export const App = () => {
   );
   const {
     enqueue: enqueueShellApproval,
-    pending: pendingShellApproval,
     queuedCount: queuedShellApprovalCount,
     queue: shellApprovalQueue,
     removeByRequestId: removeShellApprovalByRequestId,
     removeByRunId: removeShellApprovalsByRunId,
     submitDecision: submitShellApprovalDecision,
+    submittingIds: submittingShellApprovalIds,
     visible: visibleShellApprovals,
     visibleStartedAtById: visibleShellApprovalStartedAtById,
   } = useShellApprovalQueue({ buildwarden, loadRunDetailForRun, loadSnapshot, selectedRunId, setError });
@@ -2910,17 +2910,13 @@ export const App = () => {
       return;
     }
 
-    await handleAction(async () => {
+    // Not through handleAction: its app-wide busy flag would disable every other approval while
+    // their auto-deny countdowns keep running. Each card tracks its own decision instead.
+    try {
       await submitShellApprovalDecision(request, decision);
-    });
-  };
-
-  const respondToPendingShellApproval = async (decision: ShellApprovalDecision) => {
-    if (!pendingShellApproval) {
-      return;
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Unexpected error");
     }
-
-    await respondToShellApproval(pendingShellApproval, decision);
   };
 
   const leaveSelectedRun = useCallback(async () => {
@@ -4312,7 +4308,6 @@ export const App = () => {
             busy={busy}
             modelOptions={modelsForEntity(paneDetail.run.id)}
             keyboardShortcuts={keyboardShortcuts}
-            pendingShellApproval={null}
             timelineDensity={runTimelineDensity}
             tokenUsage={paneTokenUsage}
             subagentFocus={subagentFocusRequest?.runId === paneDetail.run.id ? subagentFocusRequest : null}
@@ -4375,7 +4370,6 @@ export const App = () => {
               }))
             }
             onOpenBrowserUrl={(url) => openRunBrowserUrl(paneDetail.run.id, url)}
-            onRespondToShellApproval={(decision) => respondToPendingShellApproval(decision)}
             onCancelRunShell={(run, toolCallId) => void cancelRunShell(run, toolCallId)}
             onCancelRun={(run) => void cancelRun(run)}
             onRewindRun={rewindRun}
@@ -4903,8 +4897,7 @@ export const App = () => {
               busy={busy}
               modelOptions={modelsForEntity(detail.run.id)}
               keyboardShortcuts={keyboardShortcuts}
-              pendingShellApproval={null}
-              timelineDensity={runTimelineDensity}
+                timelineDensity={runTimelineDensity}
               tokenUsage={selectedRunTokenUsage}
               subagentFocus={subagentFocusRequest?.runId === detail.run.id ? subagentFocusRequest : null}
               showActivity={runWorkspacePanelVisibility.activity}
@@ -4965,8 +4958,7 @@ export const App = () => {
                 }))
               }
               onOpenBrowserUrl={openSelectedRunBrowserUrl}
-              onRespondToShellApproval={(decision) => respondToPendingShellApproval(decision)}
-              onCancelRunShell={(run, toolCallId) => void cancelRunShell(run, toolCallId)}
+                onCancelRunShell={(run, toolCallId) => void cancelRunShell(run, toolCallId)}
               onCancelRun={(run) => void cancelRun(run)}
               onRewindRun={rewindRun}
               onForkRun={(run, stepId) => void forkRun(run, stepId)}
@@ -5506,7 +5498,7 @@ export const App = () => {
       ) : null}
 
       <AppNotifications
-        busy={busy}
+        submittingShellApprovalIds={submittingShellApprovalIds}
         pendingDeleteRunCount={Object.keys(pendingDeleteRunIds).length}
         visibleShellApprovals={visibleShellApprovals}
         shellApprovalQueueLength={shellApprovalQueue.length}

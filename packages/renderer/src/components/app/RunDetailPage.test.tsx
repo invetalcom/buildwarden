@@ -103,7 +103,6 @@ const baseProps = (runDetail: RunDetail): RunDetailPageProps => ({
   busy: false,
   modelOptions: [{ id: "model-1", label: "GPT-5", modelId: "gpt-5", providerType: "ai-sdk", providerFamily: "openai" }],
   keyboardShortcuts: {} as Record<KeyboardShortcutId, string>,
-  pendingShellApproval: null,
   timelineDensity: "comfortable",
   showActivity: true,
   showAgents: false,
@@ -126,7 +125,6 @@ const baseProps = (runDetail: RunDetail): RunDetailPageProps => ({
   onTerminalOpenLinksInAppChange: vi.fn(),
   onBrowserSessionChange: vi.fn(),
   onOpenBrowserUrl: vi.fn(),
-  onRespondToShellApproval: vi.fn(),
   onCancelRunShell: vi.fn(),
   onCancelRun: vi.fn(),
   onUndoRunToLastPrompt: vi.fn(),
@@ -844,12 +842,10 @@ describe("RunDetailPage workflows", () => {
     const markup = renderToStaticMarkup(
       <RunDetailPage
         {...baseProps(interrupted)}
-        pendingShellApproval={{ command: "pnpm test", secondsRemaining: 30 }}
         showDiff
         showNotes
       />,
     );
-    expect(markup).toContain("pnpm test");
     expect(markup).toContain("Recovery path available");
   });
 

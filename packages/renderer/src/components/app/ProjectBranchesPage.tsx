@@ -48,6 +48,7 @@ import {
   type BranchFilter,
   type BranchSort,
 } from "./project-branches-model";
+import { writeClipboardText } from "../../lib/clipboard";
 
 export interface ProjectBranchesPageProps {
   projectId: string;
@@ -331,10 +332,9 @@ export const ProjectBranchesPage = ({
     onOpenRemote: (branch) => void openUrl(branchWebUrl(overview, branch.name), "Could not open the remote branch."),
     onCompare: (branch) => void openUrl(branchCompareUrl(overview, branch.name), "Could not open the compare page."),
     onCopyName: (branch) => {
-      void navigator.clipboard.writeText(branch.name).then(
-        () => setNotice({ tone: "success", text: `Copied ${branch.name}.` }),
-        () => setNotice({ tone: "error", text: "Could not copy to the clipboard." }),
-      );
+      void writeClipboardText(branch.name).then((copied) => setNotice(copied
+        ? { tone: "success", text: `Copied ${branch.name}.` }
+        : { tone: "error", text: "Could not copy to the clipboard." }));
     },
     onSetBase: (branch) => {
       if (!onProjectBaseBranchChange) return;
