@@ -1,6 +1,7 @@
 import { SkillControls, type SkillControlsProps } from "./skill-controls";
 import {
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -31,6 +32,7 @@ import { ContextWindowBadge } from "./ContextWindowBadge";
 import { StatusBarPortal } from "../../lib/status-bar";
 import { useHasStatusBar } from "../../lib/status-bar-slots";
 import { AnchorDropdownPortal } from "../ui/dropdown-portal";
+import { initialActiveIndex, useActiveOption } from "../ui/use-active-option";
 import { useBuildWardenClient } from "../../lib/buildwarden-client";
 import { createPastedTextAttachmentFile, shouldAttachPastedText } from "../../lib/pasted-text-attachment";
 import { usePastedTextAttachmentThreshold } from "../../lib/pasted-text-attachment-settings";
@@ -156,15 +158,68 @@ export const ComposerSelect = ({
 }: ComposerSelectProps) => {
   const [open, setOpen] = useState(false);
   const anchorRef = useRef<HTMLButtonElement | null>(null);
+  const listboxId = `${useId()}-listbox`;
   const selectedOption = options.find((option) => option.value === value) ?? options[0];
+  const { activeIndex, setActiveIndex, moveForKey, optionId } = useActiveOption({
+    count: options.length,
+    isEnabled: () => true,
+    idPrefix: listboxId,
+  });
+
+  const openMenu = () => {
+    setActiveIndex(initialActiveIndex(options.length, () => true, options.findIndex((option) => option.value === value)));
+    setOpen(true);
+  };
+  const pick = (option: ComposerSelectOption | undefined) => {
+    if (!option) return;
+    onChange(option.value);
+    setOpen(false);
+    anchorRef.current?.focus();
+  };
+
+  useEffect(() => {
+    if (!open) return;
+    const onDocKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      setOpen(false);
+      anchorRef.current?.focus();
+    };
+    document.addEventListener("keydown", onDocKeyDown);
+    return () => document.removeEventListener("keydown", onDocKeyDown);
+  }, [open]);
+
+  const handleTriggerKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
+    if (!open) {
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        event.preventDefault();
+        openMenu();
+      }
+      return;
+    }
+    if (moveForKey(event.key)) {
+      event.preventDefault();
+    } else if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      pick(options[activeIndex]);
+    } else if (event.key === "Tab") {
+      setOpen(false);
+    }
+  };
 
   return (
     <div className="relative z-10">
       <button
         ref={anchorRef}
         type="button"
+        role="combobox"
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        aria-controls={listboxId}
+        aria-activedescendant={open && activeIndex >= 0 ? optionId(activeIndex) : undefined}
         className={`${composerTriggerClass} ${buttonClassName}`}
-        onClick={() => setOpen((current) => !current)}
+        onClick={() => (open ? setOpen(false) : openMenu())}
+        onKeyDown={handleTriggerKeyDown}
         disabled={disabled || options.length === 0}
       >
         <Icon className={`h-3.5 w-3.5 ${iconClassName}`} />
@@ -181,23 +236,30 @@ export const ComposerSelect = ({
         maxHeightPx={288}
         className={`glass-popover overflow-hidden ${menuClassName}`}
       >
-        <div className="app-scrollbar app-dropdown-scrollbar overflow-y-auto p-1" style={{ maxHeight: "inherit" }}>
-          {options.map((option) => {
+        <div id={listboxId} role="listbox" className="app-scrollbar app-dropdown-scrollbar overflow-y-auto p-1" style={{ maxHeight: "inherit" }}>
+          {options.map((option, index) => {
             const isSelected = option.value === value;
+            const isActive = index === activeIndex;
 
             return (
               <button
                 key={option.value}
+                id={optionId(index)}
                 type="button"
+                role="option"
+                tabIndex={-1}
+                aria-selected={isSelected}
                 className={`flex w-full items-center justify-between gap-3 rounded-sm px-2 py-1.5 text-left text-[12.5px] transition ${
                   isSelected
                     ? "bg-[var(--ec-control)] text-[var(--ec-text)]"
-                    : "text-[var(--ec-muted)] hover:bg-[var(--ec-hover)] hover:text-[var(--ec-text)]"
+                    : isActive
+                      ? "bg-[var(--ec-hover)] text-[var(--ec-text)]"
+                      : "text-[var(--ec-muted)] hover:bg-[var(--ec-hover)] hover:text-[var(--ec-text)]"
                 }`}
-                onClick={() => {
-                  onChange(option.value);
-                  setOpen(false);
+                onMouseMove={() => {
+                  if (!isActive) setActiveIndex(index);
                 }}
+                onClick={() => pick(option)}
               >
                 <span className="truncate">{option.label}</span>
                 {isSelected ? <Check className={`h-3.5 w-3.5 shrink-0 ${selectedIconClassName}`} /> : null}

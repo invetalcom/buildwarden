@@ -9,6 +9,7 @@ import {
 import { ChatWorkingIndicator } from "../ui/chat-working-indicator";
 import { isVisibleChatStep } from "../../lib/chat-transcript";
 import { ChatTranscriptEntryView } from "./chat-transcript-entry";
+import { writeClipboardText } from "../../lib/clipboard";
 
 export type ChatTranscriptItem = {
   id: string;
@@ -118,8 +119,8 @@ export const ChatTranscript = forwardRef<
       async (text: string, itemId: string) => {
         if (onCopyOutput) {
           await onCopyOutput(text, itemId);
-        } else {
-          await navigator.clipboard.writeText(text);
+        } else if (!(await writeClipboardText(text))) {
+          return;
         }
         setCopiedItemId(itemId);
         window.setTimeout(() => {

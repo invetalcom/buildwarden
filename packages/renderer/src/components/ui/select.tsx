@@ -9,6 +9,7 @@ import {
 import { cn } from "../../lib/cn";
 import { Badge, type BadgeProps } from "./badge";
 import { AnchorDropdownPortal, type AnchorDropdownAlign, type AnchorDropdownPlacement } from "./dropdown-portal";
+import { initialActiveIndex, useActiveOption } from "./use-active-option";
 
 type SelectOption = {
   value: string;
@@ -78,6 +79,16 @@ export const Select = ({
   const visibleOptions = searchable && normalizedSearchQuery
     ? options.filter((option) => `${option.label} ${option.description ?? ""} ${option.status?.label ?? ""}`.toLowerCase().includes(normalizedSearchQuery))
     : options;
+  const enabledIn = (list: SelectOption[]) => (index: number) => {
+    const option = list[index];
+    return option !== undefined && !option.disabled;
+  };
+  const { activeIndex, setActiveIndex, moveForKey, optionId } = useActiveOption({
+    count: visibleOptions.length,
+    isEnabled: enabledIn(visibleOptions),
+    idPrefix: listboxId,
+  });
+  const activeOptionId = open && activeIndex >= 0 ? optionId(activeIndex) : undefined;
 
   const openMenu = () => {
     if (isDisabled) {
@@ -86,7 +97,37 @@ export const Select = ({
     const width = anchorRef.current?.getBoundingClientRect().width ?? 192;
     setMenuWidth(Math.max(192, width));
     setSearchQuery("");
+    setActiveIndex(initialActiveIndex(options.length, enabledIn(options), options.findIndex((option) => option.value === value)));
     setOpen(true);
+  };
+
+  const pickOption = (option: SelectOption | undefined) => {
+    if (!option || option.disabled) {
+      return;
+    }
+    onValueChange(option.value);
+    setOpen(false);
+    triggerRef.current?.focus();
+  };
+
+  /** Keys that move through or pick from the open list; `typing` keeps Home, End and Space for the search field. */
+  const handleListKey = (event: KeyboardEvent<HTMLElement>, typing: boolean) => {
+    if (typing && (event.key === "Home" || event.key === "End")) {
+      return;
+    }
+    if (moveForKey(event.key)) {
+      event.preventDefault();
+    } else if (event.key === "Enter" || (!typing && event.key === " ")) {
+      event.preventDefault();
+      pickOption(visibleOptions[activeIndex]);
+    } else if (event.key === "Tab") {
+      setOpen(false);
+      if (typing) {
+        // The search field leaves with the menu, so hand focus back to the trigger first.
+        event.preventDefault();
+        triggerRef.current?.focus();
+      }
+    }
   };
 
   useEffect(() => {
@@ -109,7 +150,11 @@ export const Select = ({
     if (event.defaultPrevented) {
       return;
     }
-    if (event.key === "Enter" || event.key === " " || event.key === "ArrowDown") {
+    if (open) {
+      handleListKey(event, false);
+      return;
+    }
+    if (event.key === "Enter" || event.key === " " || event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
       openMenu();
     }
@@ -124,6 +169,7 @@ export const Select = ({
         role="combobox"
         aria-controls={listboxId}
         aria-expanded={open}
+        aria-activedescendant={searchable ? undefined : activeOptionId}
         aria-label={ariaLabel}
         disabled={isDisabled}
         data-ui="input"
@@ -168,11 +214,18 @@ export const Select = ({
               value={searchQuery}
               placeholder={searchPlaceholder}
               aria-label={searchAriaLabel}
+              aria-controls={listboxId}
+              aria-activedescendant={activeOptionId}
               className="h-7 w-full rounded-sm border border-[var(--ec-border)] bg-[var(--ec-input)] px-2 text-xs text-[var(--ec-text)] outline-none placeholder:text-[var(--ec-faint)] focus:border-[var(--ec-accent-ring)]"
               autoFocus
-              onChange={(event) => setSearchQuery(event.target.value)}
+              onChange={(event) => {
+                setSearchQuery(event.target.value);
+                // -1 highlights the first match that can be picked.
+                setActiveIndex(-1);
+              }}
               onKeyDown={(event) => {
                 if (event.key !== "Escape") event.stopPropagation();
+                handleListKey(event, true);
               }}
             />
           </div>
@@ -181,31 +234,30 @@ export const Select = ({
           {visibleOptions.length === 0 ? (
             <div className="px-2.5 py-2 text-[13px] text-[var(--ec-muted)]">{normalizedSearchQuery ? "No matching options" : emptyMessage}</div>
           ) : (
-            visibleOptions.map((option) => {
+            visibleOptions.map((option, index) => {
               const optionSelected = option.value === value;
+              const optionActive = index === activeIndex;
               return (
                 <button
                   key={option.value}
+                  id={optionId(index)}
                   type="button"
                   role="option"
+                  // Focus stays on the trigger or search field; the arrow keys move the highlight.
+                  tabIndex={-1}
                   aria-selected={optionSelected}
                   disabled={option.disabled}
+                  data-active={optionActive ? "true" : undefined}
                   className={cn(
-                    "flex w-full min-w-0 items-center justify-between gap-3 rounded-sm px-2.5 py-1.5 text-left text-[13px] transition",
-                    optionSelected
-                      ? "bg-[var(--ec-hover)] text-[var(--ec-text)]"
-                      : "text-[var(--ec-text)] hover:bg-[var(--ec-hover)]",
+                    "flex w-full min-w-0 items-center justify-between gap-3 rounded-sm px-2.5 py-1.5 text-left text-[13px] text-[var(--ec-text)] transition",
+                    optionActive && "bg-[var(--ec-hover)]",
                     "disabled:cursor-not-allowed disabled:opacity-50",
                     optionClassName,
                   )}
-                  onClick={() => {
-                    if (option.disabled) {
-                      return;
-                    }
-                    onValueChange(option.value);
-                    setOpen(false);
-                    triggerRef.current?.focus();
+                  onMouseMove={() => {
+                    if (!optionActive && !option.disabled) setActiveIndex(index);
                   }}
+                  onClick={() => pickOption(option)}
                 >
                   <span className="min-w-0">
                     <span className="block truncate font-medium">{option.label}</span>

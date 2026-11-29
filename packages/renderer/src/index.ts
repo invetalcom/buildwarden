@@ -7,7 +7,7 @@ export { scopedId, parseScopedId, mapEntityIds } from "./lib/instance-identity";
 export { IncompleteHostSearchError } from "./lib/use-host-search";
 export { DeepLinkNavigationContext, type ResolvedDeepLink } from "./lib/deep-links";
 export { useResolveDeepLink } from "./lib/use-resolve-deep-link";
-export { copyDeepLink } from "./lib/clipboard";
+export { copyDeepLink, writeClipboardText } from "./lib/clipboard";
 export { RemoteHostProjectDialog } from "./components/app/RemoteHostProjectDialog";
 export { DesignSchemeEditor } from "./components/app/DesignSchemeEditor";
 export { UsageChartLegend, UsageChartViewControl, UsageLineChart, UsageSeriesTable, UsageStackedBarChart, type UsageChartView } from "./components/app/UsageCharts";

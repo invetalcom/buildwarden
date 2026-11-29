@@ -1,5 +1,5 @@
 import type { DesktopApi, ShellApprovalDecision } from "@buildwarden/shared";
-import { useCallback, useEffect, useMemo, useState, type Dispatch, type SetStateAction } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import type { ShellApprovalRequestState } from "./AppNotifications";
 
 interface UseShellApprovalQueueInput {
@@ -20,6 +20,15 @@ export const useShellApprovalQueue = ({
   const [queue, setQueue] = useState<ShellApprovalRequestState[]>([]);
   const [visibleStartedAtById, setVisibleStartedAtById] = useState<Partial<Record<string, number>>>({});
   const visible = useMemo(() => queue.slice(0, 3), [queue]);
+  // Requests whose decision is on its way. Each card waits only for its own decision, so a slow
+  // unrelated action never disables the buttons while the auto-deny countdown keeps running.
+  const submittingRef = useRef(new Set<string>());
+  const [submittingIds, setSubmittingIds] = useState<ReadonlySet<string>>(() => new Set());
+  const setSubmitting = useCallback((requestId: string, submitting: boolean) => {
+    if (submitting) submittingRef.current.add(requestId);
+    else submittingRef.current.delete(requestId);
+    setSubmittingIds(new Set(submittingRef.current));
+  }, []);
 
   const enqueue = useCallback((request: ShellApprovalRequestState) => {
     setQueue((current) => {
@@ -43,12 +52,21 @@ export const useShellApprovalQueue = ({
       if (!buildwarden) {
         throw new Error("The Electron desktop bridge is unavailable.");
       }
-      await buildwarden.respondToShellApproval(
-        request.runId,
-        request.requestId,
-        decision,
-        decision === "allow-always" ? { command: request.command } : undefined,
-      );
+      // A click and the auto-deny timer can race; the first decision wins.
+      if (submittingRef.current.has(request.requestId)) {
+        return;
+      }
+      setSubmitting(request.requestId, true);
+      try {
+        await buildwarden.respondToShellApproval(
+          request.runId,
+          request.requestId,
+          decision,
+          decision === "allow-always" ? { command: request.command } : undefined,
+        );
+      } finally {
+        setSubmitting(request.requestId, false);
+      }
       removeByRequestId(request.requestId);
       await loadSnapshot();
       await loadRunDetailForRun(request.runId);
@@ -56,7 +74,7 @@ export const useShellApprovalQueue = ({
         await loadRunDetailForRun(selectedRunId);
       }
     },
-    [buildwarden, loadRunDetailForRun, loadSnapshot, removeByRequestId, selectedRunId],
+    [buildwarden, loadRunDetailForRun, loadSnapshot, removeByRequestId, selectedRunId, setSubmitting],
   );
 
   const deny = useCallback(
@@ -110,6 +128,7 @@ export const useShellApprovalQueue = ({
     removeByRequestId,
     removeByRunId,
     submitDecision,
+    submittingIds,
     visible,
     visibleStartedAtById,
   };

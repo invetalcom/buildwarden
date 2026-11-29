@@ -15,15 +15,17 @@ export interface ErrorNotificationProps {
   projectCheckoutBusy?: boolean;
   onDetachedCheckoutBranchChange?: (branch: string) => void;
   onSubmitCheckoutDetachedProjectBranch?: () => void;
+  /** Placed by a parent stack instead of pinning itself to the top-right corner. */
+  stacked?: boolean;
 }
 
-export const ErrorNotification = ({ error, selectedProjectName = null, detachedCheckoutBranch = "", availableRunBranches = [], projectCheckoutBusy = false, onDetachedCheckoutBranchChange = () => {}, onSubmitCheckoutDetachedProjectBranch = () => {}, onDismissError, action }: ErrorNotificationProps) => {
+export const ErrorNotification = ({ error, selectedProjectName = null, detachedCheckoutBranch = "", availableRunBranches = [], projectCheckoutBusy = false, onDetachedCheckoutBranchChange = () => {}, onSubmitCheckoutDetachedProjectBranch = () => {}, onDismissError, action, stacked = false }: ErrorNotificationProps) => {
   if (!error) {
     return null;
   }
   const detachedHead = isDetachedHeadProjectErrorMessage(error);
   return (
-    <div className="fixed right-4 top-14 z-[20050] w-[calc(100vw-2rem)] max-w-md" role="alert">
+    <div className={stacked ? "w-full" : "fixed right-4 top-14 z-[20050] w-[calc(100vw-2rem)] max-w-md"} role="alert">
       <Card data-ui="notification" className="border-[var(--ec-danger-ring)] bg-[var(--ec-panel)] p-4 shadow-2xl shadow-[var(--ec-danger-soft)] backdrop-blur">
         <div className="flex items-start gap-3">
           <div className="mt-0.5 rounded-full border border-[var(--ec-danger-ring)] bg-[var(--ec-danger-soft)] p-2 text-[var(--ec-danger)]"><AlertTriangle className="h-4 w-4" /></div>

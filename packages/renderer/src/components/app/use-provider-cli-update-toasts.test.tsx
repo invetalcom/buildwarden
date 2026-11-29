@@ -27,7 +27,7 @@ const Harness = ({ client, onError }: { client: BuildWardenClient; onError: (mes
   const toasts = useProviderCliUpdateToasts(client, onError);
   return (
     <AppNotifications
-      busy={false} pendingDeleteRunCount={0} visibleShellApprovals={[]} shellApprovalQueueLength={0} queuedShellApprovalCount={0}
+      pendingDeleteRunCount={0} visibleShellApprovals={[]} shellApprovalQueueLength={0} queuedShellApprovalCount={0}
       visibleShellApprovalStartedAtById={{}} getShellApprovalTarget={() => null} onOpenShellApprovalRun={() => undefined}
       onRespondToShellApproval={() => undefined} error={null} selectedProjectName={null} detachedCheckoutBranch=""
       availableRunBranches={[]} projectCheckoutBusy={false} onDetachedCheckoutBranchChange={() => undefined}

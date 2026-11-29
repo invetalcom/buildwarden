@@ -41,6 +41,7 @@ import {
 } from "./run-activity-scroll";
 import { ScrollBoundaryControls } from "./ScrollBoundaryControls";
 import { useRunToolCallCollapseThreshold } from "../../lib/run-tool-call-collapse-settings";
+import { writeClipboardText } from "../../lib/clipboard";
 
 const assignTimelineRef = (ref: Ref<HTMLDivElement> | undefined, node: HTMLDivElement | null) => {
   if (!ref) return;
@@ -615,7 +616,7 @@ export function RunActivityTimeline({
         await onCopyStepContent(text, stepId);
         return;
       }
-      await navigator.clipboard.writeText(text);
+      if (!(await writeClipboardText(text))) return;
       setInternalCopiedStepId(stepId);
       window.setTimeout(() => {
         setInternalCopiedStepId((current) => (current === stepId ? null : current));
