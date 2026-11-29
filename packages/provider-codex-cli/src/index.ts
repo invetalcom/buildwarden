@@ -1425,6 +1425,7 @@ export class CodexAppServerSession {
   private readonly itemPhases = new Map<string, string>();
   private readonly agentMessages = new Map<string, string>();
   private readonly asyncQuestions = new Map<string, RunUserInputRequest>();
+  private readonly answeredAsyncQuestionIds = new Set<string>();
   private readonly lifetime = new AbortController();
   private readonly reasoningMessages = new Map<string, string>();
   private readonly planMessages = new Map<string, string>();
@@ -1696,8 +1697,9 @@ export class CodexAppServerSession {
       // the user chooses, then continue the same thread with those answers.
       const answers: string[] = [];
       const signal = AbortSignal.any([input.signal, this.lifetime.signal]);
-      for (const request of this.asyncQuestions.values()) {
+      for (const [itemId, request] of this.asyncQuestions) {
         answers.push(await answerCodexAsyncQuestion(request, this.requestUserInput, signal));
+        this.answeredAsyncQuestionIds.add(itemId);
       }
       signal.throwIfAborted();
       this.assistantText = "";
@@ -2219,6 +2221,8 @@ export class CodexAppServerSession {
 
   private captureAsyncQuestions(item: Record<string, unknown>, itemId: string | undefined): boolean {
     if (!itemId || this.activeSubagentId || !this.requestUserInput || item.delivery !== "async" || !asArray(item.questions)?.length) return false;
+    // Keep consumed items out of both the next question queue and the final summary.
+    if (this.answeredAsyncQuestionIds.has(itemId)) return true;
     this.asyncQuestions.set(itemId, {
       requestId: itemId,
       title: "Codex question",

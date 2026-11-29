@@ -53,6 +53,35 @@ const asyncQuestionItem = {
 };
 
 describe("Codex asynchronous questions", () => {
+  it("ignores answered question items repeated in later turns while accepting distinct new questions", async () => {
+    const requestUserInput = vi.fn(async () => ({ question_1: "First" }));
+    const { start, notify, complete, methods } = await createSession({ requestUserInput });
+    const finished = vi.fn();
+    const turn = start().then(finished);
+    void turn.catch(() => {});
+    await vi.advanceTimersByTimeAsync(0);
+    notify("item/completed", { threadId: "thread", item: asyncQuestionItem });
+    complete();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(requestUserInput).toHaveBeenCalledOnce();
+    const nextQuestion = { ...asyncQuestionItem, id: "next-question", questions: [{ title: "Anything else?", options: ["First", "Second"] }] };
+    notify("item/completed", { threadId: "thread", item: asyncQuestionItem });
+    notify("item/completed", { threadId: "thread", item: nextQuestion });
+    notify("turn/completed", { threadId: "thread", turn: { id: "turn-2", status: "completed", items: [asyncQuestionItem, nextQuestion] } });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(requestUserInput).toHaveBeenCalledTimes(2);
+    expect(requestUserInput).toHaveBeenLastCalledWith(expect.objectContaining({ requestId: "next-question" }));
+    expect(methods.filter((method) => method === "turn/start")).toHaveLength(3);
+    notify("item/completed", { threadId: "thread", item: { type: "agentMessage", id: "result", phase: "final_answer", text: "Done" } });
+    notify("item/completed", { threadId: "thread", item: asyncQuestionItem });
+    notify("item/completed", { threadId: "thread", item: nextQuestion });
+    notify("turn/completed", { threadId: "thread", turn: { id: "turn-3", status: "completed" } });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(requestUserInput).toHaveBeenCalledTimes(2);
+    await turn;
+    expect(finished).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ summary: "Done" }));
+  });
+
   it.each([false, true])("ignores an earlier turn while starting, and accepts a new completion before its start response: %s", async (completeBeforeResponse) => {
     const { start, complete, notify, stdout, requests } = await createSession({ holdContinuationStart: true });
     const first = start();
