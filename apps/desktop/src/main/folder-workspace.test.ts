@@ -38,7 +38,7 @@ describe("folder workspace copies", () => {
     await expect(readFile(join(copy.worktreePath, "src", "index.ts"), "utf8")).resolves.toBe("export const value = 1;\n");
     expect(existsSync(join(copy.worktreePath, "node_modules"))).toBe(false);
 
-    await removeFolderWorkspaceCopy(copy.worktreePath);
+    await removeFolderWorkspaceCopy(copy.worktreePath, sourcePath);
     expect(existsSync(copy.worktreePath)).toBe(false);
   });
 
@@ -46,7 +46,19 @@ describe("folder workspace copies", () => {
     const sourcePath = await makeTempDir();
     await writeFile(join(sourcePath, "README.md"), "# Keep\n", "utf8");
 
-    await expect(removeFolderWorkspaceCopy(sourcePath)).rejects.toThrow("Refusing to delete");
+    await expect(removeFolderWorkspaceCopy(sourcePath, sourcePath)).rejects.toThrow("Refusing to delete");
+    await expect(readFile(join(sourcePath, "README.md"), "utf8")).resolves.toBe("# Keep\n");
+  });
+
+  it("refuses the managed directory itself and a folder that holds the source project", async () => {
+    const root = await makeTempDir();
+    const managed = join(root, ".buildwarden-worktrees");
+    const sourcePath = join(managed, "project", "source");
+    await mkdir(sourcePath, { recursive: true });
+    await writeFile(join(sourcePath, "README.md"), "# Keep\n", "utf8");
+
+    await expect(removeFolderWorkspaceCopy(managed, sourcePath)).rejects.toThrow("Refusing to delete");
+    await expect(removeFolderWorkspaceCopy(join(managed, "project"), sourcePath)).rejects.toThrow("source project");
     await expect(readFile(join(sourcePath, "README.md"), "utf8")).resolves.toBe("# Keep\n");
   });
 });

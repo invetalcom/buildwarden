@@ -94,11 +94,20 @@ export const createFolderWorkspaceCopy = async (input: {
   return { branchName, worktreePath };
 };
 
-export const removeFolderWorkspaceCopy = async (worktreePath: string): Promise<void> => {
+/**
+ * Deletes a copied workspace. Only a folder below BuildWarden's managed workspace directory goes, and
+ * never the source project or a folder that contains it.
+ */
+export const removeFolderWorkspaceCopy = async (worktreePath: string, sourcePath: string): Promise<void> => {
   const resolvedPath = resolve(worktreePath);
-  const segments = resolvedPath.split(/[\\/]+/);
-  if (!segments.includes(MANAGED_WORKSPACE_DIR)) {
+  const segments = resolvedPath.split(/[\\/]+/).filter(Boolean);
+  const managedIndex = segments.lastIndexOf(MANAGED_WORKSPACE_DIR);
+  if (managedIndex < 0 || managedIndex === segments.length - 1) {
     throw new Error("Refusing to delete a folder workspace outside BuildWarden's managed workspace directory.");
+  }
+  const comparable = (path: string) => (process.platform === "win32" ? path.toLowerCase() : path);
+  if (isPathWithin(comparable(sourcePath), comparable(resolvedPath))) {
+    throw new Error("Refusing to delete a folder workspace that is the source project or contains it.");
   }
   await rm(resolvedPath, { recursive: true, force: true, maxRetries: 3 });
 };
