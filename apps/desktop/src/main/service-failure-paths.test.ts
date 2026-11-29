@@ -284,6 +284,24 @@ describe("run turns", () => {
     expect(workers.instances).toHaveLength(0);
   });
 
+  it("keeps a run stopped during its folder baseline cancelled, with its workspace, when the baseline then fails", async () => {
+    const { db, controller, project, request } = await setup();
+    let failBaseline!: () => void;
+    vi.spyOn(serviceOf(controller, "runLifecycle") as unknown as { captureFolderBaselineSnapshot: () => Promise<void> }, "captureFolderBaselineSnapshot")
+      .mockImplementationOnce(() => new Promise((_resolve, reject) => { failBaseline = () => reject(new Error("disk full")); }));
+    const creating = controller.createRun({ ...request, projectId: project.id, workspaceType: "copy" });
+    await vi.waitFor(() => expect(failBaseline).toBeTypeOf("function"));
+    const [run] = db.listRunsForProject(project.id);
+
+    await controller.cancelRun(run!.id);
+    failBaseline();
+
+    await expect(creating).resolves.toMatchObject({ id: run!.id, status: "cancelled", errorMessage: "Run cancelled by user." });
+    expect(existsSync(run!.worktreePath)).toBe(true);
+    expect(db.getRunSteps(run!.id).some((step) => step.title === "Folder snapshot failed")).toBe(false);
+    expect(workers.instances).toHaveLength(0);
+  });
+
   it("launches no worker for a reviewer that validation stops while it is prepared", async () => {
     const { db, controller, provider, model, runInput } = await setup();
     const run = db.createRun({ ...runInput, kind: "council-review" });

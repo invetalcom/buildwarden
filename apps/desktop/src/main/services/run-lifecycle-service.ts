@@ -50,10 +50,16 @@ export class RunLifecycleService extends AppService<
     });
   }
 
-  async captureFolderBaselineSnapshotOrFail(run: RunRecord, project: ProjectRecord): Promise<void> {
+  /**
+   * Captures the baseline of a folder run, or marks the run failed and removes its resources. When the
+   * user stopped `startAttempt` meanwhile, a failure changes nothing: the run stays cancelled and keeps
+   * its workspace, and the caller's start ends without a worker.
+   */
+  async captureFolderBaselineSnapshotOrFail(run: RunRecord, project: ProjectRecord, startAttempt?: RunStartAttempt): Promise<void> {
     try {
       await this.captureFolderBaselineSnapshot(run);
     } catch (error) {
+      if (startAttempt?.cancelled) return;
       const detail = error instanceof Error ? error.message : String(error);
       const message = `Could not prepare the folder baseline snapshot for this run. ${detail}`;
       this.db.updateRunStatus(run.id, "failed", { errorMessage: message });
@@ -261,7 +267,7 @@ export class RunLifecycleService extends AppService<
     });
 
     if (input.skillIds !== undefined) this.services.skills.skillService.setSelection("run", run.id, input.skillIds);
-    await this.captureFolderBaselineSnapshotOrFail(run, project);
+    await this.captureFolderBaselineSnapshotOrFail(run, project, startAttempt);
     await this.startInitialTurn(run, provider, model, apiKey ?? "", {
       promptOverride: initialPromptForHarness || undefined,
       attachments: initialAttachments,
@@ -282,6 +288,8 @@ export class RunLifecycleService extends AppService<
     apiKey: string,
     options: NonNullable<Parameters<RunWorkerHost["startWorker"]>[5]> & { startAttempt: RunStartAttempt },
   ): Promise<void> {
+    // Stopped while the workspace was prepared: nothing to start.
+    if (options.startAttempt.cancelled) return;
     try {
       await this.services.turnState.capturePromptRestorePoint(run.id, "initial");
       const networkProxy = await this.services.settings.resolveNetworkProxyRuntimeConfig();
@@ -437,7 +445,7 @@ export class RunLifecycleService extends AppService<
       createdAt: new Date().toISOString(),
     });
 
-    await this.captureFolderBaselineSnapshotOrFail(run, project);
+    await this.captureFolderBaselineSnapshotOrFail(run, project, startAttempt);
     await this.startInitialTurn(run, provider, model, apiKey ?? "", {
       promptOverride: promptForHarness,
       attachments: initialAttachments,
