@@ -4,6 +4,8 @@ import {
   finalSummaryRepeatsTurn,
   latestTurnAnswerTexts,
   type ModelRecord,
+  type OrchestrationWakeMode,
+  orchestrationWaitStepText,
   parseProjectRunDefaultsSetting,
   type ProviderAccountRecord,
   RUN_VERIFICATION_FAILURE_PREFIX,
@@ -37,6 +39,8 @@ const buildRunTerminalOutcome = (input: {
   budgetExhaustion: RunBudgetExhaustion | undefined;
   failedVerificationResult: ProjectVerificationResult | undefined;
   waitingForSubagents: boolean;
+  /** What the waiting orchestration resumes on; it decides how the wait is labelled. */
+  wakeMode: OrchestrationWakeMode | null;
   inputTokens: number;
   outputTokens: number;
 }): RunTerminalOutcome => {
@@ -66,9 +70,10 @@ const buildRunTerminalOutcome = (input: {
     };
   }
   if (input.waitingForSubagents) {
+    const wait = orchestrationWaitStepText(input.wakeMode);
     return {
-      title: "Waiting for subagents to complete",
-      content: `The coordinator turn completed and is waiting for delegated subagents.\n${usage}`,
+      title: wait.title,
+      content: `${wait.content}\n${usage}`,
       status: "completed",
       errorMessage: null,
     };
@@ -301,6 +306,7 @@ export class RunWorkerTurn extends AppService<RunWorkerTurnDependencies> {
 
     const orchestration = run.delegationEnabled ? this.db.getOrchestrationByCoordinatorRunId(run.id) : null;
     const waitingForSubagents = !cancelledBeforeVerification && orchestration?.status === "waiting";
+    const wakeMode = waitingForSubagents ? orchestration.wakeMode : null;
     const verificationCommands = parseProjectRunDefaultsSetting(
       this.db.getSettings()[APP_SETTING_KEYS.projectRunDefaults],
     )[run.projectId]?.verificationCommands ?? [];
@@ -314,6 +320,7 @@ export class RunWorkerTurn extends AppService<RunWorkerTurnDependencies> {
       budgetExhaustion,
       failedVerificationResult,
       waitingForSubagents,
+      wakeMode,
       inputTokens,
       outputTokens,
     });
@@ -332,6 +339,8 @@ export class RunWorkerTurn extends AppService<RunWorkerTurnDependencies> {
       usageTotals: result.usage,
       cancelled: wasCancelled,
       waitingForSubagents,
+      // The timeline labels each wait by what it waited for, not by what the orchestration waits for now.
+      ...(wakeMode ? { orchestrationWakeMode: wakeMode } : {}),
       verificationGate: verificationCommands.length > 0,
       verificationPassed: verificationResults.length > 0 && failedVerificationResult === undefined,
       autonomyBudgetExhausted: Boolean(budgetExhaustion),

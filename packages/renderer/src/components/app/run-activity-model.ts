@@ -3,7 +3,9 @@ import {
   normalizeRunSubagentInfo,
   readEffortChangeMetadata,
   readModelHandoffMetadata,
+  orchestrationWaitStepText,
   type OrchestrationStatus,
+  type OrchestrationWakeMode,
   type RunMode,
   type RunSubagentInfo,
   type RunTimelineDensity,
@@ -90,8 +92,7 @@ export const isRunCompletionStatus = (step: RunActivityStep) => {
 export const isRunCancellationStep = (step: Pick<RunActivityStep, "eventType" | "title">) =>
   (step.eventType === "status" || step.eventType === "error") && step.title.trim().toLowerCase() === "run cancelled";
 
-const WAITING_FOR_SUBAGENTS_TITLE = "Waiting for subagents to complete";
-const WAITING_FOR_SUBAGENTS_CONTENT = "The coordinator turn completed and is waiting for delegated subagents.";
+const ORCHESTRATION_WAKE_MODES = new Set<string>(["all-terminal", "any-terminal", "attention", "adoption-decided"]);
 
 export const resolveRunStatusStepPresentation = (
   step: RunActivityStep,
@@ -101,10 +102,14 @@ export const resolveRunStatusStepPresentation = (
     return { title: step.title, content: step.content };
   }
 
+  // Each turn recorded what it waited for; older entries without it keep the subagent wording.
+  const recorded = safeParseMetadata(step.metadataJson).orchestrationWakeMode;
+  const wakeMode = typeof recorded === "string" && ORCHESTRATION_WAKE_MODES.has(recorded) ? recorded as OrchestrationWakeMode : null;
+  const wait = orchestrationWaitStepText(wakeMode);
   const usage = step.content.match(/(?:^|\r?\n)(Input tokens:[\s\S]*)$/i)?.[1];
   return {
-    title: WAITING_FOR_SUBAGENTS_TITLE,
-    content: usage ? `${WAITING_FOR_SUBAGENTS_CONTENT}\n${usage}` : WAITING_FOR_SUBAGENTS_CONTENT,
+    title: wait.title,
+    content: usage ? `${wait.content}\n${usage}` : wait.content,
   };
 };
 

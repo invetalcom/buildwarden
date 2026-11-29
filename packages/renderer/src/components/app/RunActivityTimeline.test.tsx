@@ -9,6 +9,7 @@ import {
   deriveRunSubagents,
   findFinalAnswerEntries,
   describeToolTarget,
+  resolveRunStatusStepPresentation,
   type RunActivityStep,
 } from "./run-activity-model";
 import { isOpenableToolPath, summarizeToolBatchItems } from "./run-activity-tool-model";
@@ -208,6 +209,42 @@ describe("run activity timeline shaping", () => {
     expect(waiting).not.toContain("Run completed successfully");
     expect(completed).toContain("Run completed");
     expect(completed).not.toContain("Waiting for subagents to complete");
+  });
+
+  it("labels each coordinator wait by what that turn waited for", () => {
+    const forSubagents = step(
+      "wait-subagents",
+      "status",
+      { waitingForSubagents: true, orchestrationWakeMode: "all-terminal" },
+      "The coordinator turn completed and is waiting for delegated subagents.\nInput tokens: 100\nOutput tokens: 20",
+    );
+    forSubagents.title = "Waiting for subagents to complete";
+    const forDecision = step(
+      "wait-decision",
+      "status",
+      { waitingForSubagents: true, orchestrationWakeMode: "adoption-decided" },
+      "The coordinator turn completed and is waiting for you to adopt or reject the proposed changes in the Agents panel.\nInput tokens: 200\nOutput tokens: 30",
+    );
+    forDecision.title = "Waiting for your decision on proposed changes";
+    const older = step("older", "status", {}, "The coordinator turn completed and is waiting for delegated subagents.\nInput tokens: 1");
+    older.title = "Waiting for subagents to complete";
+
+    // The orchestration now waits on the decision; the earlier turn still shows what it waited for.
+    expect(resolveRunStatusStepPresentation(forSubagents, "waiting").title).toBe("Waiting for subagents to complete");
+    expect(resolveRunStatusStepPresentation(forDecision, "waiting")).toEqual({
+      title: "Waiting for your decision on proposed changes",
+      content: "The coordinator turn completed and is waiting for you to adopt or reject the proposed changes in the Agents panel.\nInput tokens: 200\nOutput tokens: 30",
+    });
+    expect(resolveRunStatusStepPresentation(older, "waiting").title).toBe("Waiting for subagents to complete");
+
+    const markup = renderToStaticMarkup(
+      <RunActivityTimeline
+        steps={[forDecision]}
+        run={{ id: "coordinator", status: "completed", mode: "code", orchestrationStatus: "waiting" }}
+      />,
+    );
+    expect(markup).toContain("Waiting for your decision on proposed changes");
+    expect(markup).not.toContain("Waiting for subagents to complete");
   });
 
   it("cleans generated attachment text from single prompt entries", () => {

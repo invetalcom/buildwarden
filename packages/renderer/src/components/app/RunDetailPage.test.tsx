@@ -567,6 +567,7 @@ const makeOrchestration = (): OrchestrationDetail => ({
       activeTaskCount: 0,
       queuedTaskCount: 0,
       attentionTaskCount: 0,
+      pendingAdoptionTaskCount: 0,
       totalInputTokens: 1200,
       totalOutputTokens: 400,
       budgetTokensUsed: 500,
@@ -651,6 +652,26 @@ describe("OrchestrationAgentsPanel", () => {
       await clickText(container, "Adoption preview");
       expect(container.textContent).toContain("older-host.ts");
       expect(container.textContent).not.toContain("Merges with coordinator edits");
+    } finally {
+      unmount();
+    }
+  });
+
+  it("shows the Adopt button of changes the coordinator is waiting on without another click", async () => {
+    const waiting = makeOrchestration();
+    waiting.orchestration.status = "waiting";
+    waiting.orchestration.wakeMode = "adoption-decided";
+    waiting.orchestration.wakeTaskIds = ["task-1"];
+    waiting.pendingAdoptionTaskCount = 1;
+    const getOrchestrationAdoptionPreview = vi.fn<DesktopApi["getOrchestrationAdoptionPreview"]>(async (taskId) => ({
+      taskId, resultId: "result-1", status: "proposed", diff: "", changedFiles: ["greeting.txt"], conflicts: [], autoMerged: [], unsupportedPaths: [],
+    }));
+    const { container, unmount } = await renderPanel(waiting, { getOrchestrationAdoptionPreview });
+    try {
+      expect(container.textContent).toContain("1 change awaiting your decision");
+      expect(getOrchestrationAdoptionPreview).toHaveBeenCalledWith("task-1");
+      expect(container.textContent).toContain("greeting.txt");
+      expect([...container.querySelectorAll("button")].some((button) => button.textContent?.trim() === "Adopt")).toBe(true);
     } finally {
       unmount();
     }

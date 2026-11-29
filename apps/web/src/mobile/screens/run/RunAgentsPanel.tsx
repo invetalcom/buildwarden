@@ -72,6 +72,11 @@ export const RunAgentsPanel = ({ coordinatorRunId }: { coordinatorRunId: string 
         {detail.attentionTaskCount > 0 ? (
           <span className="text-xs font-medium text-[var(--ec-warning)]">{detail.attentionTaskCount} need attention</span>
         ) : null}
+        {detail.pendingAdoptionTaskCount > 0 ? (
+          <span className="text-xs font-medium text-[var(--ec-warning)]">
+            {detail.pendingAdoptionTaskCount} change{detail.pendingAdoptionTaskCount === 1 ? "" : "s"} awaiting your decision
+          </span>
+        ) : null}
       </div>
 
       {canOperate ? (

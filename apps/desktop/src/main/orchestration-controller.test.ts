@@ -1211,6 +1211,35 @@ describe("waiting for an adoption decision", () => {
     expect((followUp.mock.calls[0] as unknown as [string, string])[1]).toContain('Task "implemented" adoption decision: reject.');
   });
 
+  it("reports the recorded proposal and counts it as awaiting the user only while the coordinator waits on it", async () => {
+    const { db, controller, orchestration, internals, addTask, yieldCoordinator } = await fixture();
+    const other = addTask("other", "completed");
+    const created = db.createOrchestrationTask({
+      orchestrationId: orchestration.id, waveId: other.waveId, clientTaskId: "implemented", title: "implemented", prompt: "Implement",
+      roleId: "researcher", modelId: other.modelId, intent: "implement",
+    });
+    const task = db.updateOrchestrationTask(created.id, { status: "completed" });
+    vi.spyOn(serviceOf(controller, "orchestrationAdoption"), "getOrchestrationAdoptionPreview").mockResolvedValue({
+      taskId: task.id, status: "none", diff: "", changedFiles: ["greeting.txt"], conflicts: [], autoMerged: [], unsupportedPaths: [],
+    });
+    const pending = () => db.getOrchestrationDetailByCoordinatorRunId(orchestration.coordinatorRunId)?.pendingAdoptionTaskCount;
+
+    internals.runWorkers.set(orchestration.coordinatorRunId, {});
+    const proposal = await internals.executeOrchestrationTool(orchestration.coordinatorRunId, "call-propose", "buildwarden_adoption_propose", {
+      requestId: "request-propose", taskId: task.id,
+    });
+    expect(JSON.parse(proposal.content)).toMatchObject({ status: "proposed", changedFiles: ["greeting.txt"] });
+    // A proposal the coordinator does not wait on is not counted.
+    db.updateOrchestrationTask(other.id, { adoptionStatus: "proposed" });
+    expect(pending()).toBe(0);
+
+    await expect(yieldCoordinator("request-yield", "adoption-decided", [task.id])).resolves.toMatchObject({ waiting: true });
+    expect(pending()).toBe(1);
+
+    await controller.decideOrchestrationAdoption({ taskId: task.id, decision: "reject" });
+    expect(pending()).toBe(0);
+  });
+
   it("has nothing to wait for without a proposal", async () => {
     const { addTask, yieldCoordinator } = await fixture();
     const task = addTask("implemented", "completed");
