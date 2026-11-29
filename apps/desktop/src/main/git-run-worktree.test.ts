@@ -209,6 +209,17 @@ describe("GitService worktree removal guard", () => {
     expect(await readFile(join(unrelated, "keep.txt"), "utf8")).toBe("keep\n");
   });
 
+  it.runIf(process.platform !== "win32")("does not read backslashes in a POSIX folder name as separators", async () => {
+    const { root, repoPath } = await createRepository();
+    // One folder whose name merely contains the managed folder name between backslashes.
+    const lookalike = join(root, "data\\.buildwarden-worktrees\\run");
+    await mkdir(lookalike);
+    await writeFile(join(lookalike, "keep.txt"), "keep\n", "utf8");
+
+    await expect(new GitService().removeWorktree(repoPath, lookalike)).rejects.toThrow("Refusing to remove");
+    expect(await readFile(join(lookalike, "keep.txt"), "utf8")).toBe("keep\n");
+  });
+
   it("still removes a leftover folder below the worktree root and a registered worktree elsewhere", async () => {
     const { root, repoPath, git } = await createRepository();
     const service = new GitService();

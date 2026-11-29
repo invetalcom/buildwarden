@@ -488,7 +488,8 @@ const toComparablePath = (value: string): string => {
       // Keep the lexical path when neither the path nor its parent exists.
     }
   }
-  const normalized = resolved.replace(/\\/g, "/").replace(/\/+$/, "");
+  // A backslash separates path parts only on Windows; elsewhere it is part of a folder name.
+  const normalized = (process.platform === "win32" ? resolved.replace(/\\/g, "/") : resolved).replace(/\/+$/, "");
   return process.platform === "win32" ? normalized.toLowerCase() : normalized;
 };
 
