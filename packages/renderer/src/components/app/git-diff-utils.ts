@@ -54,7 +54,7 @@ export const parseGitDiffFiles = (diffText: string): FileDiffMetadata[] => {
     return [];
   }
   const patchText = patchStart.startsWith("@@ ") ? `--- a/changes.diff\n+++ b/changes.diff\n${patchStart}` : diffText;
-  return parsePatchFiles(patchText, undefined, true).flatMap((patch) => patch.files);
+  return parsePatchFiles(patchText, { throwOnError: true }).flatMap((patch) => patch.files);
 };
 
 /** Number of distinct files in a unified/git diff (0 if empty or unparseable). */
