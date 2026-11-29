@@ -149,6 +149,9 @@ it("stacks an error, a warning and toasts instead of placing them on top of each
   const toasts = container.querySelector('[aria-label="Application notifications"]');
   const stack = error?.parentElement;
   expect(stack?.className).toContain("fixed");
+  // A stack taller than the window scrolls instead of pushing its last buttons off screen.
+  expect(stack?.className).toContain("overflow-y-auto");
+  expect(stack?.className).toMatch(/max-h-\[calc\(100dvh/);
   expect(error?.className).not.toContain("fixed");
   expect(stack?.contains(warning ?? null)).toBe(true);
   expect(toasts?.parentElement).toBe(stack);

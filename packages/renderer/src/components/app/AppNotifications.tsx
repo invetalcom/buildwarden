@@ -203,7 +203,10 @@ export const AppNotifications = ({
     />
 
     {topNotificationsVisible ? (
-    <div className="pointer-events-none fixed right-4 top-14 z-[20050] flex w-[calc(100vw-2rem)] max-w-md flex-col gap-2 *:pointer-events-auto">
+    // Taller than the window, the stack scrolls so the lowest buttons stay reachable. The padding
+    // keeps the cards where they were (1rem from the right, 3.5rem from the top, at most 28rem
+    // wide) and leaves room for their shadows, which the scroll box would otherwise cut off.
+    <div className="app-scrollbar pointer-events-none fixed right-0 top-10 z-[20050] flex max-h-[calc(100dvh-2.5rem)] w-screen max-w-[30rem] flex-col gap-2 overflow-y-auto px-4 pb-10 pt-4 *:pointer-events-auto *:shrink-0">
       <ErrorNotification
         stacked
         error={error ?? connectionError?.message ?? null}
