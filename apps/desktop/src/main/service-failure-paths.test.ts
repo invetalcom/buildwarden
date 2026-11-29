@@ -264,6 +264,29 @@ describe("run turns", () => {
     expect(serviceOf(controller, "activeWorkers").runWorkers.has(run!.id)).toBe(false);
   });
 
+  it("launches only the follow-up sent after a stop, not the stopped first start", async () => {
+    const { db, controller, project, request } = await setup();
+    let releaseSkills!: () => void;
+    const skills = serviceOf(controller, "skills");
+    const prepare = skills.prepareSessionSkills.bind(skills);
+    vi.spyOn(skills, "prepareSessionSkills").mockImplementationOnce((...args) => new Promise((resolve, reject) => {
+      releaseSkills = () => { prepare(...args).then(resolve, reject); };
+    }));
+    const creating = controller.createRun({ ...request, projectId: project.id, workspaceType: "copy" });
+    await vi.waitFor(() => expect(releaseSkills).toBeTypeOf("function"));
+    const [run] = db.listRunsForProject(project.id);
+
+    await controller.cancelRun(run!.id);
+    await controller.followUpRun(run!.id, "Try again");
+    expect(workers.instances).toHaveLength(1);
+    const followUpWorker = serviceOf(controller, "activeWorkers").runWorkers.get(run!.id)?.worker;
+    releaseSkills();
+    await creating;
+
+    expect(workers.instances).toHaveLength(1);
+    expect(serviceOf(controller, "activeWorkers").runWorkers.get(run!.id)?.worker).toBe(followUpWorker);
+  });
+
   it.each(["provider-session", "checkpoint"] as const)("leaves a %s recovery whose worker cannot start failed and recoverable", async (kind) => {
     const { db, controller, provider, runInput } = await setup();
     const run = db.createRun(runInput);

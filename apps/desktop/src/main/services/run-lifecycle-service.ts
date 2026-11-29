@@ -20,7 +20,7 @@ import { AppService } from "./app-service";
 import { ACTIVE_RUN_STATUSES, type RunStartOptions, SELECTED_PROJECT_KEY, SELECTED_RUN_KEY } from "./app-service-constants";
 import { assertModelBelongsToProvider, providerAllowsMissingApiKey } from "./provider-model-support";
 import { resolveProviderExecutionOptions } from "./run-execution-settings";
-import { RunStartCancelledError } from "./run-start-cancelled";
+import { RunStartCancelledError, type RunStartAttempt } from "./run-start-cancelled";
 import { AUTOMATION_RUN_NOTE, buildPromptWithRunGoal, mergeProjectTaskRunAttachments, normalizeRunGoalText } from "./run-step-content";
 import type { RunWorkerHost } from "./run-worker-host";
 
@@ -247,6 +247,7 @@ export class RunLifecycleService extends AppService<
       "Run queued",
       workspaceType === "local" ? `Using ${this.services.workspaceGuard.getRunWorkspaceLabel(run)}` : `Preparing workspace ${worktreePath}`,
     );
+    using startAttempt = this.services.activeWorkers.beginRunStart(run.id);
     run = this.db.updateRunStatus(run.id, "preparing");
     this.services.runEvents.emitEvent({
       runId: run.id,
@@ -264,6 +265,7 @@ export class RunLifecycleService extends AppService<
       providerOptions: executionOptions,
       yoloMode: input.yoloMode === true,
       ...(nativeCommand ? { nativeCommand: true } : {}),
+      startAttempt,
     });
 
     return this.db.getRun(run.id);
@@ -275,7 +277,7 @@ export class RunLifecycleService extends AppService<
     provider: ProviderAccountRecord,
     model: ModelRecord,
     apiKey: string,
-    options: Parameters<RunWorkerHost["startWorker"]>[5],
+    options: NonNullable<Parameters<RunWorkerHost["startWorker"]>[5]> & { startAttempt: RunStartAttempt },
   ): Promise<void> {
     try {
       await this.services.turnState.capturePromptRestorePoint(run.id, "initial");
@@ -283,8 +285,8 @@ export class RunLifecycleService extends AppService<
       const worker = await this.services.runWorkerHost.startWorker(run, provider, model, apiKey, networkProxy, options);
       this.services.activeWorkers.runWorkers.set(run.id, { worker, cancelled: false, providerType: provider.providerType });
     } catch (error) {
-      // The user stopped the run before its worker started; it stays cancelled, also when preparation then failed.
-      if (error instanceof RunStartCancelledError || this.db.getRun(run.id).status === "cancelled") return;
+      // The user stopped this start before its worker started; it stays cancelled, also when preparation then failed.
+      if (error instanceof RunStartCancelledError || options.startAttempt.cancelled) return;
       const message = error instanceof Error ? error.message : String(error);
       this.db.updateRunStatus(run.id, "failed", { errorMessage: message });
       await this.services.runEvents.recordRunEvent(run.id, "error", "Run could not start", message)
@@ -415,6 +417,7 @@ export class RunLifecycleService extends AppService<
         continuedFromBranch: sourceRun.branchName,
       },
     );
+    using startAttempt = this.services.activeWorkers.beginRunStart(run.id);
     run = this.db.updateRunStatus(run.id, "preparing");
     this.services.runEvents.emitEvent({
       runId: run.id,
@@ -434,6 +437,7 @@ export class RunLifecycleService extends AppService<
       attachments: initialAttachments,
       providerOptions: executionOptions,
       yoloMode: input.yoloMode === true,
+      startAttempt,
     });
 
     return this.db.getRun(run.id);

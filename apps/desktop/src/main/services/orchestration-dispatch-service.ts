@@ -170,6 +170,7 @@ export class OrchestrationDispatchService extends AppService<
       anthropicEffort: childExecutionOptions?.anthropicEffort,
       executionOptions: childExecutionOptions,
     });
+    using startAttempt = this.services.activeWorkers.beginRunStart(child.id);
     child = this.db.updateRunStatus(child.id, "preparing");
     await this.services.runLifecycle.captureFolderBaselineSnapshotOrFail(child, project);
     await this.services.turnState.capturePromptRestorePoint(child.id, "initial");
@@ -192,6 +193,7 @@ export class OrchestrationDispatchService extends AppService<
         promptOverride: prompt,
         providerOptions: childExecutionOptions,
         yoloMode: inheritedFullAccess,
+        startAttempt,
       },
     );
     this.services.activeWorkers.runWorkers.set(child.id, { worker, cancelled: false, providerType: provider.providerType });
@@ -547,6 +549,7 @@ export class OrchestrationDispatchService extends AppService<
       // As at its first start: a child within the depth limit may delegate.
       mayDelegate: Boolean(child.delegationEnabled),
     });
+    using startAttempt = this.services.activeWorkers.beginRunStart(child.id);
     this.db.updateRunStatus(child.id, "preparing", { errorMessage: null });
     this.services.skills.skillService.inheritSelection("run", child.id, coordinator.id);
     const worker = await this.services.runWorkerHost.startWorker(
@@ -559,6 +562,7 @@ export class OrchestrationDispatchService extends AppService<
         promptOverride: prompt,
         providerOptions: childExecutionOptions,
         yoloMode: inheritedFullAccess,
+        startAttempt,
       },
     );
     this.services.activeWorkers.runWorkers.set(child.id, { worker, cancelled: false, providerType: provider.providerType });

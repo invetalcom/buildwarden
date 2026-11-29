@@ -215,6 +215,7 @@ export class RunTurnService extends AppService<
       ...followUpLogMetadata,
       ...this.services.runEvents.buildStoredAttachmentMetadata(options?.attachments),
     });
+    using startAttempt = this.services.activeWorkers.beginRunStart(run.id);
     // Published task results retain prior reports; the live summary belongs to this turn.
     this.db.updateRunStatus(run.id, "preparing", { errorMessage: null,
       ...(run.kind === "orchestration-task" ? { summary: "" } : {}),
@@ -239,10 +240,11 @@ export class RunTurnService extends AppService<
           isOrchestrationUpdate,
           ...(sendVerbatim ? { nativeCommand: true } : {}),
           ...(resumeFallbackContext ? { resumeFallbackContext } : {}),
+          startAttempt,
         },
       );
     } catch (error) {
-      if (error instanceof RunStartCancelledError || this.db.getRun(run.id).status === "cancelled") {
+      if (error instanceof RunStartCancelledError || startAttempt.cancelled) {
         // Stopped before its worker started: the prompt is in the history, like a turn stopped right after it began.
         this.services.followUps.acceptQueuedFollowUp(extraLogMetadata);
         return this.db.getRun(run.id);

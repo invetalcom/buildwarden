@@ -20,7 +20,7 @@ import { resolveMcpServerRuntimeConfigs } from "../mcp-server-registry";
 import { ORCHESTRATION_TOOL_DEFINITIONS } from "../orchestration-tools";
 import { AppService } from "./app-service";
 import { requireKnownProvider } from "./provider-model-support";
-import { RunStartCancelledError } from "./run-start-cancelled";
+import { RunStartCancelledError, type RunStartAttempt } from "./run-start-cancelled";
 import { parseMetadataRecord } from "./run-step-content";
 import { RunWorkerTurn, type RunWorkerTurnDependencies } from "./run-worker-turn";
 
@@ -50,12 +50,16 @@ export class RunWorkerHost extends AppService<RunWorkerTurnDependencies | "orche
       nativeCommand?: boolean;
       /** Full conversation for a fresh session when the expected session resume fails. */
       resumeFallbackContext?: string;
+      /** The start this worker belongs to, from `ActiveWorkers.beginRunStart`. Every start in the app passes one. */
+      startAttempt?: RunStartAttempt;
     },
   ): Promise<Worker> {
     this.services.activeWorkers.requireAgentWorkersAvailable();
-    // The user may stop the run while its turn is prepared; it then reads cancelled and gets no worker.
+    // The user may stop the run while its turn is prepared; that attempt then gets no worker. The run's
+    // status cannot tell: a follow-up sent after the stop marks it preparing again.
+    const startAttempt = options?.startAttempt;
     const requireNotCancelled = () => {
-      if (this.db.getRun(run.id).status === "cancelled") throw new RunStartCancelledError();
+      if (startAttempt ? startAttempt.cancelled : this.db.getRun(run.id).status === "cancelled") throw new RunStartCancelledError();
     };
     requireNotCancelled();
     requireKnownProvider(provider);

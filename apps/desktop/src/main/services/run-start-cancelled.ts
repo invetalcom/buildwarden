@@ -5,3 +5,13 @@ export class RunStartCancelledError extends Error {
     this.name = "RunStartCancelledError";
   }
 }
+
+/**
+ * One attempt to start a turn of a run, from the moment it begins preparing until its worker is
+ * registered or the start fails. A stop marks only this attempt, so a later start of the same run,
+ * such as a follow-up sent after the stop, still launches.
+ */
+export interface RunStartAttempt extends Disposable {
+  readonly runId: string;
+  cancelled: boolean;
+}

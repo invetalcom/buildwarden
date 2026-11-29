@@ -300,16 +300,18 @@ export class CouncilRunService extends AppService<
       yoloMode: false,
       executionOptions,
     });
+    using startAttempt = this.services.activeWorkers.beginRunStart(child.id);
     child = this.db.updateRunStatus(child.id, "preparing");
     try {
       const worker = await this.services.runWorkerHost.startWorker(child, provider, model, apiKey ?? "", await this.services.settings.resolveNetworkProxyRuntimeConfig(), {
         promptOverride: input.prompt,
         providerOptions: executionOptions,
         yoloMode: false,
+        startAttempt,
       });
       this.services.activeWorkers.runWorkers.set(child.id, { worker, cancelled: false, providerType: provider.providerType });
     } catch (error) {
-      if (!(error instanceof RunStartCancelledError)) {
+      if (!(error instanceof RunStartCancelledError) && !startAttempt.cancelled) {
         this.db.updateRunStatus(child.id, "failed", { errorMessage: error instanceof Error ? error.message : String(error) });
       }
       await this.releaseCouncilChildWorkspace(child);

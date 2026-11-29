@@ -8,7 +8,7 @@ import { SESSION_INTERRUPTED_MESSAGE } from "./app-service-constants";
 import { providerAllowsMissingApiKey, providerSupportsInterruptedRunRecovery, requireKnownProvider } from "./provider-model-support";
 import { latestRunExecutionSettings } from "./run-execution-settings";
 import { resolveRecoveryKind } from "./run-recovery-kind";
-import { RunStartCancelledError } from "./run-start-cancelled";
+import { RunStartCancelledError, type RunStartAttempt } from "./run-start-cancelled";
 import { AUTOMATION_RUN_NOTE, latestTurnRequest } from "./run-step-content";
 
 /** Resumes interrupted runs and rewinds runs to earlier prompts. */
@@ -151,6 +151,7 @@ export class RunRecoveryService extends AppService<
 
     // A failing lookup must leave the interrupted run recoverable.
     const networkProxy = await this.services.settings.resolveNetworkProxyRuntimeConfig();
+    using startAttempt = this.services.activeWorkers.beginRunStart(run.id);
     this.db.updateRunStatus(run.id, "preparing", { errorMessage: null });
     await this.services.runEvents.appendRunEvent(
       run.id,
@@ -160,11 +161,12 @@ export class RunRecoveryService extends AppService<
       { recoveredInterruptedSession: true, recoveryKind: "provider-session" },
     );
 
-    await this.startRecoveryWorker(run, provider, () => this.services.runWorkerHost.startWorker(run, provider, model, apiKey ?? "", networkProxy, {
+    await this.startRecoveryWorker(run, provider, startAttempt, () => this.services.runWorkerHost.startWorker(run, provider, model, apiKey ?? "", networkProxy, {
       promptOverride: this.buildInterruptedRunRecoveryPrompt(run),
       recoverSkills: true,
       providerOptions: this.services.turnState.getLatestRunExecutionOptions(run.id, provider),
       yoloMode: latestRunExecutionSettings(this.db.getRunSteps(run.id))?.yoloMode === true,
+      startAttempt,
     }));
   }
 
@@ -173,13 +175,13 @@ export class RunRecoveryService extends AppService<
    * user stopped it) instead of preparing, and a new interruption step offers recovery again: the
    * checkpoint and the provider session are kept.
    */
-  private async startRecoveryWorker(run: RunRecord, provider: ProviderAccountRecord, start: () => Promise<Worker>): Promise<void> {
+  private async startRecoveryWorker(run: RunRecord, provider: ProviderAccountRecord, startAttempt: RunStartAttempt, start: () => Promise<Worker>): Promise<void> {
     let worker: Worker;
     try {
       worker = await start();
     } catch (error) {
       // A stop during preparation wins over an error that preparation raised afterwards.
-      const cancelled = error instanceof RunStartCancelledError || this.db.getRun(run.id).status === "cancelled";
+      const cancelled = error instanceof RunStartCancelledError || startAttempt.cancelled;
       const message = error instanceof Error ? error.message : String(error);
       if (!cancelled) this.db.updateRunStatus(run.id, "failed", { errorMessage: message });
       await this.services.runEvents.appendRunEvent(run.id, "status", cancelled ? "Recovery stopped" : "Recovery could not start", message, {
@@ -316,6 +318,7 @@ export class RunRecoveryService extends AppService<
     }
 
     const networkProxy = await this.services.settings.resolveNetworkProxyRuntimeConfig();
+    using startAttempt = this.services.activeWorkers.beginRunStart(run.id);
     this.db.updateRunStatus(run.id, "preparing", { errorMessage: null });
     await this.services.runEvents.appendRunEvent(
       run.id,
@@ -325,9 +328,10 @@ export class RunRecoveryService extends AppService<
       { resumedFromCheckpoint: true, recoveredInterruptedSession: origin === "manual", round: checkpoint.round },
     );
 
-    await this.startRecoveryWorker(run, provider, () => this.services.runWorkerHost.startWorker(run, provider, model, apiKey ?? "", networkProxy, {
+    await this.startRecoveryWorker(run, provider, startAttempt, () => this.services.runWorkerHost.startWorker(run, provider, model, apiKey ?? "", networkProxy, {
       providerOptions: this.services.turnState.getLatestRunExecutionOptions(run.id, provider),
       yoloMode: latestRunExecutionSettings(this.db.getRunSteps(run.id))?.yoloMode === true,
+      startAttempt,
     }));
     return true;
   }
