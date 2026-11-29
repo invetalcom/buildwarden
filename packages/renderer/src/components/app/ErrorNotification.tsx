@@ -1,9 +1,11 @@
 import { GIT_PROJECT_NOT_ON_NAMED_BRANCH_MESSAGE, isDetachedHeadProjectErrorMessage } from "@buildwarden/shared";
-import { AlertTriangle, X } from "lucide-react";
+import { AlertTriangle } from "lucide-react";
 import { Spinner } from "../ui/motion";
 import { Button } from "../ui/button";
 import { Card } from "../ui/card";
 import { Select } from "../ui/select";
+import { NotificationDismissButton, NotificationIcon } from "./notification-parts";
+import { NOTIFICATION_WIDTH, notificationCardClassName } from "./notification-styles";
 
 export interface ErrorNotificationProps {
   error: string | null;
@@ -25,38 +27,37 @@ export const ErrorNotification = ({ error, selectedProjectName = null, detachedC
   }
   const detachedHead = isDetachedHeadProjectErrorMessage(error);
   return (
-    <div className={stacked ? "w-full" : "fixed right-4 top-14 z-[20050] w-[calc(100vw-2rem)] max-w-md"} role="alert">
-      <Card data-ui="notification" className="border-[var(--ec-danger-ring)] bg-[var(--ec-panel)] p-4 shadow-2xl shadow-[var(--ec-danger-soft)] backdrop-blur">
-        <div className="flex items-start gap-3">
-          <div className="mt-0.5 rounded-full border border-[var(--ec-danger-ring)] bg-[var(--ec-danger-soft)] p-2 text-[var(--ec-danger)]"><AlertTriangle className="h-4 w-4" /></div>
+    <div className={stacked ? "w-full" : `fixed right-4 top-12 z-[20050] ${NOTIFICATION_WIDTH}`} role="alert">
+      <Card data-ui="notification" className={notificationCardClassName("danger")}>
+        <div className="flex items-start gap-2.5">
+          <NotificationIcon tone="danger" icon={AlertTriangle} />
           <div className="min-w-0 flex-1">
-            <p className="text-xs text-[var(--ec-danger)]">Error</p>
-            {detachedHead && selectedProjectName && <p className="mt-1.5 truncate text-sm font-medium text-[var(--ec-text)]" title={selectedProjectName}>Project: {selectedProjectName}</p>}
-            <p className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-words text-sm text-[var(--ec-danger)]">{detachedHead ? GIT_PROJECT_NOT_ON_NAMED_BRANCH_MESSAGE : error}</p>
-            {action && <Button type="button" variant="secondary" size="sm" className="mt-3" onClick={action.onClick}>{action.label}</Button>}
+            <p className="text-[11px] font-semibold text-[var(--ec-danger)]">Error</p>
+            {detachedHead && selectedProjectName && <p className="mt-0.5 truncate text-[13px] font-medium text-[var(--ec-text)]" title={selectedProjectName}>Project: {selectedProjectName}</p>}
+            <p className="app-scrollbar mt-0.5 max-h-24 overflow-auto whitespace-pre-wrap break-words text-xs leading-snug text-[var(--ec-danger)]">{detachedHead ? GIT_PROJECT_NOT_ON_NAMED_BRANCH_MESSAGE : error}</p>
+            {action && <Button type="button" variant="secondary" size="xs" className="mt-1.5" onClick={action.onClick}>{action.label}</Button>}
             {detachedHead && (
-              <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-stretch">
+              <div className="mt-1.5 flex flex-col gap-1.5 sm:flex-row sm:items-stretch">
                 <label className="sr-only" htmlFor="error-detached-branch">Branch to check out</label>
                 <Select
                   id="error-detached-branch"
                   className="min-w-0 flex-1"
-                  triggerClassName="min-h-10 border-[var(--ec-danger-ring)] bg-[var(--ec-danger-soft)] text-[var(--ec-danger)] hover:border-[var(--ec-danger-ring)]"
+                  triggerClassName="border-[var(--ec-danger-ring)] bg-[var(--ec-danger-soft)] text-[var(--ec-danger)] hover:border-[var(--ec-danger-ring)]"
                   menuClassName="border-[var(--ec-danger-ring)] ring-[var(--ec-danger-ring)]"
                   value={detachedCheckoutBranch}
                   onValueChange={onDetachedCheckoutBranchChange}
                   disabled={projectCheckoutBusy || availableRunBranches.length === 0}
                   options={availableRunBranches.map((name) => ({ value: name, label: name }))}
                 />
-                <Button type="button" variant="secondary" className="shrink-0 border-[var(--ec-danger-ring)] bg-[var(--ec-danger-soft)] text-[var(--ec-danger)] hover:bg-[var(--ec-danger-soft)]" disabled={projectCheckoutBusy || !detachedCheckoutBranch.trim()} onClick={onSubmitCheckoutDetachedProjectBranch}>
+                <Button type="button" variant="secondary" size="sm" className="shrink-0 border-[var(--ec-danger-ring)] bg-[var(--ec-danger-soft)] text-[var(--ec-danger)] hover:bg-[var(--ec-danger-soft)]" disabled={projectCheckoutBusy || !detachedCheckoutBranch.trim()} onClick={onSubmitCheckoutDetachedProjectBranch}>
                   {projectCheckoutBusy ? <><Spinner className="mr-2 h-4 w-4" aria-hidden />Checking out...</> : "Check out branch"}
                 </Button>
               </div>
             )}
           </div>
-          <button type="button" className="rounded-lg border border-[var(--ec-border)] bg-[var(--ec-panel)] p-1.5 text-[var(--ec-muted)] transition hover:bg-[var(--ec-hover)] hover:text-[var(--ec-text)]" onClick={onDismissError} aria-label="Dismiss error notification"><X className="h-4 w-4" /></button>
+          <NotificationDismissButton label="Dismiss error notification" onClick={onDismissError} />
         </div>
       </Card>
     </div>
   );
 };
-

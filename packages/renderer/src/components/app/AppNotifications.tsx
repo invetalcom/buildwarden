@@ -8,11 +8,13 @@ import {
   type RunListItem,
   type ShellApprovalDecision,
 } from "@buildwarden/shared";
-import { AlertTriangle, CalendarClock, ChevronRight, GitPullRequest, PackageCheck, ShieldCheck, SquareTerminal, X } from "lucide-react";
+import { AlertTriangle, CalendarClock, ChevronRight, GitPullRequest, PackageCheck, ShieldCheck, SquareTerminal } from "lucide-react";
 import { Spinner } from "../ui/motion";
 import { Button } from "../ui/button";
 import { Card } from "../ui/card";
 import { ErrorNotification } from "./ErrorNotification";
+import { NotificationDismissButton, NotificationIcon, NotificationStack } from "./notification-parts";
+import { notificationCardClassName } from "./notification-styles";
 import { useInstanceContext } from "../../lib/instance-context";
 
 export interface ShellApprovalRequestState {
@@ -84,49 +86,46 @@ const ShellApprovalNotifications = ({ submittingShellApprovalIds = noSubmittingA
     return null;
   }
   return (
-    <div className="fixed bottom-4 right-4 z-[20040] flex w-[calc(100vw-2rem)] max-w-xl flex-col gap-2" role="region" aria-live="assertive" aria-label="Shell command approvals">
+    <NotificationStack edge="bottom" role="region" aria-live="assertive" aria-label="Shell command approvals">
       {visibleShellApprovals.map((request, index) => {
         const target = getShellApprovalTarget(request);
         const visibleStartedAt = visibleShellApprovalStartedAtById[request.requestId] ?? now;
         const secondsRemaining = Math.max(0, Math.ceil((visibleStartedAt + 30_000 - now) / 1000));
         const submitting = submittingShellApprovalIds.has(request.requestId);
         return (
-          <Card key={request.requestId} data-ui="notification" className="border-[var(--ec-warning-ring)] bg-[var(--ec-panel)] p-3 shadow-2xl shadow-[var(--ec-warning-soft)] backdrop-blur">
-            <div className="flex flex-col gap-2.5">
-              <div className="flex items-start gap-2.5">
-                <div className="rounded-md border border-[var(--ec-warning-ring)] bg-[var(--ec-warning-soft)] p-1.5 text-[var(--ec-warning)]"><SquareTerminal className="h-3.5 w-3.5" aria-hidden /></div>
-                <div className="min-w-0 flex-1">
-                  <div className="flex min-w-0 items-center gap-2">
-                    <p className="truncate text-[11px] font-semibold text-[var(--ec-warning)]">{request.toolApproval ? "Tool approval needed" : "Shell approval needed"}</p>
-                    <span className="shrink-0 rounded-full border border-[var(--ec-warning-ring)] bg-[var(--ec-warning-soft)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--ec-warning)]">{secondsRemaining}s left</span>
-                    {visibleShellApprovals.length > 1 && <span className="shrink-0 rounded-full border border-[var(--ec-border)] bg-[var(--ec-panel)] px-1.5 py-0.5 text-[10px] text-[var(--ec-muted)]">{index + 1}/{shellApprovalQueueLength}</span>}
-                  </div>
-                  <p className="mt-0.5 truncate text-sm font-medium text-[var(--ec-text)]" title={target?.run.prompt ?? undefined}>{target?.run.prompt ?? "Agent run is waiting for a command decision"}</p>
+          <Card key={request.requestId} data-ui="notification" className={notificationCardClassName("warning")}>
+            <div className="flex items-start gap-2.5">
+              <NotificationIcon tone="warning" icon={SquareTerminal} />
+              <div className="min-w-0 flex-1">
+                <div className="flex min-w-0 items-center gap-1.5 text-[11px]" title="Outside the safe allowlist. Auto-denies if no decision is made.">
+                  <p className="truncate font-semibold text-[var(--ec-warning)]">{request.toolApproval ? "Tool approval needed" : "Shell approval needed"}</p>
+                  <span className="shrink-0 tabular-nums text-[var(--ec-warning)]">· auto-deny in {secondsRemaining}s</span>
+                  {visibleShellApprovals.length > 1 && <span className="ml-auto shrink-0 tabular-nums text-[var(--ec-muted)]">{index + 1}/{shellApprovalQueueLength}</span>}
+                </div>
+                <div className="mt-0.5 flex min-w-0 items-center gap-1.5">
+                  <p className="min-w-0 flex-1 truncate text-[13px] font-medium text-[var(--ec-text)]" title={target?.run.prompt ?? undefined}>{target?.run.prompt ?? "Agent run is waiting for a command decision"}</p>
+                  <Button type="button" variant="ghost" size="xs" className="-my-1 h-6 shrink-0 gap-0.5 px-1.5 text-[var(--ec-accent)]" onClick={() => onOpenShellApprovalRun(request)}>Go to run<ChevronRight className="h-3.5 w-3.5 shrink-0" aria-hidden /></Button>
                 </div>
               </div>
-              <pre className="app-scrollbar max-h-20 overflow-auto rounded-md border border-[var(--ec-border)] bg-[var(--ec-panel)] px-2.5 py-2 text-[11px] leading-relaxed text-[var(--ec-text)]">{request.command}</pre>
-              <div className="flex flex-col gap-2">
-                <p className="text-[11px] leading-snug text-[var(--ec-muted)]">Outside the safe allowlist. Auto-denies if no decision is made.</p>
-                <div className="flex flex-wrap items-center justify-end gap-1.5">
-                  <Button type="button" variant="secondary" size="sm" className="h-8 gap-1.5 border-[var(--ec-accent-ring)] bg-[var(--ec-accent-soft)] px-2.5 text-xs text-[var(--ec-accent)] hover:bg-[var(--ec-accent-soft)]" onClick={() => onOpenShellApprovalRun(request)}><ChevronRight className="h-3.5 w-3.5 shrink-0" aria-hidden />Go to run</Button>
-                  <Button type="button" variant="ghost" size="sm" className="h-8 px-2.5 text-xs" onClick={() => onRespondToShellApproval(request, "deny")} disabled={submitting}>Deny</Button>
-                  <Button type="button" variant="secondary" size="sm" className="h-8 px-2.5 text-xs" onClick={() => onRespondToShellApproval(request, "allow-once")} disabled={submitting}>Allow once</Button>
-                  {!request.onceOnly && <>
-                    <Button type="button" variant="secondary" size="sm" className="h-8 px-2.5 text-xs" onClick={() => onRespondToShellApproval(request, "allow-for-run")} disabled={submitting} title="Remember this exact command until the run ends">For this run</Button>
-                    <Button type="button" size="sm" className="h-8 gap-1.5 px-2.5 text-xs" onClick={() => onRespondToShellApproval(request, "allow-always")} disabled={submitting} title={request.toolApproval ? "Always allow this action in this project" : "Adds an exact-match regex for this command to Settings"}><ShieldCheck className="h-3.5 w-3.5 shrink-0" aria-hidden />Always allow</Button>
-                  </>}
-                </div>
-              </div>
+            </div>
+            <pre className="app-scrollbar mt-1.5 max-h-16 overflow-auto rounded-md bg-[var(--ec-control)] px-2 py-1 text-[11px] leading-snug text-[var(--ec-text)]">{request.command}</pre>
+            <div className="mt-1.5 flex flex-wrap items-center justify-end gap-1">
+              <Button type="button" variant="ghost" size="xs" onClick={() => onRespondToShellApproval(request, "deny")} disabled={submitting}>Deny</Button>
+              <Button type="button" variant="secondary" size="xs" onClick={() => onRespondToShellApproval(request, "allow-once")} disabled={submitting}>Allow once</Button>
+              {!request.onceOnly && <>
+                <Button type="button" variant="secondary" size="xs" onClick={() => onRespondToShellApproval(request, "allow-for-run")} disabled={submitting} title="Remember this exact command until the run ends">For this run</Button>
+                <Button type="button" size="xs" className="gap-1" onClick={() => onRespondToShellApproval(request, "allow-always")} disabled={submitting} title={request.toolApproval ? "Always allow this action in this project" : "Adds an exact-match regex for this command to Settings"}><ShieldCheck className="h-3.5 w-3.5 shrink-0" aria-hidden />Always allow</Button>
+              </>}
             </div>
           </Card>
         );
       })}
       {queuedShellApprovalCount > 0 && (
-        <div className="self-end rounded-full border border-[var(--ec-warning-ring)] bg-[var(--ec-panel)] px-3 py-1 text-[11px] font-medium text-[var(--ec-warning)] shadow-lg backdrop-blur">
+        <div className="self-end rounded-full bg-[var(--ec-panel)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--ec-warning)] shadow-lg backdrop-blur">
           {queuedShellApprovalCount} more approval{queuedShellApprovalCount === 1 ? "" : "s"} queued
         </div>
       )}
-    </div>
+    </NotificationStack>
   );
 };
 
@@ -203,10 +202,7 @@ export const AppNotifications = ({
     />
 
     {topNotificationsVisible ? (
-    // Taller than the window, the stack scrolls so the lowest buttons stay reachable. The padding
-    // keeps the cards where they were (1rem from the right, 3.5rem from the top, at most 28rem
-    // wide) and leaves room for their shadows, which the scroll box would otherwise cut off.
-    <div className="app-scrollbar pointer-events-none fixed right-0 top-10 z-[20050] flex max-h-[calc(100dvh-2.5rem)] w-screen max-w-[30rem] flex-col gap-2 overflow-y-auto px-4 pb-10 pt-4 *:pointer-events-auto *:shrink-0">
+    <NotificationStack edge="top">
       <ErrorNotification
         stacked
         error={error ?? connectionError?.message ?? null}
@@ -223,80 +219,60 @@ export const AppNotifications = ({
       />
 
       {appWarning ? (
-        <Card className="border-[var(--ec-warning-ring)] bg-[var(--ec-panel)] p-4 shadow-2xl shadow-[var(--ec-warning-soft)] backdrop-blur">
-          <div className="flex items-start gap-3">
-            <div className="mt-0.5 rounded-full border border-[var(--ec-warning-ring)] bg-[var(--ec-warning-soft)] p-2 text-[var(--ec-warning)]">
-              <AlertTriangle className="h-4 w-4" />
-            </div>
+        <Card data-ui="notification" className={notificationCardClassName("warning")}>
+          <div className="flex items-start gap-2.5">
+            <NotificationIcon tone="warning" icon={AlertTriangle} />
             <div className="min-w-0 flex-1">
-              <p className="text-xs text-[var(--ec-warning)]">Warning</p>
-              <p className="mt-1.5 text-sm font-medium text-[var(--ec-text)]">{appWarning.title}</p>
-              <p className="mt-2 text-sm text-[var(--ec-warning)]">{appWarning.message}</p>
+              <p className="text-[11px] font-semibold text-[var(--ec-warning)]">Warning</p>
+              <p className="mt-0.5 text-[13px] font-medium text-[var(--ec-text)]">{appWarning.title}</p>
+              <p className="mt-0.5 text-xs leading-snug text-[var(--ec-warning)]">{appWarning.message}</p>
               {appWarning.detail ? (
-                <pre className="app-scrollbar mt-2 max-h-24 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-[var(--ec-warning-ring)] bg-[var(--ec-panel)] p-2 text-xs text-[var(--ec-warning)]">
+                <pre className="app-scrollbar mt-1.5 max-h-16 overflow-auto whitespace-pre-wrap break-words rounded-md bg-[var(--ec-control)] px-2 py-1 text-[11px] leading-snug text-[var(--ec-warning)]">
                   {appWarning.detail}
                 </pre>
               ) : null}
             </div>
-            <button
-              type="button"
-              className="rounded-lg border border-[var(--ec-border)] bg-[var(--ec-panel)] p-1.5 text-[var(--ec-muted)] transition hover:bg-[var(--ec-hover)] hover:text-[var(--ec-text)]"
-              onClick={onDismissAppWarning}
-              aria-label="Dismiss warning notification"
-            >
-              <X className="h-4 w-4" />
-            </button>
+            <NotificationDismissButton label="Dismiss warning notification" onClick={onDismissAppWarning} />
           </div>
         </Card>
       ) : null}
 
       {toastsVisible ? (
         <div
-          className="flex flex-col gap-2"
+          className="flex flex-col gap-1.5"
           role="region"
           aria-live="polite"
           aria-label="Application notifications"
         >
           {automationStartedToasts.map((toast) => (
-            <Card key={toast.runId} className="border-[var(--ec-accent-ring)] bg-[var(--ec-panel)] p-3 shadow-2xl shadow-[var(--ec-accent-soft)] backdrop-blur">
-              <div className="flex items-start gap-3">
-                <div className="mt-0.5 rounded-full border border-[var(--ec-accent-ring)] bg-[var(--ec-accent-soft)] p-2 text-[var(--ec-accent)]">
-                  <CalendarClock className="h-4 w-4" aria-hidden />
-                </div>
+            <Card key={toast.runId} data-ui="notification" className={notificationCardClassName("accent")}>
+              <div className="flex items-start gap-2.5">
+                <NotificationIcon tone="accent" icon={CalendarClock} />
                 <div className="min-w-0 flex-1">
-                  <p className="text-[10px] font-semibold text-[var(--ec-accent)]">Automation started</p>
-                  <p className="mt-1 truncate text-sm font-semibold text-[var(--ec-text)]" title={toast.automationName}>{toast.automationName}</p>
-                  <p className="mt-1 truncate text-xs text-[var(--ec-muted)]">{toast.projectName} · Agent run is active</p>
+                  <p className="text-[11px] font-semibold text-[var(--ec-accent)]">Automation started</p>
+                  <p className="mt-0.5 truncate text-[13px] font-medium text-[var(--ec-text)]" title={toast.automationName}>{toast.automationName}</p>
+                  <p className="mt-0.5 truncate text-xs text-[var(--ec-muted)]">{toast.projectName} · Agent run is active</p>
                 </div>
-                <button
-                  type="button"
-                  className="rounded-lg border border-[var(--ec-border)] bg-[var(--ec-panel)] p-1.5 text-[var(--ec-muted)] transition hover:bg-[var(--ec-hover)] hover:text-[var(--ec-text)]"
-                  onClick={() => onDismissAutomationStartedToast(toast.runId)}
-                  aria-label={`Dismiss ${toast.automationName} automation notification`}
-                >
-                  <X className="h-4 w-4" />
-                </button>
+                <NotificationDismissButton label={`Dismiss ${toast.automationName} automation notification`} onClick={() => onDismissAutomationStartedToast(toast.runId)} />
               </div>
             </Card>
           ))}
           {projectForgeRequestToasts.map((toast) => (
-            <Card key={toast.id} className="border-[var(--ec-accent-ring)] bg-[var(--ec-panel)] p-3 shadow-2xl shadow-[var(--ec-accent-soft)] backdrop-blur">
-              <div className="flex items-start gap-3">
-                <div className="mt-0.5 rounded-full border border-[var(--ec-accent-ring)] bg-[var(--ec-accent-soft)] p-2 text-[var(--ec-accent)]">
-                  <GitPullRequest className="h-4 w-4" aria-hidden />
-                </div>
+            <Card key={toast.id} data-ui="notification" className={notificationCardClassName("accent")}>
+              <div className="flex items-start gap-2.5">
+                <NotificationIcon tone="accent" icon={GitPullRequest} />
                 <div className="min-w-0 flex-1">
-                  <p className="text-[10px] font-semibold text-[var(--ec-accent)]">
+                  <p className="text-[11px] font-semibold text-[var(--ec-accent)]">
                     {toast.headline ?? `New ${toast.providerLabel}`}
                   </p>
-                  <p className="mt-1 truncate text-sm font-semibold text-[var(--ec-text)]" title={toast.title}>
+                  <p className="mt-0.5 truncate text-[13px] font-medium text-[var(--ec-text)]" title={toast.title}>
                     {toast.title}
                   </p>
-                  <p className="mt-1 truncate text-xs text-[var(--ec-muted)]">
+                  <p className="mt-0.5 truncate text-xs text-[var(--ec-muted)]">
                     {toast.projectName}
                     {toast.author ? ` by ${toast.author}` : ""} - <span className="font-mono">{toast.repoLabel}</span>
                   </p>
-                  <div className="mt-3 flex flex-wrap items-center gap-2">
+                  <div className="mt-1.5 flex flex-wrap items-center gap-1">
                     <Button type="button" size="xs" onClick={() => onOpenProjectForgeRequest(toast)}>
                       Open project and {toast.providerLabel === "Issue" ? "issue" : toast.providerLabel}
                     </Button>
@@ -305,14 +281,10 @@ export const AppNotifications = ({
                     </Button>
                   </div>
                 </div>
-                <button
-                  type="button"
-                  className="rounded-lg border border-[var(--ec-border)] bg-[var(--ec-panel)] p-1.5 text-[var(--ec-muted)] transition hover:bg-[var(--ec-hover)] hover:text-[var(--ec-text)]"
+                <NotificationDismissButton
+                  label={toast.providerLabel === "Issue" ? "Dismiss issue notification" : "Dismiss pull request notification"}
                   onClick={() => onDismissProjectForgeRequestToast(toast.id)}
-                  aria-label={toast.providerLabel === "Issue" ? "Dismiss issue notification" : "Dismiss pull request notification"}
-                >
-                  <X className="h-4 w-4" />
-                </button>
+                />
               </div>
             </Card>
           ))}
@@ -320,17 +292,15 @@ export const AppNotifications = ({
             // The update may have been started elsewhere: the inbox, Settings, or another client.
             const updating = providerCliUpdatingType === toast.providerType || toast.state === "updating";
             return (
-              <Card key={toast.providerType} className="border-[var(--ec-accent-ring)] bg-[var(--ec-panel)] p-3 shadow-2xl shadow-[var(--ec-accent-soft)] backdrop-blur">
-                <div className="flex items-start gap-3">
-                  <div className="mt-0.5 rounded-full border border-[var(--ec-accent-ring)] bg-[var(--ec-accent-soft)] p-2 text-[var(--ec-accent)]">
-                    <PackageCheck className="h-4 w-4" aria-hidden />
-                  </div>
+              <Card key={toast.providerType} data-ui="notification" className={notificationCardClassName("accent")}>
+                <div className="flex items-start gap-2.5">
+                  <NotificationIcon tone="accent" icon={PackageCheck} />
                   <div className="min-w-0 flex-1">
-                    <p className="text-[10px] font-semibold text-[var(--ec-accent)]">CLI update available</p>
-                    <p className="mt-1 truncate text-sm font-semibold text-[var(--ec-text)]">
+                    <p className="text-[11px] font-semibold text-[var(--ec-accent)]">CLI update available</p>
+                    <p className="mt-0.5 truncate text-[13px] font-medium text-[var(--ec-text)]">
                       {toast.label} {toast.installedVersion ? `v${toast.installedVersion} → ` : ""}v{toast.latestVersion ?? "?"}
                     </p>
-                    <p className="mt-1 text-xs text-[var(--ec-muted)]">
+                    <p className="mt-0.5 text-xs leading-snug text-[var(--ec-muted)]">
                       {toast.state === "updating"
                         ? "Update in progress…"
                         : !toast.canAutoUpdate
@@ -339,7 +309,7 @@ export const AppNotifications = ({
                             ? "In use by an active run or chat. Update once they finish."
                             : "Update now, or later from the attention inbox or Settings › Network."}
                     </p>
-                    <div className="mt-3 flex flex-wrap items-center gap-2">
+                    <div className="mt-1.5 flex flex-wrap items-center gap-1">
                       {toast.canAutoUpdate && onUpdateProviderCli ? (
                         <Button type="button" size="xs" disabled={updating || providerCliUpdatingType !== null || toast.inUse} onClick={() => onUpdateProviderCli(toast.providerType)}>
                           {updating ? <Spinner className="mr-1.5 h-3.5 w-3.5" aria-hidden /> : null}
@@ -357,7 +327,7 @@ export const AppNotifications = ({
           })}
         </div>
       ) : null}
-    </div>
+    </NotificationStack>
     ) : null}
   </>
   );
