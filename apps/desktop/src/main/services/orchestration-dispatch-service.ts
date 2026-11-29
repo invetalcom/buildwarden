@@ -577,19 +577,15 @@ export class OrchestrationDispatchService extends AppService<
     using startAttempt = this.services.activeWorkers.beginRunStart(child.id);
     this.db.updateRunStatus(child.id, "preparing", { errorMessage: null });
     this.services.skills.skillService.inheritSelection("run", child.id, coordinator.id);
-    const worker = await this.services.runWorkerHost.startWorker(
-      child,
-      provider,
-      model,
-      apiKey ?? "",
-      await this.services.settings.resolveNetworkProxyRuntimeConfig(),
-      {
-        promptOverride: prompt,
-        providerOptions: childExecutionOptions,
-        yoloMode: inheritedFullAccess,
-        startAttempt,
-      },
-    );
-    this.services.activeWorkers.runWorkers.set(child.id, { worker, cancelled: false, providerType: provider.providerType });
+    try {
+      const worker = await this.services.runWorkerHost.startWorker(child, provider, model, apiKey ?? "", await this.services.settings.resolveNetworkProxyRuntimeConfig(), {
+        promptOverride: prompt, providerOptions: childExecutionOptions, yoloMode: inheritedFullAccess, startAttempt,
+      });
+      this.services.activeWorkers.runWorkers.set(child.id, { worker, cancelled: false, providerType: provider.providerType });
+    } catch (error) {
+      // A stop during preparation wins over an error that preparation raised afterwards.
+      if (startAttempt.cancelled) throw new RunStartCancelledError();
+      throw error;
+    }
   }
 }
