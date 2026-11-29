@@ -86,7 +86,8 @@ import { ElectronSecretStore } from "./secret-store";
 import { registerRunTerminalIpc } from "./run-terminal-ipc";
 import { reconcileStartupState } from "./startup-reconciliation";
 import type { DesktopPlatformServices } from "./desktop-platform-services";
-import { ElectronDesktopPlatformServices, isAppNavigationUrl, isSafeExternalUrl } from "./electron-desktop-platform";
+import { ElectronDesktopPlatformServices, isSafeExternalUrl } from "./electron-desktop-platform";
+import { isAppNavigationUrl, routeLeavingNavigation } from "./main-window-navigation";
 import { isAllowedEmbeddedFrameUrl } from "./embedded-frame-navigation";
 import { HostEventBus } from "./host-events";
 import { registerHostEventIpc } from "./host-events-ipc";
@@ -2466,22 +2467,32 @@ const createMainWindow = (scheme: DesignScheme, beforeRendererLoad?: () => Promi
     mainWindow.setMenuBarVisibility(false);
   }
 
+  // A window opened from here would inherit the preload bridge, so the app never opens one: links go
+  // to the deep-link handler or the system browser instead. The main frame stays on the app page.
+  const routeAwayFromApp = (url: string, source: string): void => {
+    const target = routeLeavingNavigation(url, {
+      handleDeepLink: (link) => deepLinks.handleUrl(link),
+      isSafeExternalUrl,
+      openExternal: (link) => void desktopPlatform.openExternalUrl(link),
+    });
+    if (target === "external") logInfo(`Opening safe external URL from ${source}.`, { url });
+    if (target === "blocked") logWarn(`Blocked ${source}.`, { url: url.slice(0, 200) });
+  };
   mainWindow.webContents.setWindowOpenHandler((details) => {
-    const url = details.url;
-    if (isAppNavigationUrl(url)) {
-      return { action: "allow" };
-    }
-    if (deepLinks.handleUrl(url)) {
-      return { action: "deny" };
-    }
-    if (isSafeExternalUrl(url)) {
-      logInfo("Opening safe external URL from renderer window.", { url });
-      void desktopPlatform.openExternalUrl(url);
+    if (isAppNavigationUrl(details.url)) {
+      logWarn("Blocked a new app window opened from the renderer.", { url: details.url.slice(0, 200) });
     } else {
-      logWarn("Blocked unsafe renderer window open request.", { url });
+      routeAwayFromApp(details.url, "renderer window open request");
     }
     return { action: "deny" };
   });
+  const keepMainFrameOnApp = (event: { url: string; preventDefault: () => void }): void => {
+    if (isAppNavigationUrl(event.url)) return;
+    event.preventDefault();
+    routeAwayFromApp(event.url, "main window navigation");
+  };
+  mainWindow.webContents.on("will-navigate", keepMainFrameOnApp);
+  mainWindow.webContents.on("will-redirect", keepMainFrameOnApp);
 
   // Visual reply pages may not navigate their own frame to a host: that would send what they show.
   mainWindow.webContents.on("will-frame-navigate", (details) => {

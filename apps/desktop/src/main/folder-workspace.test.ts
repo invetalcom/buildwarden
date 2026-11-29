@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -38,7 +38,7 @@ describe("folder workspace copies", () => {
     await expect(readFile(join(copy.worktreePath, "src", "index.ts"), "utf8")).resolves.toBe("export const value = 1;\n");
     expect(existsSync(join(copy.worktreePath, "node_modules"))).toBe(false);
 
-    await removeFolderWorkspaceCopy(copy.worktreePath);
+    await removeFolderWorkspaceCopy(copy.worktreePath, sourcePath);
     expect(existsSync(copy.worktreePath)).toBe(false);
   });
 
@@ -46,7 +46,34 @@ describe("folder workspace copies", () => {
     const sourcePath = await makeTempDir();
     await writeFile(join(sourcePath, "README.md"), "# Keep\n", "utf8");
 
-    await expect(removeFolderWorkspaceCopy(sourcePath)).rejects.toThrow("Refusing to delete");
+    await expect(removeFolderWorkspaceCopy(sourcePath, sourcePath)).rejects.toThrow("Refusing to delete");
+    await expect(readFile(join(sourcePath, "README.md"), "utf8")).resolves.toBe("# Keep\n");
+  });
+
+  it("refuses a copy path that leads to the source project through a link", async () => {
+    const root = await makeTempDir();
+    const sourceParent = join(root, "projects");
+    const sourcePath = join(sourceParent, "source");
+    await mkdir(sourcePath, { recursive: true });
+    await writeFile(join(sourcePath, "README.md"), "# Keep\n", "utf8");
+    await mkdir(join(root, ".buildwarden-worktrees"));
+    // The project folder of the managed directory was replaced by a link to the source's parent.
+    await symlink(sourceParent, join(root, ".buildwarden-worktrees", "project"), process.platform === "win32" ? "junction" : "dir");
+
+    await expect(removeFolderWorkspaceCopy(join(root, ".buildwarden-worktrees", "project", "source"), sourcePath))
+      .rejects.toThrow("source project");
+    await expect(readFile(join(sourcePath, "README.md"), "utf8")).resolves.toBe("# Keep\n");
+  });
+
+  it("refuses the managed directory itself and a folder that holds the source project", async () => {
+    const root = await makeTempDir();
+    const managed = join(root, ".buildwarden-worktrees");
+    const sourcePath = join(managed, "project", "source");
+    await mkdir(sourcePath, { recursive: true });
+    await writeFile(join(sourcePath, "README.md"), "# Keep\n", "utf8");
+
+    await expect(removeFolderWorkspaceCopy(managed, sourcePath)).rejects.toThrow("Refusing to delete");
+    await expect(removeFolderWorkspaceCopy(join(managed, "project"), sourcePath)).rejects.toThrow("source project");
     await expect(readFile(join(sourcePath, "README.md"), "utf8")).resolves.toBe("# Keep\n");
   });
 });

@@ -136,7 +136,8 @@ describe("Codex process scope", () => {
     execFile.mockImplementation((_file, _args, _options, callback) => { callback(fails ? new Error("taskkill failed") : null); });
     await terminateCodexProcess(child);
     expect(execFile).toHaveBeenCalledWith(expect.stringMatching(/taskkill\.exe$/), ["/pid", "12345", "/T", "/F"], { windowsHide: true, timeout: 5_000 }, expect.any(Function));
-    expect(spawn).toHaveBeenCalledWith("codex", [], expect.objectContaining({ detached: false }));
+    // A bare name may be an npm `.cmd` shim, so it starts through cmd with the name quoted.
+    expect(spawn).toHaveBeenCalledWith(expect.stringMatching(/cmd\.exe$/i), ["/d", "/c", "call \"codex\""], expect.objectContaining({ detached: false, windowsVerbatimArguments: true }));
     expect(kill).not.toHaveBeenCalled();
     expect(child.kill).toHaveBeenCalledTimes(fails ? 1 : 0);
   });

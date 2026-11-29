@@ -73,3 +73,30 @@ it("links to a heading of the same response, including headings with punctuation
     await act(async () => root.unmount());
   }
 });
+
+it("does not follow a relative link that no view can open", async () => {
+  // Followed, it would open the app's own address in a new window.
+  const { container, root, openExternalUrl } = await renderResponses(["See [the guide](docs/guide.md)."]);
+  try {
+    const link = container.querySelector<HTMLAnchorElement>("a[href='docs/guide.md']")!;
+    const click = new MouseEvent("click", { bubbles: true, cancelable: true });
+    await act(async () => link.dispatchEvent(click));
+    expect(click.defaultPrevented).toBe(true);
+    expect(openExternalUrl).not.toHaveBeenCalled();
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+it("opens a protocol-relative link as a web page", async () => {
+  const { container, root, openExternalUrl } = await renderResponses(["See [the site](//example.com/guide)."]);
+  try {
+    const link = container.querySelector<HTMLAnchorElement>("a[href='//example.com/guide']")!;
+    const click = new MouseEvent("click", { bubbles: true, cancelable: true });
+    await act(async () => link.dispatchEvent(click));
+    expect(click.defaultPrevented).toBe(true);
+    expect(openExternalUrl).toHaveBeenCalledWith("https://example.com/guide");
+  } finally {
+    await act(async () => root.unmount());
+  }
+});

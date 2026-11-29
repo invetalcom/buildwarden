@@ -1,5 +1,5 @@
-import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
-import { extname, isAbsolute, join, relative, resolve } from "node:path";
+import { copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, rmdirSync, rmSync } from "node:fs";
+import { dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
 import type {
   CouncilRound,
   CreateProjectLoopInput,
@@ -805,11 +805,28 @@ abstract class ProjectLoopRunnerCore {
     });
   }
 
+  /**
+   * Removes the screenshots and manifest the loop asked for. Anything else under `.buildwarden` may
+   * belong to the project, so only the UI review folder goes, and its parent only once it is empty.
+   */
   protected cleanupWorkspaceUiDir(run: RunRecord): void {
+    const reviewDir = join(run.worktreePath, LOOP_UI_REVIEW_DIR);
+    const parentDir = dirname(reviewDir);
+    // A `.buildwarden` link (or junction) leads outside the workspace, so nothing is removed through it.
     try {
-      rmSync(join(run.worktreePath, ".buildwarden"), { recursive: true, force: true });
+      if (!lstatSync(parentDir).isDirectory()) return;
+    } catch {
+      return;
+    }
+    try {
+      rmSync(reviewDir, { recursive: true, force: true });
     } catch {
       /* best effort; an uncommitted leftover directory is harmless */
+    }
+    try {
+      rmdirSync(parentDir);
+    } catch {
+      /* still holds other files */
     }
   }
 

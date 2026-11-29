@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { copyFile, lstat, mkdir, readdir, readlink, rm, symlink } from "node:fs/promises";
+import { copyFile, lstat, mkdir, readdir, readlink, realpath, rm, symlink } from "node:fs/promises";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { FOLDER_WORKSPACE_IGNORED_NAMES, MANAGED_WORKSPACE_DIR } from "./folder-workspace-constants";
 
@@ -94,11 +94,24 @@ export const createFolderWorkspaceCopy = async (input: {
   return { branchName, worktreePath };
 };
 
-export const removeFolderWorkspaceCopy = async (worktreePath: string): Promise<void> => {
+/**
+ * Deletes a copied workspace. Only a folder below BuildWarden's managed workspace directory goes, and
+ * never the source project or a folder that contains it.
+ */
+export const removeFolderWorkspaceCopy = async (worktreePath: string, sourcePath: string): Promise<void> => {
   const resolvedPath = resolve(worktreePath);
-  const segments = resolvedPath.split(/[\\/]+/);
-  if (!segments.includes(MANAGED_WORKSPACE_DIR)) {
+  // `resolve` uses the platform separator; a backslash elsewhere is part of a folder name.
+  const segments = resolvedPath.split(sep).filter(Boolean);
+  const managedIndex = segments.lastIndexOf(MANAGED_WORKSPACE_DIR);
+  if (managedIndex < 0 || managedIndex === segments.length - 1) {
     throw new Error("Refusing to delete a folder workspace outside BuildWarden's managed workspace directory.");
+  }
+  // `rm` follows links in the parts of a path, so compare where both paths really lead.
+  const canonical = (path: string) => realpath(path).catch(() => path);
+  const [realSource, realWorkspace] = await Promise.all([canonical(resolve(sourcePath)), canonical(resolvedPath)]);
+  const comparable = (path: string) => (process.platform === "win32" ? path.toLowerCase() : path);
+  if (isPathWithin(comparable(realSource), comparable(realWorkspace))) {
+    throw new Error("Refusing to delete a folder workspace that is the source project or contains it.");
   }
   await rm(resolvedPath, { recursive: true, force: true, maxRetries: 3 });
 };

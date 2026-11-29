@@ -429,7 +429,7 @@ export class RunDeletionService extends AppService<
       if (workspace.workspaceType === "worktree") {
         await this.gitService.removeWorktree(repoPath, workspace.worktreePath, workspace.branchName, this.services.workspaceGuard.getConfiguredWorktreeRoot());
       } else if (workspace.workspaceType === "copy") {
-        await removeFolderWorkspaceCopy(workspace.worktreePath);
+        await removeFolderWorkspaceCopy(workspace.worktreePath, repoPath);
       }
       return true;
     } catch (error) {
@@ -526,7 +526,7 @@ export class RunDeletionService extends AppService<
 
     if (run.workspaceType === "copy") {
       try {
-        await removeFolderWorkspaceCopy(run.worktreePath);
+        await removeFolderWorkspaceCopy(run.worktreePath, repoPath);
       } catch (error) {
         cleanupErrors.push(error instanceof Error ? error.message : String(error));
       }

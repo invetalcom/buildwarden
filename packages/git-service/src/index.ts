@@ -488,7 +488,8 @@ const toComparablePath = (value: string): string => {
       // Keep the lexical path when neither the path nor its parent exists.
     }
   }
-  const normalized = resolved.replace(/\\/g, "/").replace(/\/+$/, "");
+  // A backslash separates path parts only on Windows; elsewhere it is part of a folder name.
+  const normalized = (process.platform === "win32" ? resolved.replace(/\\/g, "/") : resolved).replace(/\/+$/, "");
   return process.platform === "win32" ? normalized.toLowerCase() : normalized;
 };
 
@@ -497,6 +498,35 @@ const toComparablePath = (value: string): string => {
  * platform separator, so worktree paths must never be compared as raw strings.
  */
 export const isSameWorktreePath = (left: string, right: string): boolean => toComparablePath(left) === toComparablePath(right);
+
+/** The folder name below which BuildWarden creates run worktrees, wherever the worktree root is. */
+const MANAGED_WORKTREE_DIR_NAME = ".buildwarden-worktrees";
+
+const comparablePathContains = (parent: string, child: string): boolean => child === parent || child.startsWith(`${parent}/`);
+
+/**
+ * Worktree removal deletes the folder recursively, so a wrong path from a run record must never reach
+ * the project or anything around it. A folder may be removed when Git lists it as a linked worktree of
+ * this repository, or when it lies below a BuildWarden worktree root. A missing folder deletes nothing.
+ */
+const assertRemovableWorktreePath = (
+  repoPath: string,
+  worktreePath: string,
+  mainWorktreePath: string | null,
+  isRegisteredLinkedWorktree: boolean,
+): void => {
+  const target = toComparablePath(worktreePath);
+  const protectedPaths = [repoPath, ...(mainWorktreePath ? [mainWorktreePath] : [])].map(toComparablePath);
+  if (protectedPaths.some((protectedPath) => comparablePathContains(target, protectedPath))) {
+    throw new Error(`Refusing to remove ${worktreePath}: it is the project repository or contains it.`);
+  }
+  if (isRegisteredLinkedWorktree || !existsSync(worktreePath)) return;
+  const segments = target.split("/");
+  const managedIndex = segments.lastIndexOf(MANAGED_WORKTREE_DIR_NAME);
+  if (managedIndex < 0 || managedIndex === segments.length - 1) {
+    throw new Error(`Refusing to remove ${worktreePath}: it is not a worktree of this repository or a folder below BuildWarden's worktree root.`);
+  }
+};
 
 type PublishMode = "created" | "existing" | "browser-draft";
 type PublishRequestKind = "pull-request" | "merge-request";
@@ -1816,7 +1846,12 @@ export class GitService {
   async removeWorktree(repoPath: string, worktreePath: string, branchName?: string, configuredWorktreeRoot?: string | null): Promise<void> {
     const git = createLocalGit(repoPath);
     const cleanupErrors: string[] = [];
-    const isRegisteredWorktree = await this.isWorktreeRegistered(repoPath, worktreePath);
+    const registeredWorktrees = await this.listWorktrees(repoPath);
+    // The first entry is the main working tree, which is never a removable worktree.
+    const isRegisteredWorktree = registeredWorktrees
+      .slice(1)
+      .some((entry) => isSameWorktreePath(entry.worktreePath, worktreePath));
+    assertRemovableWorktreePath(repoPath, worktreePath, registeredWorktrees[0]?.worktreePath ?? null, isRegisteredWorktree);
 
     // The recursive removals below must never run while a link into the project repository remains, or
     // a link that is followed would delete the project's shared dependencies.
@@ -2412,13 +2447,13 @@ export class GitService {
   }
 
   private getLegacyWorktreeRoot(repoPath: string): string {
-    return join(repoPath, ".buildwarden-worktrees");
+    return join(repoPath, MANAGED_WORKTREE_DIR_NAME);
   }
 
   private getWorktreeRoot(repoPath: string, configuredWorktreeRoot?: string | null): string {
     const repoContainer = configuredWorktreeRoot?.trim() || dirname(repoPath);
     const repoName = sanitizeSegment(basename(repoPath)) || "repo";
-    return join(repoContainer, ".buildwarden-worktrees", repoName);
+    return join(repoContainer, MANAGED_WORKTREE_DIR_NAME, repoName);
   }
 }
 

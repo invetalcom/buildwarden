@@ -3123,10 +3123,13 @@ export class BuildWardenDatabase {
     return { ...step, content: updates.content ?? step.content ?? "" };
   }
 
+  /** One transaction, so a failed statement cannot leave a chat without its steps. */
   deleteChat(chatId: string): void {
-    this.run("delete from queued_follow_ups where owner_kind = 'chat' and owner_id = ?", [chatId]);
-    this.run("delete from chat_steps where chat_id = ?", [chatId]);
-    this.run("delete from chats where id = ?", [chatId]);
+    this.transaction(() => {
+      this.run("delete from queued_follow_ups where owner_kind = 'chat' and owner_id = ?", [chatId]);
+      this.run("delete from chat_steps where chat_id = ?", [chatId]);
+      this.run("delete from chats where id = ?", [chatId]);
+    });
   }
 
   resolveChatUserInput(chatId: string, requestId: string, answers: import("@buildwarden/shared").RunUserInputAnswers): ChatStepRecord {
@@ -3537,7 +3540,8 @@ export class BuildWardenDatabase {
         created_at as createdAt,
         updated_at as updatedAt
       from provider_accounts
-      order by updated_at desc
+      -- Newest first; rowid orders rows written within the same millisecond the same way.
+      order by updated_at desc, rowid desc
       `,
     );
   }
@@ -3614,7 +3618,8 @@ export class BuildWardenDatabase {
         created_at as createdAt,
         updated_at as updatedAt
       from models
-      order by updated_at desc
+      -- Newest first; rowid orders rows written within the same millisecond the same way.
+      order by updated_at desc, rowid desc
       `,
     );
   }
@@ -4063,27 +4068,30 @@ export class BuildWardenDatabase {
     this.run("insert into run_workspace_setup (run_id, profile_json, status) values (?, ?, ?) on conflict(run_id) do update set status = excluded.status", [runId, JSON.stringify(setup.profile), setup.status]);
   }
 
+  /** One transaction, so a failed statement cannot leave a run listed without its history. */
   deleteRun(runId: string): void {
-    this.run("delete from run_organization where run_id = ?", [runId]);
-    this.derivedRunStateCache.delete(runId);
-    this.run("update project_tasks set run_id = null, updated_at = ? where run_id = ?", [nowIso(), runId]);
-    this.run("delete from attention_acknowledgements where run_id = ?", [runId]);
-    this.run("delete from run_notes where run_id = ?", [runId]);
-    this.run("delete from queued_follow_ups where owner_kind = 'run' and owner_id = ?", [runId]);
-    this.run("delete from queued_follow_ups where owner_kind = 'chat' and owner_id in (select id from chats where run_id = ?)", [runId]);
-    this.run("delete from run_steps where run_id = ?", [runId]);
-    this.run("delete from run_verifications where run_id = ?", [runId]);
-    this.run("delete from run_council_rounds where run_id = ?", [runId]);
-    this.run("delete from run_review_baselines where run_id = ?", [runId]);
-    this.run("delete from run_restore_points where run_id = ?", [runId]);
-    this.run("delete from worktrees where run_id = ?", [runId]);
-    this.run("delete from chat_steps where chat_id in (select id from chats where run_id = ?)", [runId]);
-    this.run("delete from chats where run_id = ?", [runId]);
-    this.run("delete from run_forge_links where run_id = ?", [runId]);
-    this.run("delete from run_pr_watches where run_id = ?", [runId]);
-    this.run("delete from run_pr_watch_keys where run_id = ?", [runId]);
-    this.run("delete from run_workspace_setup where run_id = ?", [runId]);
-    this.run("delete from runs where id = ?", [runId]);
+    this.transaction(() => {
+      this.run("delete from run_organization where run_id = ?", [runId]);
+      this.derivedRunStateCache.delete(runId);
+      this.run("update project_tasks set run_id = null, updated_at = ? where run_id = ?", [nowIso(), runId]);
+      this.run("delete from attention_acknowledgements where run_id = ?", [runId]);
+      this.run("delete from run_notes where run_id = ?", [runId]);
+      this.run("delete from queued_follow_ups where owner_kind = 'run' and owner_id = ?", [runId]);
+      this.run("delete from queued_follow_ups where owner_kind = 'chat' and owner_id in (select id from chats where run_id = ?)", [runId]);
+      this.run("delete from run_steps where run_id = ?", [runId]);
+      this.run("delete from run_verifications where run_id = ?", [runId]);
+      this.run("delete from run_council_rounds where run_id = ?", [runId]);
+      this.run("delete from run_review_baselines where run_id = ?", [runId]);
+      this.run("delete from run_restore_points where run_id = ?", [runId]);
+      this.run("delete from worktrees where run_id = ?", [runId]);
+      this.run("delete from chat_steps where chat_id in (select id from chats where run_id = ?)", [runId]);
+      this.run("delete from chats where run_id = ?", [runId]);
+      this.run("delete from run_forge_links where run_id = ?", [runId]);
+      this.run("delete from run_pr_watches where run_id = ?", [runId]);
+      this.run("delete from run_pr_watch_keys where run_id = ?", [runId]);
+      this.run("delete from run_workspace_setup where run_id = ?", [runId]);
+      this.run("delete from runs where id = ?", [runId]);
+    });
   }
 
   /** Keeps the first head seen for a run. Restore points cannot hold this: they move with every prompt. */

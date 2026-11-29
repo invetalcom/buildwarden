@@ -2,14 +2,18 @@ import { execFile, spawn, type ChildProcessWithoutNullStreams, type SpawnOptions
 import { join } from "node:path";
 import { markAgentProcess } from "@buildwarden/shared";
 import { terminateAgentProcesses, type AgentShutdownScope } from "@buildwarden/agent-runtime";
+import { resolveCodexProcessLaunch } from "./configuration";
 
 const ownedProcessGroups = new WeakSet<ChildProcessWithoutNullStreams>();
 const terminations = new WeakMap<ChildProcessWithoutNullStreams, Promise<void>>();
 const TERMINATION_GRACE_MS = 1_000;
 
-export function spawnCodexProcess(command: string, args: string[], options: SpawnOptionsWithoutStdio): ChildProcessWithoutNullStreams {
-  const child = spawn(command, args, {
+/** Starts the Codex CLI; on Windows a `.cmd` shim or bare name goes through {@link resolveCodexProcessLaunch}. */
+export function spawnCodexProcess(command: string, args: string[], options: Omit<SpawnOptionsWithoutStdio, "shell">): ChildProcessWithoutNullStreams {
+  const launch = resolveCodexProcessLaunch(command, args);
+  const child = spawn(launch.command, launch.args, {
     ...options,
+    windowsVerbatimArguments: launch.windowsVerbatimArguments,
     stdio: ["pipe", "pipe", "pipe"],
     windowsHide: true,
     detached: process.platform !== "win32",

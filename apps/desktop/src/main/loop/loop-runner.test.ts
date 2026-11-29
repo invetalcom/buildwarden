@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -340,6 +340,71 @@ describe("ProjectLoopRunner", () => {
     expect(detail.iterations.map((iteration) => iteration.status)).toEqual(["merged", "merged"]);
     expect(detail.runs).toHaveLength(2);
     expect(forgeState.createRequests).toBe(2);
+  });
+
+  it("removes only its own UI review folder from the workspace", async () => {
+    let workspace = "";
+    worktreeSetup = (worktreePath) => {
+      workspace = worktreePath;
+      mkdirSync(join(worktreePath, ".buildwarden", "ui-review"), { recursive: true });
+      writeFileSync(join(worktreePath, ".buildwarden", "ui-review", "manifest.json"), JSON.stringify({ pages: [] }));
+      writeFileSync(join(worktreePath, ".buildwarden", "project-notes.md"), "keep\n");
+    };
+    const loop = await runner.startLoop({
+      projectId: project.id,
+      name: "Workspace folder loop",
+      prompt: "Change the dashboard",
+      runnerModelId: model.id,
+      mergePolicy: "auto-merge",
+      uiChangePolicy: "manual-approval",
+    });
+
+    await waitFor(() => db.getProjectLoop(loop.id).status === "completed");
+    expect(existsSync(join(workspace, ".buildwarden", "ui-review"))).toBe(false);
+    expect(readFileSync(join(workspace, ".buildwarden", "project-notes.md"), "utf8")).toBe("keep\n");
+  });
+
+  it("removes nothing through a .buildwarden link that leads outside the workspace", async () => {
+    const outside = mkdtempSync(join(tempRoot, "outside-"));
+    mkdirSync(join(outside, "ui-review"));
+    writeFileSync(join(outside, "ui-review", "manifest.json"), JSON.stringify({ pages: [] }));
+    let workspace = "";
+    worktreeSetup = (worktreePath) => {
+      workspace = worktreePath;
+      symlinkSync(outside, join(worktreePath, ".buildwarden"), process.platform === "win32" ? "junction" : "dir");
+    };
+    const loop = await runner.startLoop({
+      projectId: project.id,
+      name: "Linked folder loop",
+      prompt: "Change the dashboard",
+      runnerModelId: model.id,
+      mergePolicy: "auto-merge",
+      uiChangePolicy: "auto",
+    });
+
+    await waitFor(() => db.getProjectLoop(loop.id).status === "completed");
+    expect(existsSync(join(outside, "ui-review", "manifest.json"))).toBe(true);
+    expect(lstatSync(join(workspace, ".buildwarden")).isSymbolicLink()).toBe(true);
+  });
+
+  it("drops the .buildwarden folder once its UI review folder was all it held", async () => {
+    let workspace = "";
+    worktreeSetup = (worktreePath) => {
+      workspace = worktreePath;
+      mkdirSync(join(worktreePath, ".buildwarden", "ui-review"), { recursive: true });
+      writeFileSync(join(worktreePath, ".buildwarden", "ui-review", "manifest.json"), JSON.stringify({ pages: [] }));
+    };
+    const loop = await runner.startLoop({
+      projectId: project.id,
+      name: "Empty folder loop",
+      prompt: "Change the dashboard",
+      runnerModelId: model.id,
+      mergePolicy: "auto-merge",
+      uiChangePolicy: "auto",
+    });
+
+    await waitFor(() => db.getProjectLoop(loop.id).status === "completed");
+    expect(existsSync(join(workspace, ".buildwarden"))).toBe(false);
   });
 
   it("pauses for manual UI approval and resumes after the decision", async () => {

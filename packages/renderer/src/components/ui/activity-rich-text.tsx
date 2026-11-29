@@ -114,16 +114,17 @@ const mdComponents = (
       if (!href) {
         return;
       }
-      const lower = href.trim().toLowerCase();
-      if (!isExternalRunWorkspaceHref(lower)) {
-        if (onOpenWorkspaceFile && parseRunWorkspaceFileReference(href)) {
-          e.preventDefault();
-          onOpenWorkspaceFile(href);
-        }
+      // A protocol-relative link (`//host/path`) names a web page; the app's own scheme would not reach it.
+      const trimmed = href.trim();
+      const externalHref = /^\/\/[^/\\]/.test(trimmed) ? `https:${trimmed}` : href;
+      if (!isExternalRunWorkspaceHref(externalHref.trim().toLowerCase())) {
+        // A relative link has no page to open: following it would load the app's own address in a new window.
+        e.preventDefault();
+        if (onOpenWorkspaceFile && parseRunWorkspaceFileReference(href)) onOpenWorkspaceFile(href);
         return;
       }
       e.preventDefault();
-      void buildwarden.openExternalUrl(href);
+      void buildwarden.openExternalUrl(externalHref);
     };
     return (
       <a
