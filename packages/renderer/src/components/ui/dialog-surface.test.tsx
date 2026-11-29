@@ -88,4 +88,14 @@ describe("DialogOverlay", () => {
     expect(document.getElementById(dialog.getAttribute("aria-labelledby") ?? "")?.textContent).toBe("Working");
     expect(document.activeElement).toBe(dialog);
   });
+
+  it("leaves focus where an action put it when the dialog closes", async () => {
+    await open(<DialogOverlay><button type="button">Run</button></DialogOverlay>);
+    const composer = document.createElement("textarea");
+    document.body.append(composer);
+    composer.focus();
+    await act(async () => root?.render(null));
+    expect(document.activeElement).toBe(composer);
+    composer.remove();
+  });
 });

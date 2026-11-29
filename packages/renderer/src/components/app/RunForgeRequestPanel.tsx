@@ -33,6 +33,7 @@ import {
   runForgeReadinessLabel,
   type RunForgeAgentAction,
 } from "./run-forge-ui";
+import { writeClipboardText } from "../../lib/clipboard";
 
 type PanelTab = "summary" | "checks" | "feedback" | "changes";
 
@@ -251,7 +252,7 @@ export const RunForgeRequestPanel = ({ run, initialSummary, onSummaryChange, onA
             <Button variant="ghost" size="icon" className="h-7 w-7 rounded-md p-0" onClick={() => void loadDetails(true)} disabled={pending} title="Refresh status" aria-label="Refresh status">
               <Spinner icon={RefreshCw} spinning={Boolean(pending)} className="h-3.5 w-3.5" />
             </Button>
-            <Button variant="ghost" size="icon" className="h-7 w-7 rounded-md p-0" onClick={() => void navigator.clipboard.writeText(summary.url)} title="Copy link" aria-label="Copy link">
+            <Button variant="ghost" size="icon" className="h-7 w-7 rounded-md p-0" onClick={() => void writeClipboardText(summary.url)} title="Copy link" aria-label="Copy link">
               <Clipboard className="h-3.5 w-3.5" />
             </Button>
             <Button variant="ghost" size="icon" className="h-7 w-7 rounded-md p-0" onClick={() => void buildwarden.openExternalUrl(summary.url)} title="Open externally" aria-label="Open externally">

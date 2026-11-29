@@ -7,6 +7,7 @@ import { Button } from "../ui/button";
 import { TabList, TabPanel } from "../ui/tabs";
 import { RunDiffLoadError } from "./RunDiffLoadError";
 import { diffFileMatchesPath, parseGitDiffFiles } from "./git-diff-utils";
+import { writeClipboardText } from "../../lib/clipboard";
 
 const CodeMirrorFileViewer = lazy(async () => {
   const module = await import("./CodeMirrorFileViewer");
@@ -281,13 +282,11 @@ export const RunFilePanel = ({
 
   const copyPath = useCallback(() => {
     setCopied(false);
-    void navigator.clipboard
-      .writeText(displayPath)
-      .then(() => {
-        setCopied(true);
-        window.setTimeout(() => setCopied(false), 1200);
-      })
-      .catch(() => setCopied(false));
+    void writeClipboardText(displayPath).then((copied) => {
+      if (!copied) return;
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1200);
+    });
   }, [displayPath]);
 
   return (

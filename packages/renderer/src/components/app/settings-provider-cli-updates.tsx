@@ -15,6 +15,7 @@ import { useBuildWardenClient } from "../../lib/buildwarden-client";
 import { Button } from "../ui/button";
 import { Switch } from "../ui/switch";
 import { SettingsRow } from "./settings-layout";
+import { writeClipboardText } from "../../lib/clipboard";
 
 const STATE_LABELS: Record<ProviderCliUpdateState, string> = {
   checking: "Checking…",
@@ -151,7 +152,8 @@ export const ProviderCliUpdatesSettings = () => {
 
   const copyCommand = (status: ProviderCliUpdateStatus) => {
     if (!status.updateCommand) return;
-    void navigator.clipboard.writeText(status.updateCommand).then(() => {
+    void writeClipboardText(status.updateCommand).then((copied) => {
+      if (!copied) return;
       setCopiedType(status.providerType);
       setTimeout(() => setCopiedType((current) => (current === status.providerType ? null : current)), 1_500);
     });

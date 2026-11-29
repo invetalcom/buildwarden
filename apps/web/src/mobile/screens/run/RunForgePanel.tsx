@@ -20,7 +20,7 @@ import {
   ShieldCheck,
   X,
 } from "lucide-react";
-import { Spinner } from "@buildwarden/renderer";
+import { Spinner, writeClipboardText } from "@buildwarden/renderer";
 import { useMobileApp } from "../../data/mobile-app-context";
 import { errorMessage } from "../../lib/format";
 import { mobileForgeColor } from "../../lib/forge";
@@ -257,7 +257,7 @@ export const RunForgePanel = ({ run, initialSummary, onChanged }: {
   const actions = [
     { label: "Refresh", icon: <RefreshCw className="size-4" />, onSelect: () => void reloadEverything() },
     { label: "Open externally", icon: <ExternalLink className="size-4" />, onSelect: () => void client.openExternalUrl(summary.url) },
-    { label: "Copy link", icon: <Clipboard className="size-4" />, onSelect: () => void navigator.clipboard.writeText(summary.url) },
+    { label: "Copy link", icon: <Clipboard className="size-4" />, onSelect: () => void writeClipboardText(summary.url) },
     ...(canWrite && summary.supportedActions.includes(summary.draft ? "mark-ready" : "mark-draft") ? [{
       label: summary.draft ? "Mark ready" : "Mark draft",
       icon: <GitPullRequest className="size-4" />,

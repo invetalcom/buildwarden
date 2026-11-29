@@ -34,6 +34,9 @@ export const DialogOverlay = ({ children, onKeyDown, onDismiss, className, posit
     return () => {
       // StrictMode replays effects while the dialog is still mounted. Restore only after removal.
       if (overlay.isConnected) return;
+      // An action may have moved focus on purpose, such as a page that focuses its composer.
+      const active = document.activeElement;
+      if (active instanceof HTMLElement && active !== document.body && !overlay.contains(active)) return;
       if (opener?.isConnected) opener.focus({ preventScroll: true });
     };
   }, [opener]);
