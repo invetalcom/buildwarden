@@ -504,3 +504,49 @@ describe("run-scoped chats", () => {
     expect(db.getChat(standalone.id).id).toBe(standalone.id);
   });
 });
+
+describe("run and chat deletion", () => {
+  // A statement that fails late in the deletion must leave the record and its history untouched.
+  const failingOn = (fragment: string) => {
+    const prepare = DatabaseSync.prototype.prepare;
+    return vi.spyOn(DatabaseSync.prototype, "prepare").mockImplementation(function (this: DatabaseSync, sql: string) {
+      if (sql.includes(fragment)) throw new Error("database is locked");
+      return prepare.call(this, sql);
+    });
+  };
+
+  it("keeps a run with its steps and chats when deleting it fails part-way", async () => {
+    const db = await makeDb();
+    const { provider, model, run } = addRunFixture(db);
+    db.appendRunStep(run.id, "output", "Answer", "Kept");
+    const runChat = db.createChat(provider.id, model.id, "Run chat", run.id);
+    db.appendChatEvent(runChat.id, "output", "Answer", "Kept too");
+    const prepare = failingOn("delete from runs where id = ?");
+    try {
+      expect(() => db.deleteRun(run.id)).toThrow("database is locked");
+    } finally {
+      prepare.mockRestore();
+    }
+    expect(db.getRun(run.id).id).toBe(run.id);
+    expect(db.getRunSteps(run.id).map((step) => step.content)).toContain("Kept");
+    expect(db.getChatSteps(runChat.id).map((step) => step.content)).toEqual(["Kept too"]);
+
+    db.deleteRun(run.id);
+    expect(() => db.getRun(run.id)).toThrow();
+    expect(db.getChatSteps(runChat.id)).toEqual([]);
+  });
+
+  it("keeps a chat with its steps when deleting it fails part-way", async () => {
+    const db = await makeDb();
+    const { provider, model } = addRunFixture(db);
+    const chat = db.createChat(provider.id, model.id, "Chat");
+    db.appendChatEvent(chat.id, "output", "Answer", "Kept");
+    const prepare = failingOn("delete from chats where id = ?");
+    try {
+      expect(() => db.deleteChat(chat.id)).toThrow("database is locked");
+    } finally {
+      prepare.mockRestore();
+    }
+    expect(db.getChatSteps(chat.id).map((step) => step.content)).toEqual(["Kept"]);
+  });
+});
