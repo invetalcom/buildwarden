@@ -13,12 +13,13 @@ import type { IPty } from "node-pty";
 import { hostDefaultTerminalShell, isMissingShell, terminalShellCandidates, terminalShells } from "./terminal-shells";
 import { logError, logInfo, logWarn } from "./logger";
 
-const require = createRequire(import.meta.url);
+// Not named `require`: electron-vite's ESM shim declares that name in the same bundle scope.
+const requireNodeModule = createRequire(import.meta.url);
 type PtySpawn = typeof import("node-pty").spawn;
 
 const loadPtySpawn = (): PtySpawn | null => {
   try {
-    return (require("node-pty") as { spawn: PtySpawn }).spawn;
+    return (requireNodeModule("node-pty") as { spawn: PtySpawn }).spawn;
   } catch {
     logWarn("node-pty is unavailable; embedded terminal support is disabled.");
     return null;
