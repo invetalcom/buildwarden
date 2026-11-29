@@ -149,11 +149,30 @@ it("stacks an error, a warning and toasts instead of placing them on top of each
   const toasts = container.querySelector('[aria-label="Application notifications"]');
   const stack = error?.parentElement;
   expect(stack?.className).toContain("fixed");
-  // A stack taller than the window scrolls instead of pushing its last buttons off screen.
+  // A stack takes at most 30% of the window and scrolls beyond that, so it never reaches the
+  // approvals stacked from the bottom.
   expect(stack?.className).toContain("overflow-y-auto");
-  expect(stack?.className).toMatch(/max-h-\[calc\(100dvh/);
+  expect(stack?.className).toContain("max-h-[30dvh]");
   expect(error?.className).not.toContain("fixed");
   expect(stack?.contains(warning ?? null)).toBe(true);
   expect(toasts?.parentElement).toBe(stack);
   expect(toasts?.className).not.toContain("fixed");
+});
+
+it("gives the top and bottom stacks the same width and the same 30% height limit", async () => {
+  const props = notificationProps();
+  container = document.createElement("div"); document.body.append(container); root = createRoot(container);
+  await act(async () => root?.render(
+    <AppNotifications
+      {...props}
+      error="A run failed"
+      visibleShellApprovals={[{ runId: "run-1", requestId: "r1", command: "rm -rf dist", requestedAt: Date.now() }]}
+      shellApprovalQueueLength={1}
+    />,
+  ));
+  const top = container.querySelector('[data-notification-stack="top"]');
+  const bottom = container.querySelector('[data-notification-stack="bottom"]');
+  const widthAndHeight = (element: Element | null) => (element?.className ?? "").split(/\s+/).filter((name) => /^(max-w|w|max-h|px)-/.test(name)).sort();
+  expect(widthAndHeight(top)).toContain("max-h-[30dvh]");
+  expect(widthAndHeight(bottom)).toEqual(widthAndHeight(top));
 });
