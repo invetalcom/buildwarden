@@ -174,7 +174,7 @@ export class OrchestrationDispatchService extends AppService<
     using startAttempt = this.services.activeWorkers.beginRunStart(child.id);
     child = this.db.updateRunStatus(child.id, "preparing");
     await this.services.runLifecycle.captureFolderBaselineSnapshotOrFail(child, project, startAttempt);
-    await this.services.turnState.capturePromptRestorePoint(child.id, "initial");
+    await this.services.turnState.capturePromptRestorePoint(child.id, "initial", startAttempt);
 
     const role = this.db.getOrchestration(task.orchestrationId).teamSnapshot.roles.find(
       (entry) => entry.id === task.roleId,

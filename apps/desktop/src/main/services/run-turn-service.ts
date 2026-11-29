@@ -233,7 +233,7 @@ export class RunTurnService extends AppService<
     try {
       await this.db.flushDurable();
       this.services.turnState.clearRunCheckpoint(run.id);
-      await this.services.turnState.capturePromptRestorePoint(run.id, "follow-up");
+      await this.services.turnState.capturePromptRestorePoint(run.id, "follow-up", startAttempt);
       worker = await this.services.runWorkerHost.startWorker(
         run,
         provider,

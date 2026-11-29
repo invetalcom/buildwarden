@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { promisify } from "node:util";
 import { BuildWardenDatabase } from "@buildwarden/db";
-import { readRecentCommitLog } from "@buildwarden/git-service";
+import { GitService, readRecentCommitLog } from "@buildwarden/git-service";
 import { APP_SETTING_KEYS, buildDefaultProjectLabSettings, type ChatEvent, type RunEvent } from "@buildwarden/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AppController } from "./app-controller";
@@ -347,6 +347,30 @@ describe("run turns", () => {
     expect(db.getRunSteps(run!.id)).toHaveLength(stepsBefore);
     releaseSkills();
     await expect(creating).resolves.toMatchObject({ id: run!.id });
+    expect(workers.instances).toHaveLength(1);
+  });
+
+  it("keeps the follow-up's restore point when the stopped first start finishes capturing later", async () => {
+    const { db, controller, project, request } = await setup("git");
+    const capture = GitService.prototype.createPromptRestorePatch;
+    let releaseFirst!: () => void;
+    vi.spyOn(GitService.prototype, "createPromptRestorePatch").mockImplementationOnce(
+      () => new Promise((resolve) => { releaseFirst = () => resolve("stale first patch"); }),
+    ).mockImplementation(function (this: GitService, ...args) {
+      return capture.apply(this, args);
+    });
+    const creating = controller.createRun({ ...request, projectId: project.id, workspaceType: "local" });
+    await vi.waitFor(() => expect(releaseFirst).toBeTypeOf("function"));
+    const [run] = db.listRunsForProject(project.id);
+
+    await controller.cancelRun(run!.id);
+    await controller.followUpRun(run!.id, "Try again");
+    const followUpPoint = db.getRunPromptRestorePoint(run!.id);
+    expect(followUpPoint).toMatchObject({ commandType: "follow-up" });
+    releaseFirst();
+    await creating;
+
+    expect(db.getRunPromptRestorePoint(run!.id)).toEqual(followUpPoint);
     expect(workers.instances).toHaveLength(1);
   });
 

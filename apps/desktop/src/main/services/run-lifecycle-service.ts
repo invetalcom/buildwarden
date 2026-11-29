@@ -291,7 +291,7 @@ export class RunLifecycleService extends AppService<
     // Stopped while the workspace was prepared: nothing to start.
     if (options.startAttempt.cancelled) return;
     try {
-      await this.services.turnState.capturePromptRestorePoint(run.id, "initial");
+      await this.services.turnState.capturePromptRestorePoint(run.id, "initial", options.startAttempt);
       const networkProxy = await this.services.settings.resolveNetworkProxyRuntimeConfig();
       const worker = await this.services.runWorkerHost.startWorker(run, provider, model, apiKey, networkProxy, options);
       this.services.activeWorkers.runWorkers.set(run.id, { worker, cancelled: false, providerType: provider.providerType });
