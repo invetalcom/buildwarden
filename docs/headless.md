@@ -48,7 +48,7 @@ Commands talk to the running host through a socket that only the same user can o
 | --- | --- |
 | `serve [--port <number>] [--run-missed]` | Run the host in the foreground (default port 47831, or the next free one) |
 | `status [--json]` | Address, exposure, paired devices, active work, data and log folders |
-| `doctor` | Check the host, Git, agent tools, models, disk and service; exits with 1 when something is broken. Works without a running host |
+| `doctor` | Check the host, Git, each provider's agent tool (its `--binary`, else the command on the host's `PATH`), models, disk and service; exits with 1 when something is broken. Works without a running host |
 | `stop` | Stop the host |
 | `service install [--port <number>] [--run-missed]`, `service uninstall`, `service print` | Manage the systemd user service |
 | `pair [--read-only \| --scopes <a,b>] [--origin <url>]` | Create a pairing code; full control by default. `--origin` pairs the hosted website |

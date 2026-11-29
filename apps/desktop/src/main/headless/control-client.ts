@@ -10,7 +10,7 @@ const NOT_RUNNING_CODES = new Set(["ENOENT", "ECONNREFUSED", "ENOTDIR"]);
 const QUICK_METHODS = new Set<HostControlMethod>([
   "status", "stop", "listSessions", "proxyShow",
   "listProjects", "projectImpact", "projectToken",
-  "listProviders", "findProvider", "detectProviders", "listModels", "modelImpact",
+  "listProviders", "findProvider", "detectProviders", "providerExecutables", "listModels", "modelImpact",
   "providerClis", "listAutomations", "listRuns", "storage", "cleanupImpact",
 ]);
 const QUICK_TIMEOUT_MS = 30_000;

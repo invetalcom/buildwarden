@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -54,6 +54,19 @@ describe("providers", () => {
     await handlers.addProvider({ ...codex, label: "Other", options: { binary: "/own/codex", home: "/home/x" } });
     expect(controller.addProviderAccount.mock.lastCall![0].config).toEqual({ codexBinaryPath: "/own/codex", codexHomePath: "/home/x" });
     expect(onDataChanged).toHaveBeenCalledTimes(2);
+  });
+
+  it("reports the binary each CLI provider's runs start, and whether it exists", async () => {
+    const { handlers } = setup();
+    const installed = join(directory, "codex.cmd");
+    await writeFile(installed, "", { mode: 0o755 });
+    await handlers.addProvider({ ...codex, label: "Installed", options: { binary: installed } });
+    await handlers.addProvider({ ...codex, label: "Gone", options: { binary: join(directory, "gone.cmd") } });
+    await handlers.addProvider({ providerType: "ai-sdk", family: "xai", label: "xAI", apiKey: "sk", options: {} });
+    expect(await handlers.providerExecutables(undefined)).toEqual([
+      { provider: "Installed", type: "codex-cli", command: installed, path: installed },
+      { provider: "Gone", type: "codex-cli", command: join(directory, "gone.cmd"), path: null },
+    ]);
   });
 
   it("stores the family of an API-key provider", async () => {

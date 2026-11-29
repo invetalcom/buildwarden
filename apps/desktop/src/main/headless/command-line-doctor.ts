@@ -50,15 +50,19 @@ export const runDoctor: Command = async (args, io) => {
   checks.push(git ? { level: "ok", name: "Git", detail: git } : { level: "fail", name: "Git", detail: "not installed" });
 
   if (running) {
-    const [clis, providers, models] = [
-      await io.request("detectProviders"), await io.request("listProviders"), await io.request("listModels"),
+    const [clis, executables, providers, models] = [
+      await io.request("detectProviders"), await io.request("providerExecutables"),
+      await io.request("listProviders"), await io.request("listModels"),
     ];
-    // The host's PATH decides, not the one of this terminal.
-    checks.push(...clis.map((cli): Check => {
-      if (cli.path) return { level: "ok", name: cli.label, detail: cli.path };
-      const used = providers.some((provider) => provider.type === cli.type);
-      return { level: used ? "fail" : "ok", name: cli.label, detail: used ? "not found on the host's PATH, but a provider uses it" : "not found, not used" };
-    }));
+    // What runs start decides: a provider's own binary, else the command on the host's PATH, not this terminal's.
+    checks.push(...executables.map((executable): Check => executable.path
+      ? { level: "ok", name: executable.provider, detail: executable.path }
+      : {
+        level: "fail", name: executable.provider,
+        detail: /[\\/]/.test(executable.command) ? `${executable.command} is missing or not executable` : `${executable.command} is not on the host's PATH`,
+      }));
+    checks.push(...clis.filter((cli) => !executables.some((executable) => executable.type === cli.type))
+      .map((cli): Check => ({ level: "ok", name: cli.label, detail: cli.path ? `${cli.path}, not used` : "not found, not used" })));
     checks.push(models.length > 0
       ? { level: "ok", name: "Models", detail: `${String(models.length)} from ${count(providers.length, "provider")}` }
       : { level: "warn", name: "Models", detail: "none; see: buildwarden provider add, buildwarden model add" });
