@@ -87,3 +87,16 @@ it("does not follow a relative link that no view can open", async () => {
     await act(async () => root.unmount());
   }
 });
+
+it("opens a protocol-relative link as a web page", async () => {
+  const { container, root, openExternalUrl } = await renderResponses(["See [the site](//example.com/guide)."]);
+  try {
+    const link = container.querySelector<HTMLAnchorElement>("a[href='//example.com/guide']")!;
+    const click = new MouseEvent("click", { bubbles: true, cancelable: true });
+    await act(async () => link.dispatchEvent(click));
+    expect(click.defaultPrevented).toBe(true);
+    expect(openExternalUrl).toHaveBeenCalledWith("https://example.com/guide");
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
