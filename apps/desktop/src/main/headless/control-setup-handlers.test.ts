@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -66,6 +66,20 @@ describe("providers", () => {
     expect(await handlers.providerExecutables(undefined)).toEqual([
       { provider: "Installed", type: "codex-cli", command: installed, path: installed },
       { provider: "Gone", type: "codex-cli", command: join(directory, "gone.cmd"), path: null },
+    ]);
+  });
+
+  it("names the projects whose node_modules/.bin has a Codex command missing from PATH", async () => {
+    const { handlers } = setup();
+    const command = "codex-bw-test-only-local";
+    const bin = join(directory, "node_modules", ".bin");
+    await mkdir(bin, { recursive: true });
+    // Windows looks for the command with an extension.
+    await Promise.all([command, `${command}.cmd`].map((file) => writeFile(join(bin, file), "", { mode: 0o755 })));
+    const { name } = await handlers.addProject({ path: resolve(directory) });
+    await handlers.addProvider({ ...codex, label: "Local", options: { binary: command } });
+    expect(await handlers.providerExecutables(undefined)).toEqual([
+      { provider: "Local", type: "codex-cli", command, path: null, projects: [name] },
     ]);
   });
 

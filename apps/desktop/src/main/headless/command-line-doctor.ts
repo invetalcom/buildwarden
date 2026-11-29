@@ -55,12 +55,17 @@ export const runDoctor: Command = async (args, io) => {
       await io.request("listProviders"), await io.request("listModels"),
     ];
     // What runs start decides: a provider's own binary, else the command on the host's PATH, not this terminal's.
-    checks.push(...executables.map((executable): Check => executable.path
-      ? { level: "ok", name: executable.provider, detail: executable.path }
-      : {
-        level: "fail", name: executable.provider,
+    checks.push(...executables.map((executable): Check => {
+      const name = executable.provider;
+      if (executable.path) return { level: "ok", name, detail: executable.path };
+      if (executable.projects?.length) {
+        return { level: "warn", name, detail: `${executable.command} is not on the host's PATH; only runs in ${executable.projects.join(", ")} find it in node_modules/.bin` };
+      }
+      return {
+        level: "fail", name,
         detail: /[\\/]/.test(executable.command) ? `${executable.command} is missing or not executable` : `${executable.command} is not on the host's PATH`,
-      }));
+      };
+    }));
     checks.push(...clis.filter((cli) => !executables.some((executable) => executable.type === cli.type))
       .map((cli): Check => ({ level: "ok", name: cli.label, detail: cli.path ? `${cli.path}, not used` : "not found, not used" })));
     checks.push(models.length > 0

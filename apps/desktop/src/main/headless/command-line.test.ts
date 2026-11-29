@@ -323,4 +323,11 @@ describe("doctor", () => {
     expect(gone.code).toBe(EXIT_FAILURE);
     expect(gone.out).toContain("/opt/codex/bin/codex is missing or not executable");
   });
+
+  it("only warns when a project brings the Codex command that PATH lacks", async () => {
+    const local = [{ provider: "Work", type: "codex-cli", command: "codex", path: null, projects: ["app"] }];
+    const result = await run(["doctor"], { status, detectProviders: clis, providerExecutables: local, listProviders: [], listModels: [] });
+    expect(result.code).toBe(0);
+    expect(result.out).toContain("only runs in app find it in node_modules/.bin");
+  });
 });

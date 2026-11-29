@@ -104,8 +104,14 @@ interface HostControlApi {
   listProviders: { input: undefined; output: HostProvider[] };
   findProvider: { input: { provider: string }; output: HostProvider };
   detectProviders: { input: undefined; output: Array<{ type: ProviderType; label: string; path: string | null; message?: string }> };
-  /** The command each CLI provider's runs start, and where the host finds it; null when it does not. */
-  providerExecutables: { input: undefined; output: Array<{ provider: string; type: ProviderType; command: string; path: string | null }> };
+  /**
+   * The command each CLI provider's runs start, and where the host finds it; null when it does not.
+   * `projects` names the projects that bring the command in their node_modules/.bin, which Codex runs search first.
+   */
+  providerExecutables: {
+    input: undefined;
+    output: Array<{ provider: string; type: ProviderType; command: string; path: string | null; projects?: string[] }>;
+  };
   addProvider: {
     input: {
       providerType: ProviderType;
