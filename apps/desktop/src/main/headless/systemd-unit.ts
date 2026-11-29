@@ -56,6 +56,9 @@ export const findInstalledUnits = (dataDir: string | null, readUnit: ReadUnit, h
   });
 };
 
+/** One argument for a POSIX shell, so a suggested command can be pasted as it is. */
+const shellQuote = (value: string): string => /^[\w@%+=:,./-]+$/.test(value) ? value : `'${value.replace(/'/g, "'\\''")}'`;
+
 /** Why installing the unit of a data directory would take over another directory's service, or null. */
 export const unitConflict = (dataDir: string | null, readUnit: ReadUnit, home?: string): string | null => {
   const name = systemdUnitName(dataDir);
@@ -65,7 +68,7 @@ export const unitConflict = (dataDir: string | null, readUnit: ReadUnit, home?: 
   if (owner === dataDir) return null;
   return owner === null
     ? `${name} already runs the host of the default data directory.`
-    : `${name} runs the host of ${owner}. Give that one a service of its own first: buildwarden ${DATA_DIR_SWITCH}${owner} service install`;
+    : `${name} runs the host of ${owner}. Give that one a service of its own first: buildwarden ${shellQuote(`${DATA_DIR_SWITCH}${owner}`)} service install`;
 };
 
 const assertSingleLine = (value: string): string => {

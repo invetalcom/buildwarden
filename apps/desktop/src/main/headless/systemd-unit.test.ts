@@ -40,7 +40,11 @@ describe("systemd units per data directory", () => {
     expect(unitConflict(null, units({}), HOME)).toBeNull();
     expect(unitConflict(null, units({ "buildwarden.service": unitFor(null) }), HOME)).toBeNull();
     expect(unitConflict(null, units({ "buildwarden.service": unitFor(work) }), HOME))
-      .toBe(`buildwarden.service runs the host of ${work}. Give that one a service of its own first: buildwarden --user-data-dir=${work} service install`);
+      .toBe(`buildwarden.service runs the host of ${work}. Give that one a service of its own first: buildwarden '--user-data-dir=${work}' service install`);
+    // The suggested command stays one argument for the shell, also with quotes in the path.
+    const quoted = resolve("/srv/it's");
+    expect(unitConflict(null, units({ "buildwarden.service": unitFor(quoted) }), HOME))
+      .toContain(`buildwarden '--user-data-dir=${quoted.replace("'", "'\\''")}' service install`);
     // Its own unit never belongs to another directory, so installing it just replaces the old shared one.
     expect(unitConflict(work, units({ "buildwarden.service": unitFor(other) }), HOME)).toBeNull();
   });
