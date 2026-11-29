@@ -20,6 +20,7 @@ import { AppService } from "./app-service";
 import { ACTIVE_RUN_STATUSES, type RunStartOptions, SELECTED_PROJECT_KEY, SELECTED_RUN_KEY } from "./app-service-constants";
 import { assertModelBelongsToProvider, providerAllowsMissingApiKey } from "./provider-model-support";
 import { resolveProviderExecutionOptions } from "./run-execution-settings";
+import { RunStartCancelledError } from "./run-start-cancelled";
 import { AUTOMATION_RUN_NOTE, buildPromptWithRunGoal, mergeProjectTaskRunAttachments, normalizeRunGoalText } from "./run-step-content";
 import type { RunWorkerHost } from "./run-worker-host";
 
@@ -87,9 +88,6 @@ export class RunLifecycleService extends AppService<
           workspaceType: this.db.getProject(input.projectId).kind === "git" ? "worktree" as const : "copy" as const,
         }
       : input;
-    if (normalizedInput.workspaceType === "local") {
-      return this.services.workspaceGuard.serializeProjectLocalRunStart(normalizedInput.projectId, () => this.createRunInternal(normalizedInput, start));
-    }
     return this.createRunInternal(normalizedInput, start);
   }
 
@@ -142,16 +140,8 @@ export class RunLifecycleService extends AppService<
     let branchName: string;
     let worktreePath: string;
 
-    if (workspaceType === "local") {
-      const activeLocalRun = this.db.listRunsForProject(project.id).find(
-        (candidate) => candidate.workspaceType === "local" && ACTIVE_RUN_STATUSES.has(candidate.status),
-      );
-      if (activeLocalRun) {
-        throw new Error(project.kind === "folder"
-          ? "The project folder is already used by an active run. Wait for it to finish or use a folder copy."
-          : "The checked-out project workspace is already used by an active run. Wait for it to finish or use an isolated worktree.");
-      }
-    }
+    // Several agents may share the project checkout, as follow-ups and recovery already do.
+    // What stays guarded is the workspace itself: no start during a restore, and undo only in an isolated workspace.
     if (project.kind === "folder") {
       if (workspaceType === "worktree") {
         throw new Error("Git worktrees are only available for Git projects.");
@@ -293,6 +283,8 @@ export class RunLifecycleService extends AppService<
       const worker = await this.services.runWorkerHost.startWorker(run, provider, model, apiKey, networkProxy, options);
       this.services.activeWorkers.runWorkers.set(run.id, { worker, cancelled: false, providerType: provider.providerType });
     } catch (error) {
+      // The user stopped the run before its worker started; it stays cancelled.
+      if (error instanceof RunStartCancelledError) return;
       const message = error instanceof Error ? error.message : String(error);
       this.db.updateRunStatus(run.id, "failed", { errorMessage: message });
       await this.services.runEvents.recordRunEvent(run.id, "error", "Run could not start", message)

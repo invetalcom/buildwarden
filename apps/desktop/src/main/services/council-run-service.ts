@@ -21,6 +21,7 @@ import { providerAllowsMissingApiKey } from "./provider-model-support";
 import type { RunEnded, RunEndedListener } from "./run-ended-notifier";
 import { latestUserTurnUsedFullAccess, mergeOrchestrationExecutionOptions, resolveProviderExecutionOptions } from "./run-execution-settings";
 import type { RunLifecycleService } from "./run-lifecycle-service";
+import { RunStartCancelledError } from "./run-start-cancelled";
 import { latestRunAnswerText, parseMetadataRecord, runUserRequests } from "./run-step-content";
 
 const councilCodeFingerprint = (revision: { fingerprint: string }): string => `code:${revision.fingerprint}`;
@@ -308,7 +309,9 @@ export class CouncilRunService extends AppService<
       });
       this.services.activeWorkers.runWorkers.set(child.id, { worker, cancelled: false, providerType: provider.providerType });
     } catch (error) {
-      this.db.updateRunStatus(child.id, "failed", { errorMessage: error instanceof Error ? error.message : String(error) });
+      if (!(error instanceof RunStartCancelledError)) {
+        this.db.updateRunStatus(child.id, "failed", { errorMessage: error instanceof Error ? error.message : String(error) });
+      }
       await this.releaseCouncilChildWorkspace(child);
       throw error;
     }

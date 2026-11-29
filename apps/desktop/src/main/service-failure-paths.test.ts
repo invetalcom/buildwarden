@@ -227,13 +227,67 @@ describe("run turns", () => {
     expect(existsSync(run!.worktreePath)).toBe(true);
   });
 
-  it("blocks a second local run in the same project folder", async () => {
+  it("starts a second local run in the project folder while another agent works there", async () => {
     const { db, controller, project, request, runInput } = await setup();
     const active = db.createRun(runInput);
     db.updateRunStatus(active.id, "running");
-    await expect(controller.createRun({ ...request, projectId: project.id, workspaceType: "local" })).rejects.toThrow("already used by an active run");
-    db.updateRunStatus(active.id, "completed");
     await expect(controller.createRun({ ...request, projectId: project.id, workspaceType: "local" })).resolves.toMatchObject({ status: "running" });
+    expect(db.getRun(active.id).status).toBe("running");
+  });
+
+  it.each(["initial", "follow-up"] as const)("keeps a stop that arrives while the %s turn is prepared", async (turn) => {
+    const { db, controller, project, request, runInput } = await setup();
+    let releaseProxy!: () => void;
+    vi.spyOn(serviceOf(controller, "settings"), "resolveNetworkProxyRuntimeConfig")
+      .mockImplementationOnce(() => new Promise((resolve) => { releaseProxy = () => resolve(undefined); }));
+    let starting: Promise<{ id: string; status: string }>;
+    if (turn === "initial") {
+      starting = controller.createRun({ ...request, projectId: project.id, workspaceType: "copy" });
+    } else {
+      const existing = db.createRun(runInput);
+      db.updateRunStatus(existing.id, "completed");
+      starting = controller.followUpRun(existing.id, "Again");
+    }
+    await vi.waitFor(() => expect(releaseProxy).toBeTypeOf("function"));
+    const [run] = db.listRunsForProject(project.id);
+    expect(run!.status).toBe("preparing");
+
+    await controller.cancelRun(run!.id);
+    releaseProxy();
+
+    await expect(starting).resolves.toMatchObject({ id: run!.id, status: "cancelled" });
+    expect(workers.instances).toHaveLength(0);
+    expect(serviceOf(controller, "activeWorkers").runWorkers.has(run!.id)).toBe(false);
+  });
+
+  it.each(["provider-session", "checkpoint"] as const)("leaves a %s recovery whose worker cannot start failed and recoverable", async (kind) => {
+    const { db, controller, provider, runInput } = await setup();
+    const run = db.createRun(runInput);
+    db.updateRunStatus(run.id, "cancelled", { errorMessage: "BuildWarden closed." });
+    db.appendRunStep(run.id, "status", "Session interrupted", "BuildWarden closed.", JSON.stringify({ sessionInterrupted: true }));
+    db.upsertProviderSessionRuntime({
+      ownerId: run.id, ownerKind: "run", providerAccountId: provider.id, providerType: "codex-cli", harnessType: "codex-app-server",
+      status: "ready", cwd: run.worktreePath, modelId: "default", runtimeMode: "ask", resumeCursor: { threadId: "thread-1" },
+    });
+    if (kind === "checkpoint") {
+      vi.spyOn(serviceOf(controller, "turnState"), "getRunCheckpoint").mockReturnValue({ round: 2, memo: "Saved round" } as never);
+    }
+    vi.spyOn(serviceOf(controller, "skills"), "prepareSessionSkills").mockRejectedValueOnce(new Error("skills unavailable"));
+
+    await expect(controller.recoverInterruptedRun(run.id)).rejects.toThrow("skills unavailable");
+    expect(db.getRun(run.id)).toMatchObject({ status: "failed", errorMessage: "skills unavailable" });
+    expect(serviceOf(controller, "activeWorkers").runWorkers.has(run.id)).toBe(false);
+    expect((await controller.getRunDetail(run.id)).canRecoverInterruptedSession).toBe(true);
+
+    await controller.recoverInterruptedRun(run.id);
+    expect(serviceOf(controller, "activeWorkers").runWorkers.has(run.id)).toBe(true);
+  });
+
+  it("starts no local run while the project folder is being restored", async () => {
+    const { db, controller, project, request, repoPath } = await setup();
+    serviceOf(controller, "workspaceGuard").restoringWorkspaces.add(repoPath);
+    await expect(controller.createRun({ ...request, projectId: project.id, workspaceType: "local" })).rejects.toThrow("Wait for workspace restoration");
+    expect(db.listRunsForProject(project.id)).toEqual([]);
   });
 
   it("keeps the selected run when BuildWarden starts a turn on its own", async () => {

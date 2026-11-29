@@ -1,5 +1,6 @@
 import { stopWorkerAfterCleanup } from "../worker-shutdown";
 import { AppService } from "./app-service";
+import { ACTIVE_RUN_STATUSES } from "./app-service-constants";
 import { type ActiveWorker, ActiveWorkerMap } from "./worker-payloads";
 
 /** Tracks the live run and chat worker threads and stops them. */
@@ -63,14 +64,19 @@ export class ActiveWorkers extends AppService<
     return this.agentWorkerShutdown;
   }
 
-  async cancelRunWorker(runId: string): Promise<void> {
+  /**
+   * Stops a run's worker. With `includeStarting`, a run that is still preparing its turn, and so has no
+   * worker yet, is marked cancelled too: the worker host reads that status and does not launch one.
+   */
+  async cancelRunWorker(runId: string, options: { includeStarting?: boolean } = {}): Promise<void> {
     const active = this.runWorkers.get(runId);
 
-    if (!active) {
+    if (active) {
+      this.requestRunWorkerStop(active);
+    } else if (!options.includeStarting || !ACTIVE_RUN_STATUSES.has(this.db.getRun(runId).status)) {
       return;
     }
 
-    this.requestRunWorkerStop(active);
     this.db.updateRunStatus(runId, "cancelled", { errorMessage: "Run cancelled by user." });
     await this.services.runEvents.appendRunEvent(runId, "status", "Run cancelled", "Cancellation requested.");
     const run = this.db.getRun(runId);

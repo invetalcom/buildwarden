@@ -347,22 +347,26 @@ export class RunDeletionService extends AppService<
     }
   }
 
+  /** Runs that another run owns are deleted with their owner. Callers that change Git first check this before they start. */
+  assertRunCanBeDeleted(run: RunRecord): void {
+    if (run.kind === "council-review") throw new Error("Validation reviews are removed with the run they belong to.");
+    const ownedTask = this.db.getOrchestrationTaskByChildRunId(run.id);
+    if (!ownedTask) return;
+    let owner: OrchestrationRecord | null = null;
+    try {
+      owner = this.db.getOrchestration(ownedTask.orchestrationId);
+    } catch {
+      /* Treat an orphaned task reference as stale and delete the surviving run normally. */
+    }
+    if (owner) {
+      throw new Error(`This run is owned by an orchestration. Delete coordinator run ${this.topOrchestration(owner).coordinatorRunId} instead.`);
+    }
+  }
+
   async deleteRun(runId: string, options: { preserveBranch?: boolean } = {}): Promise<void> {
     this.services.titles.sessionTitleServiceInstance?.cancel("run", runId);
     const run = this.db.getRun(runId);
-    if (run.kind === "council-review") throw new Error("Validation reviews are removed with the run they belong to.");
-    const ownedTask = this.db.getOrchestrationTaskByChildRunId(runId);
-    if (ownedTask) {
-      let owner: OrchestrationRecord | null = null;
-      try {
-        owner = this.db.getOrchestration(ownedTask.orchestrationId);
-      } catch {
-        /* Treat an orphaned task reference as stale and delete the surviving run normally. */
-      }
-      if (owner) {
-        throw new Error(`This run is owned by an orchestration. Delete coordinator run ${this.topOrchestration(owner).coordinatorRunId} instead.`);
-      }
-    }
+    this.assertRunCanBeDeleted(run);
     await this.services.council.deleteCouncilChildren(run);
     const orchestration = this.db.getOrchestrationByCoordinatorRunId(runId);
     if (orchestration) {

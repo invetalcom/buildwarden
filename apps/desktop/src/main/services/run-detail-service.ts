@@ -77,8 +77,7 @@ export class RunDetailService extends AppService<"activeWorkers" | "turnState" |
     const promptRestorePoint = this.services.turnState.getRunPromptRestorePoint(runId);
     const history = this.db.getInitialRunHistory(runId);
     const providerRuntime = this.services.turnState.resolveRunNativeSession(run, provider).session;
-    const { latestInterruptedAt, latestRecoveryAt } = this.db.getRunRecoveryEventTimestamps(runId);
-    const sessionInterrupted = Boolean(latestInterruptedAt) && latestInterruptedAt > latestRecoveryAt;
+    const sessionInterrupted = this.db.isRunSessionInterrupted(runId);
     const providerSessionAvailable = Boolean(providerRuntime?.resumeCursor);
     const canRecoverInterruptedSession =
       providerRecoverySupported && sessionInterrupted && !this.services.activeWorkers.runWorkers.has(runId) && (Boolean(checkpoint) || providerSessionAvailable);

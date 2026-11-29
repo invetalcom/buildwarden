@@ -13,6 +13,7 @@ import { type RunStartOptions, SELECTED_PROJECT_KEY, SELECTED_RUN_KEY } from "./
 import { ORCHESTRATION_CANCELLABLE_STATUSES } from "./orchestration-policy";
 import { providerAllowsMissingApiKey } from "./provider-model-support";
 import { resolveProviderExecutionOptions } from "./run-execution-settings";
+import { RunStartCancelledError } from "./run-start-cancelled";
 import { buildPromptWithRunGoal, mergeProjectTaskRunAttachments, normalizeRunGoalText } from "./run-step-content";
 
 /** Starts follow-up turns on existing runs and cancels active ones. */
@@ -241,6 +242,11 @@ export class RunTurnService extends AppService<
         },
       );
     } catch (error) {
+      if (error instanceof RunStartCancelledError) {
+        // Stopped before its worker started: the prompt is in the history, like a turn stopped right after it began.
+        this.services.followUps.acceptQueuedFollowUp(extraLogMetadata);
+        return this.db.getRun(run.id);
+      }
       // A turn that never started must not leave the run looking active.
       if (!this.services.activeWorkers.runWorkers.has(run.id)) {
         this.db.updateRunStatus(run.id, "failed", { errorMessage: error instanceof Error ? error.message : String(error) });
@@ -260,6 +266,6 @@ export class RunTurnService extends AppService<
       return;
     }
 
-    await this.services.activeWorkers.cancelRunWorker(runId);
+    await this.services.activeWorkers.cancelRunWorker(runId, { includeStarting: true });
   }
 }

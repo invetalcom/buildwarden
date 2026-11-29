@@ -1147,7 +1147,7 @@ it("hydrates screenshot links when reopening and paging an existing agent run", 
     getInitialRunHistory: vi.fn(() => history),
     getRunSteps: vi.fn(() => history.steps),
     getEarlierRunHistory: vi.fn(() => history),
-    getRunRecoveryEventTimestamps: vi.fn(() => ({ latestInterruptedAt: null, latestRecoveryAt: null })),
+    isRunSessionInterrupted: vi.fn(() => false),
     listRunNotes: vi.fn(() => []),
     listQueuedFollowUps: vi.fn(() => []),
     getRunWorkspaceSetup: vi.fn(() => null),
@@ -2351,6 +2351,45 @@ describe("AppController settings and lightweight workflows", () => {
     expect(gitService.deleteProjectBranch).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ["an orchestration child", { kind: "orchestration-task" }, "owned by an orchestration"],
+    ["a validation review", { kind: "council-review" }, "Validation reviews are removed with the run they belong to"],
+  ])("refuses to delete a branch linked to %s before changing Git", async (_label, overrides, message) => {
+    const run = {
+      id: "child-1",
+      projectId: project.id,
+      workspaceVcs: "git",
+      workspaceType: "worktree",
+      worktreePath: "C:/worktrees/child-1",
+      branchName: "feature/owned",
+      status: "completed",
+      ...overrides,
+    } as RunRecord;
+    const harness = createHarness({
+      getRun: vi.fn(() => run),
+      listRunsForProject: vi.fn(() => [run]),
+      getOrchestrationTaskByChildRunId: vi.fn((runId: string) => (runId === run.id && run.kind === "orchestration-task" ? { orchestrationId: "orch-1" } : null)),
+      getOrchestration: vi.fn(() => ({ id: "orch-1", coordinatorRunId: "coordinator-1" })),
+    });
+    tempDirs.push(harness.logDir);
+    const gitService = {
+      getCurrentBranch: vi.fn(async () => "main"),
+      hasLocalBranch: vi.fn(async () => true),
+      isBranchMerged: vi.fn(async () => true),
+      hasWorktreeGitMetadata: vi.fn(async () => true),
+      releaseWorktreeBranch: vi.fn(async () => undefined),
+      removeWorktree: vi.fn(async () => undefined),
+      deleteProjectBranch: vi.fn(async () => undefined),
+    };
+    (internalsOf(harness.controller) as unknown as { gitService: typeof gitService }).gitService = gitService;
+
+    await expect(harness.controller.deleteProjectBranch(project.id, { branchName: "feature/owned", force: true })).rejects.toThrow(message);
+
+    expect(gitService.releaseWorktreeBranch).not.toHaveBeenCalled();
+    expect(gitService.removeWorktree).not.toHaveBeenCalled();
+    expect(gitService.deleteProjectBranch).not.toHaveBeenCalled();
+  });
+
   it("generates a complete PR draft from the target-relative committed diff", async () => {
     const run = {
       id: "run-1",
@@ -3402,6 +3441,8 @@ describe("AppController settings and lightweight workflows", () => {
       getOrchestrationByCoordinatorRunId: vi.fn((runId: string) =>
         runId === orchestration.coordinatorRunId ? orchestration : null),
       getOrchestration: vi.fn(() => orchestration),
+      // The child has no worker in this test; it already finished, so there is nothing left to stop.
+      getRun: vi.fn((id: string) => ({ id, status: "completed" }) as RunRecord),
       getOrchestrationTask: vi.fn(() => orchestrationTask),
       findOrchestrationTask: vi.fn(() => orchestrationTask),
       listOrchestrationTasks: vi.fn(() => [orchestrationTask]),

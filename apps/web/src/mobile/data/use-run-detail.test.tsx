@@ -195,4 +195,37 @@ describe("useRunDetail", () => {
 
     expect(container.textContent).toBe("step-old,step-new");
   });
+
+  it.each([true, false])("drops an old run's earlier history (stale %s) after navigation", async (stale) => {
+    const pending = deferred<{ stale: boolean; steps: RunStepRecord[]; page: { beforeCursor: string | null; hasMore: boolean; snapshotRevision: string } }>();
+    const page = { beforeCursor: "cursor-1", hasMore: true, snapshotRevision: "r1" };
+    const client = {
+      getRunDetail: vi.fn(async (id: string) => ({ ...detail([{ ...step(`${id}-step`, id), runId: id }]), run: { ...run, id }, historyPage: page })),
+      getEarlierRunHistory: vi.fn(() => pending.promise),
+      refreshRunForgeRequest: vi.fn(() => new Promise<void>(() => undefined)),
+      onRunEvent: vi.fn(() => vi.fn()),
+      onRunForgeRequestChanged: vi.fn(() => vi.fn()),
+    } as unknown as BuildWardenClient;
+    let loadEarlierHistory!: () => Promise<void>;
+    const Harness = ({ id }: { id: string }) => {
+      const state = useRunDetail(client, id);
+      loadEarlierHistory = state.loadEarlierHistory;
+      return <output>{state.detail?.run.id}:{state.detail?.steps.map(({ id: stepId }) => stepId).join(",")}:{String(state.historyLoading)}</output>;
+    };
+    container = document.createElement("div");
+    root = createRoot(container);
+    await act(async () => root?.render(<Harness id="a" />));
+    let request!: Promise<void>;
+    await act(async () => { request = loadEarlierHistory(); });
+    await act(async () => root?.render(<Harness id="b" />));
+    expect(container.textContent).toBe("b:b-step:false");
+
+    await act(async () => {
+      pending.resolve({ stale, steps: [{ ...step("a-old", "old"), runId: "a" }], page: { ...page, hasMore: false } });
+      await request;
+    });
+
+    expect(container.textContent).toBe("b:b-step:false");
+    expect(vi.mocked(client.getRunDetail).mock.calls.map(([id]) => id)).toEqual(["a", "b"]);
+  });
 });

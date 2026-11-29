@@ -1,0 +1,68 @@
+/** @vitest-environment happy-dom */
+
+import type { ChatDetail, ChatStepRecord } from "@buildwarden/shared";
+import type { BuildWardenClient } from "@buildwarden/renderer";
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { useChatDetail } from "./use-chat-detail";
+
+type EarlierHistory = Awaited<ReturnType<BuildWardenClient["getEarlierChatHistory"]>>;
+
+const deferred = <Value,>() => {
+  let resolve!: (value: Value) => void;
+  let reject!: (error: Error) => void;
+  const promise = new Promise<Value>((next, fail) => { resolve = next; reject = fail; });
+  return { promise, resolve, reject };
+};
+
+const page = { beforeCursor: "cursor-1", hasMore: true, snapshotRevision: "r1" };
+const step = (chatId: string, id: string) => ({ id, chatId, eventType: "output", title: "Agent", content: id, metadataJson: "{}", createdAt: "2026-11-29T10:00:00.000Z" }) as ChatStepRecord;
+const chatDetail = (chatId: string) => ({ chat: { id: chatId }, steps: [step(chatId, `${chatId}-step`)], historyPage: page }) as unknown as ChatDetail;
+
+let root: Root | null = null;
+let container: HTMLDivElement | null = null;
+
+beforeAll(() => {
+  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+});
+
+afterEach(async () => {
+  if (root) await act(async () => root?.unmount());
+  container?.remove();
+  root = null;
+  container = null;
+});
+
+describe("useChatDetail", () => {
+  it.each(["stale", "merge", "error"] as const)("drops an old chat's earlier history (%s) after navigation", async (outcome) => {
+    const pending = deferred<EarlierHistory>();
+    const client = {
+      getChatDetail: vi.fn(async (id: string) => chatDetail(id)),
+      getEarlierChatHistory: vi.fn(() => pending.promise),
+      onChatEvent: vi.fn(() => vi.fn()),
+    } as unknown as BuildWardenClient;
+    let loadEarlierHistory!: () => Promise<void>;
+    const Harness = ({ id }: { id: string }) => {
+      const state = useChatDetail(client, id);
+      loadEarlierHistory = state.loadEarlierHistory;
+      return <output>{state.detail?.chat.id}:{state.detail?.steps.map(({ id: stepId }) => stepId).join(",")}:{String(state.historyLoading)}:{state.error ?? ""}</output>;
+    };
+    container = document.createElement("div");
+    root = createRoot(container);
+    await act(async () => root?.render(<Harness id="a" />));
+    let request!: Promise<void>;
+    await act(async () => { request = loadEarlierHistory(); });
+    await act(async () => root?.render(<Harness id="b" />));
+    expect(container.textContent).toBe("b:b-step:false:");
+
+    await act(async () => {
+      if (outcome === "error") pending.reject(new Error("old request failed"));
+      else pending.resolve({ stale: outcome === "stale", steps: [step("a", "a-old")], page: { ...page, hasMore: false } } as EarlierHistory);
+      await request;
+    });
+
+    expect(container.textContent).toBe("b:b-step:false:");
+    expect(vi.mocked(client.getChatDetail).mock.calls.map(([id]) => id)).toEqual(["a", "b"]);
+  });
+});

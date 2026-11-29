@@ -284,6 +284,8 @@ export class ProjectService extends AppService<"chats" | "projectLoops" | "runDe
       // Deleting a linked run would cancel its agent, so a busy run blocks the deletion instead.
       for (const run of linkedRuns) {
         this.services.workspaceGuard.requireIdleRunWorkspace(run, `deleting the branch "${branchName}"`);
+        // Refuse before Git changes: a run that another run owns would otherwise refuse only after the branch is gone.
+        this.services.runDeletion.assertRunCanBeDeleted(run);
       }
       if (input.deleteRemote === true && input.force !== true) {
         await this.gitService.assertCombinedBranchDeletionSafe(project.repoPath, branchName, project.baseBranch);
