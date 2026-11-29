@@ -83,7 +83,7 @@ export const Select = ({
     const option = list[index];
     return option !== undefined && !option.disabled;
   };
-  const { activeIndex, setActiveIndex, moveForKey, optionId } = useActiveOption({
+  const { activeIndex, setActiveIndex, moveForKey, optionId, activeOptionRef } = useActiveOption({
     count: visibleOptions.length,
     isEnabled: enabledIn(visibleOptions),
     idPrefix: listboxId,
@@ -244,6 +244,7 @@ export const Select = ({
               return (
                 <button
                   key={option.value}
+                  ref={optionActive ? activeOptionRef : undefined}
                   id={optionId(index)}
                   type="button"
                   role="option"

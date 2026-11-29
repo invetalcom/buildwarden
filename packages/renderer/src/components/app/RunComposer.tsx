@@ -160,7 +160,7 @@ export const ComposerSelect = ({
   const anchorRef = useRef<HTMLButtonElement | null>(null);
   const listboxId = `${useId()}-listbox`;
   const selectedOption = options.find((option) => option.value === value) ?? options[0];
-  const { activeIndex, setActiveIndex, moveForKey, optionId } = useActiveOption({
+  const { activeIndex, setActiveIndex, moveForKey, optionId, activeOptionRef } = useActiveOption({
     count: options.length,
     isEnabled: () => true,
     idPrefix: listboxId,
@@ -244,6 +244,7 @@ export const ComposerSelect = ({
             return (
               <button
                 key={option.value}
+                ref={isActive ? activeOptionRef : undefined}
                 id={optionId(index)}
                 type="button"
                 role="option"

@@ -67,6 +67,21 @@ describe("Select keyboard navigation", () => {
     expect(document.activeElement).toBe(trigger);
   });
 
+  it("scrolls the selected option into view every time the menu opens", async () => {
+    const scrolled: string[] = [];
+    const scrollIntoView = vi.spyOn(HTMLElement.prototype, "scrollIntoView").mockImplementation(function (this: HTMLElement) {
+      scrolled.push(this.textContent ?? "");
+    });
+    await mount(<Select value="d" options={options} onValueChange={vi.fn()} ariaLabel="Letter" />);
+    const trigger = document.querySelector<HTMLButtonElement>('[role="combobox"]')!;
+    await press(trigger, "Enter");
+    expect(scrolled).toEqual(["Delta"]);
+    await press(trigger, "Escape");
+    await press(trigger, "Enter");
+    expect(scrolled).toEqual(["Delta", "Delta"]);
+    scrollIntoView.mockRestore();
+  });
+
   it("moves through search matches from the search field", async () => {
     const onValueChange = vi.fn();
     await mount(<Select value="a" options={options} onValueChange={onValueChange} searchable ariaLabel="Letter" />);

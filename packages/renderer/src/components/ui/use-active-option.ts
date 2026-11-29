@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 
 /** The first enabled index at or after `start` (or before it, going backwards); -1 when none. */
 const findEnabled = (start: number, direction: 1 | -1, count: number, isEnabled: (index: number) => boolean) => {
@@ -26,10 +26,12 @@ export const useActiveOption = ({ count, isEnabled, idPrefix }: {
   const [activeIndex, setActiveIndex] = useState(-1);
   const optionId = useCallback((index: number) => `${idPrefix}-option-${index}`, [idPrefix]);
 
-  useEffect(() => {
-    if (activeIndex < 0) return;
-    document.getElementById(optionId(activeIndex))?.scrollIntoView?.({ block: "nearest" });
-  }, [activeIndex, optionId]);
+  // Put on the highlighted option's element. React calls it when that element mounts (a menu
+  // renders its options a render after it opens) and when the highlight moves to another one,
+  // but not when the list merely re-renders, so scrolling by hand is never undone.
+  const activeOptionRef = useCallback((element: HTMLElement | null) => {
+    element?.scrollIntoView?.({ block: "nearest" });
+  }, []);
 
   // -1, or an index the list no longer has, falls back to the first enabled option.
   const current = activeIndex >= 0 && activeIndex < count && isEnabled(activeIndex) ? activeIndex : initialActiveIndex(count, isEnabled);
@@ -57,5 +59,5 @@ export const useActiveOption = ({ count, isEnabled, idPrefix }: {
     return true;
   };
 
-  return { activeIndex: current, setActiveIndex, moveForKey, optionId };
+  return { activeIndex: current, setActiveIndex, moveForKey, optionId, activeOptionRef };
 };

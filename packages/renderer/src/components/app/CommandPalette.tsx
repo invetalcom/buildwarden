@@ -50,7 +50,7 @@ export const CommandPalette = ({
     const item = filteredItems[index];
     return item !== undefined && !item.disabled;
   };
-  const { activeIndex, setActiveIndex, moveForKey, optionId } = useActiveOption({
+  const { activeIndex, setActiveIndex, moveForKey, optionId, activeOptionRef } = useActiveOption({
     count: filteredItems.length,
     isEnabled,
     idPrefix: listboxId,
@@ -141,6 +141,7 @@ export const CommandPalette = ({
               return (
                 <button
                   key={item.id}
+                  ref={active ? activeOptionRef : undefined}
                   id={optionId(index)}
                   type="button"
                   role="option"

@@ -56,6 +56,20 @@ describe("CommandPalette", () => {
     scrollIntoView.mockRestore();
   });
 
+  it("scrolls to the first command that can run when the ones above it are disabled", async () => {
+    const items = [...Array.from({ length: 11 }, (_, index) => item(`Locked ${index}`, { disabled: true })), item("Runnable")];
+    const scrolled: string[] = [];
+    const scrollIntoView = vi.spyOn(HTMLElement.prototype, "scrollIntoView").mockImplementation(function (this: HTMLElement) {
+      scrolled.push(this.textContent ?? "");
+    });
+    container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+    await act(async () => root?.render(<CommandPalette open items={items} onClose={vi.fn()} />));
+    expect(scrolled.at(-1)).toContain("Runnable");
+    scrollIntoView.mockRestore();
+  });
+
   it("keeps Tab inside the palette and gives focus back when it closes", async () => {
     const opener = document.createElement("button");
     opener.id = "opener";
