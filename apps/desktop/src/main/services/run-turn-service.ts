@@ -110,9 +110,13 @@ export class RunTurnService extends AppService<
     if (!userText && attachmentNames.length === 0 && !hasGoalUpdate) {
       throw new Error("Enter a follow-up command or attach at least one file.");
     }
-    if (userText || attachmentNames.length > 0) {
+    const startsTurn = userText.length > 0 || attachmentNames.length > 0;
+    if (startsTurn) {
       this.services.providerRuntime.requireProjectMcpSupported(project.id, provider);
     }
+    // Claimed before the run changes: a follow-up refused because another start is pending leaves the
+    // run as it was. A goal-only update starts nothing and claims nothing.
+    using startAttempt = startsTurn ? this.services.activeWorkers.beginRunStart(run.id) : undefined;
 
     // Internal turns send a generated prompt but record a readable version of it in the run.
     const { displayPrompt, ...followUpLogMetadata } = extraLogMetadata ?? {};
@@ -150,7 +154,8 @@ export class RunTurnService extends AppService<
     const handoffAttachments = selectHandoffAttachments(historySteps, contextHandoff, options?.attachments, this.db.resolveAttachmentBlob);
     const workerAttachments = mergeProjectTaskRunAttachments(handoffAttachments.attachments, options?.attachments);
     validateChatAttachmentPayloads(workerAttachments);
-    if (hasGoalUpdate && !userText && attachmentNames.length === 0) {
+    if (!startAttempt) {
+      // Only a goal update reaches here without a turn to start.
       await this.services.runEvents.appendRunEvent(run.id, "log", "Run goal updated", run.goalText ?? "No run goal set.", {
         source: "user",
         commandType: "goal",
@@ -215,7 +220,11 @@ export class RunTurnService extends AppService<
       ...followUpLogMetadata,
       ...this.services.runEvents.buildStoredAttachmentMetadata(options?.attachments),
     });
-    using startAttempt = this.services.activeWorkers.beginRunStart(run.id);
+    if (startAttempt.cancelled) {
+      // Stopped while the turn was written: it is in the history, like a turn stopped right after it began.
+      this.services.followUps.acceptQueuedFollowUp(extraLogMetadata);
+      return this.db.getRun(run.id);
+    }
     // Published task results retain prior reports; the live summary belongs to this turn.
     this.db.updateRunStatus(run.id, "preparing", { errorMessage: null,
       ...(run.kind === "orchestration-task" ? { summary: "" } : {}),

@@ -328,6 +328,28 @@ describe("run turns", () => {
     expect(workers.instances).toHaveLength(0);
   });
 
+  it("refuses a follow-up while the first start is prepared without changing the run", async () => {
+    const { db, controller, project, request } = await setup();
+    let releaseSkills!: () => void;
+    const skills = serviceOf(controller, "skills");
+    const prepare = skills.prepareSessionSkills.bind(skills);
+    vi.spyOn(skills, "prepareSessionSkills").mockImplementationOnce((...args) => new Promise((resolve, reject) => {
+      releaseSkills = () => { prepare(...args).then(resolve, reject); };
+    }));
+    const creating = controller.createRun({ ...request, projectId: project.id, workspaceType: "copy" });
+    await vi.waitFor(() => expect(releaseSkills).toBeTypeOf("function"));
+    const [run] = db.listRunsForProject(project.id);
+    const stepsBefore = db.getRunSteps(run!.id).length;
+
+    await expect(controller.followUpRun(run!.id, "Also this", { mode: "code" })).rejects.toThrow("This run is already starting.");
+
+    expect(db.getRun(run!.id).mode).toBe("ask");
+    expect(db.getRunSteps(run!.id)).toHaveLength(stepsBefore);
+    releaseSkills();
+    await expect(creating).resolves.toMatchObject({ id: run!.id });
+    expect(workers.instances).toHaveLength(1);
+  });
+
   it("launches only the follow-up sent after a stop, not the stopped first start", async () => {
     const { db, controller, project, request } = await setup();
     let releaseSkills!: () => void;
