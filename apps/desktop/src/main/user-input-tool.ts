@@ -18,7 +18,8 @@ export const createUserInputToolContext = (
   executeTool: async (call) => {
     if (call.name !== "buildwarden_ask_user") throw new Error("Unknown user-input tool.");
     const questions = parseUserInputQuestions(call.arguments.questions);
-    const answers = await requestUserInput({ requestId: call.id, questions, title: "Question" });
+    // Let the worker allocate a request ID; provider call IDs may be reused.
+    const answers = await requestUserInput({ questions, title: "Question" });
     return { toolCallId: call.id, name: call.name, ok: true, content: JSON.stringify({ answers }) };
   },
 });

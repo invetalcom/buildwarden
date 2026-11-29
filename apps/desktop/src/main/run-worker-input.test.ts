@@ -38,6 +38,34 @@ const start = async () => {
 };
 
 describe("run worker question tool", () => {
+  it("keeps concurrent question answers isolated when a provider reuses a tool call ID", async () => {
+    mocks.run.mockImplementation(async (_request: unknown, context: HarnessToolContext) => {
+      const results = await Promise.all(["first", "second"].map((id) => context.executeTool({
+        id: "reused-call-id", name: "buildwarden_ask_user", arguments: { questions: [{
+          id, header: id, question: `Choose ${id}`, options: [{ label: "A" }, { label: "B" }],
+        }] },
+      })));
+      return { summary: JSON.stringify(results.map((result) => JSON.parse(result.content))), responseId: null, usage: { inputTokens: 0, outputTokens: 0 } };
+    });
+    await import("./run-worker");
+    const inputs = () => mocks.postMessage.mock.calls.map(([message]) => message).filter((message) => message.type === "user-input-request");
+    await vi.waitFor(() => expect(inputs()).toHaveLength(2));
+    const [first, second] = inputs();
+    const listener = mocks.on.mock.calls.find(([event]) => event === "message")?.[1];
+    if (!listener) throw Error("Missing worker listener");
+    try {
+      expect(first.requestId).not.toBe(second.requestId);
+      listener({ type: "user-input-response", requestId: second.requestId, answers: { second: "B" } });
+      expect(mocks.postMessage.mock.calls.some(([message]) => message.type === "done")).toBe(false);
+      listener({ type: "user-input-response", requestId: first.requestId, answers: { first: "A" } });
+      await vi.waitFor(() => expect(mocks.postMessage).toHaveBeenCalledWith(expect.objectContaining({
+        type: "done", result: expect.objectContaining({ summary: JSON.stringify([{ answers: { first: "A" } }, { answers: { second: "B" } }]) }),
+      })));
+    } finally {
+      listener({ type: "cancel" });
+    }
+  });
+
   it.each(["codex-cli", "cursor-agent"])("waits for UI selections and returns all four answers for %s", async (providerType) => {
     mocks.request.providerType = providerType;
     const { request, listener } = await start();
