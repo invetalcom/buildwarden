@@ -10,6 +10,10 @@ export interface RunWorkspacePanelCapabilities {
   platform: "electron" | "web";
   /** Whether the client may list host processes; defaults to desktop-only. */
   processInspection?: boolean;
+  /** Whether the client may drive the run's host browser; defaults to desktop-only. */
+  browserControl?: boolean;
+  /** Whether the client may change runs, which writing notes needs; defaults to desktop-only. */
+  runMutations?: boolean;
 }
 
 export const DEFAULT_TILE_ORDER: TilePanelId[] = ["activity", "agents", "validation", "diff", "terminal", "browser", "processes", "notes", "chat", "pull-request"];
@@ -51,7 +55,8 @@ export const isRunWorkspacePanelAvailable = (
 ): boolean => {
   if (panelId === "terminal") return capabilities.embeddedTerminal;
   if (panelId === "processes") return capabilities.processInspection ?? capabilities.platform === "electron";
-  if (panelId === "browser" || panelId === "notes") return capabilities.platform === "electron";
+  if (panelId === "browser") return capabilities.browserControl ?? capabilities.platform === "electron";
+  if (panelId === "notes") return capabilities.runMutations ?? capabilities.platform === "electron";
   if (panelId === "chat") return capabilities.chatMutations;
   return true;
 };

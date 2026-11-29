@@ -1419,7 +1419,7 @@ export const RunDetailPage = ({
             <Quote className="h-3.5 w-3.5 text-[var(--ec-muted)]" aria-hidden />
             Cite selected text
           </button> : null}
-          {buildwarden.capabilities.platform === "electron" ? <button
+          {buildwarden.capabilities.runMutations ? <button
             type="button"
             className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs text-[var(--ec-text)] transition hover:bg-[var(--ec-hover)]"
             onClick={() => void addRunNote(selectionMenu.text)}
@@ -1900,8 +1900,8 @@ export const RunDetailPage = ({
               {showProcesses && activeSecondaryTab === "processes" ? (
                 <RunProcessesPanel
                   runId={runDetail.run.id}
-                  // The in-app browser runs on the desktop host only; elsewhere ports stay labels.
-                  onOpenUrl={buildwarden.capabilities.platform === "electron" ? onOpenBrowserUrl : undefined}
+                  // Ports open in the run browser when this client may drive it; otherwise they stay labels.
+                  onOpenUrl={buildwarden.capabilities.browserControl ? onOpenBrowserUrl : undefined}
                 />
               ) : null}
 
