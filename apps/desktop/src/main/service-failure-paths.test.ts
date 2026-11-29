@@ -287,6 +287,31 @@ describe("run turns", () => {
     expect(serviceOf(controller, "activeWorkers").runWorkers.has(run.id)).toBe(true);
   });
 
+  it("keeps a recovery stopped while skills are prepared cancelled when that preparation then fails", async () => {
+    const { db, controller, provider, runInput } = await setup();
+    const run = db.createRun(runInput);
+    db.updateRunStatus(run.id, "cancelled", { errorMessage: "BuildWarden closed." });
+    db.appendRunStep(run.id, "status", "Session interrupted", "BuildWarden closed.", JSON.stringify({ sessionInterrupted: true }));
+    db.upsertProviderSessionRuntime({
+      ownerId: run.id, ownerKind: "run", providerAccountId: provider.id, providerType: "codex-cli", harnessType: "codex-app-server",
+      status: "ready", cwd: run.worktreePath, modelId: "default", runtimeMode: "ask", resumeCursor: { threadId: "thread-1" },
+    });
+    let failSkills!: () => void;
+    vi.spyOn(serviceOf(controller, "skills"), "prepareSessionSkills")
+      .mockImplementationOnce(() => new Promise((_resolve, reject) => { failSkills = () => reject(new Error("skills unavailable")); }));
+
+    const recovering = controller.recoverInterruptedRun(run.id);
+    await vi.waitFor(() => expect(failSkills).toBeTypeOf("function"));
+    await controller.cancelRun(run.id);
+    failSkills();
+
+    await expect(recovering).resolves.toBeUndefined();
+    expect(db.getRun(run.id).status).toBe("cancelled");
+    expect(db.getRunSteps(run.id).at(-1)).toMatchObject({ title: "Recovery stopped", content: "skills unavailable" });
+    expect((await controller.getRunDetail(run.id)).canRecoverInterruptedSession).toBe(true);
+    expect(workers.instances).toHaveLength(0);
+  });
+
   it("starts no local run while the project folder is being restored", async () => {
     const { db, controller, project, request, repoPath } = await setup();
     serviceOf(controller, "workspaceGuard").restoringWorkspaces.add(repoPath);

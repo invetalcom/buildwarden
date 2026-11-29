@@ -178,7 +178,8 @@ export class RunRecoveryService extends AppService<
     try {
       worker = await start();
     } catch (error) {
-      const cancelled = error instanceof RunStartCancelledError;
+      // A stop during preparation wins over an error that preparation raised afterwards.
+      const cancelled = error instanceof RunStartCancelledError || this.db.getRun(run.id).status === "cancelled";
       const message = error instanceof Error ? error.message : String(error);
       if (!cancelled) this.db.updateRunStatus(run.id, "failed", { errorMessage: message });
       await this.services.runEvents.appendRunEvent(run.id, "status", cancelled ? "Recovery stopped" : "Recovery could not start", message, {
