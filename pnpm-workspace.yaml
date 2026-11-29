@@ -23,6 +23,10 @@ overrides:
   "smol-toml@<1.9.1": 1.9.1
   "source-map-js@>=1.0.0 <1.2.2": 1.2.2
   "zod@>=4.0.0 <4.6.6": ^4.6.6
+  # rehype-katex 7 and micromark-extension-math 3 still ask for katex ^0.16 (GHSA-238p-pmpm-9mq7).
+  # rehype-katex must render with the katex whose stylesheet the renderer imports: 0.18 prefixed its classes.
+  "rehype-katex>katex": ^0.19.1
+  "micromark-extension-math>katex": ^0.19.1
 allowBuilds:
   '@swc/core': true
   electron: true

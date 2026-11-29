@@ -27,6 +27,9 @@ export const renderMermaidDiagram = (source: string, theme: DocumentTheme): Prom
       startOnLoad: false,
       securityLevel: "strict",
       theme: theme === "light" ? "default" : "dark",
+      // Mermaid 12 defaults to the "neo" look and the ELK layout; keep the classic look and dagre layout.
+      look: "classic",
+      layout: "dagre",
       fontFamily: "ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif",
       // SVG text instead of HTML labels: <img> does not lay out foreign HTML reliably.
       htmlLabels: false,

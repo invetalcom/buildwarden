@@ -19,7 +19,7 @@
     "@buildwarden/shared": "workspace:*",
     "@openrouter/ai-sdk-provider": "^3.1.0",
     "ai": "^7.0.184",
-    "p-retry": "^8.0.1",
+    "p-retry": "^9.0.0",
     "undici": "^8.14.0"
   }
 }
