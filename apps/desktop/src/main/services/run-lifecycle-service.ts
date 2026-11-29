@@ -283,8 +283,8 @@ export class RunLifecycleService extends AppService<
       const worker = await this.services.runWorkerHost.startWorker(run, provider, model, apiKey, networkProxy, options);
       this.services.activeWorkers.runWorkers.set(run.id, { worker, cancelled: false, providerType: provider.providerType });
     } catch (error) {
-      // The user stopped the run before its worker started; it stays cancelled.
-      if (error instanceof RunStartCancelledError) return;
+      // The user stopped the run before its worker started; it stays cancelled, also when preparation then failed.
+      if (error instanceof RunStartCancelledError || this.db.getRun(run.id).status === "cancelled") return;
       const message = error instanceof Error ? error.message : String(error);
       this.db.updateRunStatus(run.id, "failed", { errorMessage: message });
       await this.services.runEvents.recordRunEvent(run.id, "error", "Run could not start", message)

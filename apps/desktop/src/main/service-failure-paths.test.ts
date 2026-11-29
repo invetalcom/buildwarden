@@ -235,11 +235,15 @@ describe("run turns", () => {
     expect(db.getRun(active.id).status).toBe("running");
   });
 
-  it.each(["initial", "follow-up"] as const)("keeps a stop that arrives while the %s turn is prepared", async (turn) => {
+  it.each([
+    ["initial", "succeeds"], ["follow-up", "succeeds"], ["initial", "fails"], ["follow-up", "fails"],
+  ] as const)("keeps a stop that arrives while the %s turn is prepared and preparation %s", async (turn, outcome) => {
     const { db, controller, project, request, runInput } = await setup();
     let releaseProxy!: () => void;
     vi.spyOn(serviceOf(controller, "settings"), "resolveNetworkProxyRuntimeConfig")
-      .mockImplementationOnce(() => new Promise((resolve) => { releaseProxy = () => resolve(undefined); }));
+      .mockImplementationOnce(() => new Promise((resolve, reject) => {
+        releaseProxy = () => outcome === "succeeds" ? resolve(undefined) : reject(new Error("proxy unavailable"));
+      }));
     let starting: Promise<{ id: string; status: string }>;
     if (turn === "initial") {
       starting = controller.createRun({ ...request, projectId: project.id, workspaceType: "copy" });

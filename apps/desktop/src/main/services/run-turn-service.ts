@@ -242,7 +242,7 @@ export class RunTurnService extends AppService<
         },
       );
     } catch (error) {
-      if (error instanceof RunStartCancelledError) {
+      if (error instanceof RunStartCancelledError || this.db.getRun(run.id).status === "cancelled") {
         // Stopped before its worker started: the prompt is in the history, like a turn stopped right after it began.
         this.services.followUps.acceptQueuedFollowUp(extraLogMetadata);
         return this.db.getRun(run.id);
