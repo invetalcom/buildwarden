@@ -7,6 +7,7 @@ import {
   useState,
   type ClipboardEvent,
   type ComponentType,
+  type DragEvent,
   type KeyboardEvent,
   type ReactNode,
   type RefObject,
@@ -85,7 +86,7 @@ const truncateComposerCommandText = (value: string, maxChars = MAX_COMPOSER_COMM
 const getComposerCommandSecondaryText = (command: ComposerCommandDescriptor): string =>
   truncateComposerCommandText([command.argumentHint, command.description].filter(Boolean).join(" "));
 
-function collectFilesFromClipboardData(data: DataTransfer | null): File[] {
+function collectFilesFromDataTransfer(data: DataTransfer | null): File[] {
   if (!data) {
     return [];
   }
@@ -990,7 +991,7 @@ interface RunComposerProps {
   dense?: boolean;
   submitShortcut?: string;
   onPromptKeyDown?: (event: KeyboardEvent<HTMLTextAreaElement>) => void;
-  /** When set, pasting files into the prompt (e.g. copied from Explorer/Finder) adds them like Attach; parent should merge with `appendChatAttachmentFiles` from `@buildwarden/shared`. */
+  /** Pasted or dropped files are added like Attach; parent should merge with `appendChatAttachmentFiles` from `@buildwarden/shared`. */
   onAddAttachmentFiles?: (files: File[]) => void;
   attachmentInputDisabled?: boolean;
   textareaClassName?: string;
@@ -1325,7 +1326,7 @@ export const RunComposer = ({
     if (!onAddAttachmentFiles || attachmentInputDisabled || busy || inputLocked) {
       return;
     }
-    const pasted = collectFilesFromClipboardData(event.clipboardData);
+    const pasted = collectFilesFromDataTransfer(event.clipboardData);
     if (pasted.length === 0) {
       const pastedText = event.clipboardData.getData("text/plain");
       if (!shouldAttachPastedText(pastedText, pastedTextAttachmentThreshold)) {
@@ -1337,6 +1338,27 @@ export const RunComposer = ({
     }
     event.preventDefault();
     onAddAttachmentFiles(pasted);
+  };
+
+  const canAttachFiles = Boolean(onAddAttachmentFiles) && !attachmentInputDisabled && !busy && !inputLocked;
+
+  const handleFileDragOver = (event: DragEvent<HTMLDivElement>) => {
+    // File contents are protected until drop; the type is available during dragover.
+    if (!event.dataTransfer.types.includes("Files")) return;
+    event.preventDefault();
+    event.stopPropagation();
+    event.dataTransfer.dropEffect = canAttachFiles ? "copy" : "none";
+  };
+
+  const handleFileDrop = (event: DragEvent<HTMLDivElement>) => {
+    const files = collectFilesFromDataTransfer(event.dataTransfer);
+    if (files.length === 0 && !event.dataTransfer.types.includes("Files")) return;
+    // Never navigate to a dropped file, including when the composer is locked.
+    event.preventDefault();
+    event.stopPropagation();
+    if (!canAttachFiles || files.length === 0) return;
+    onAddAttachmentFiles?.(files);
+    textareaRef.current?.focus();
   };
 
   const restorePastedText = (value: string) => {
@@ -1378,7 +1400,8 @@ export const RunComposer = ({
       }
     >
       <div className={isLaunch ? "" : dense ? "p-1" : "p-1.5"}>
-        <div data-ui="composer" className={isLaunch ? "app-run-launch-shell" : "app-composer-shell"}>
+        <div data-ui="composer" className={isLaunch ? "app-run-launch-shell" : "app-composer-shell"}
+          onDragOver={handleFileDragOver} onDrop={handleFileDrop}>
           {isLaunch ? <div className="px-3 pt-2.5 text-[11px] text-[var(--ec-faint)]">{isChat ? "New chat" : "New run"}</div> : null}
           <Textarea
             ref={textareaRef}
