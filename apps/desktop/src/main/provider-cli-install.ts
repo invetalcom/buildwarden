@@ -256,14 +256,18 @@ const pathKey = (env: NodeJS.ProcessEnv): string => Object.keys(env).find((key) 
  */
 export const resolveProviderCliCommandPath = (
   command: string,
-  options: { platform: NodeJS.Platform; env: NodeJS.ProcessEnv; homeDir: string; exists: (path: string) => boolean },
+  options: {
+    platform: NodeJS.Platform; env: NodeJS.ProcessEnv; homeDir: string; exists: (path: string) => boolean;
+    /** False searches only PATH, as starting the bare command would. */
+    commonDirs?: boolean;
+  },
 ): string | null => {
   const paths = pathFor(options.platform);
   const extensions = options.platform === "win32" && !/\.[a-z0-9]+$/i.test(command) ? [".exe", ".cmd", ".bat"] : [""];
   if (/[\\/]/.test(command)) {
     return extensions.map((extension) => `${command}${extension}`).find(options.exists) ?? null;
   }
-  const extraDirs = options.platform === "win32"
+  const extraDirs = options.commonDirs === false ? [] : options.platform === "win32"
     ? [paths.join(options.homeDir, ".local", "bin")]
     : ["/opt/homebrew/bin", "/usr/local/bin", ...[".local/bin", ".bun/bin", ".volta/bin", ".npm-global/bin"].map((dir) => paths.join(options.homeDir, dir))];
   const dirs = [...(options.env[pathKey(options.env)] ?? "").split(paths.delimiter), ...extraDirs].filter(Boolean);

@@ -23,7 +23,12 @@ const exitUnlessHeadlessSupported = (): void => {
 
 if (currentLaunch.kind === "command") {
   const { runCommandLineProcess } = await import("./headless/command-line-process");
-  process.exit(await runCommandLineProcess(currentLaunch.args, { dataDir: app.getPath("userData"), version: app.getVersion() }));
+  process.exit(await runCommandLineProcess(currentLaunch.args, {
+    dataDir: app.getPath("userData"),
+    // Electron's own default, which a --user-data-dir switch replaces.
+    defaultDataDir: join(app.getPath("appData"), app.getName()),
+    version: app.getVersion(),
+  }));
 }
 if (currentLaunch.kind === "serve") {
   exitUnlessHeadlessSupported();

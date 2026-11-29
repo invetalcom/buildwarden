@@ -302,9 +302,32 @@ describe("doctor", () => {
   });
 
   it("fails for a missing agent tool only when a provider needs it", async () => {
-    const unused = await run(["doctor"], { status, detectProviders: clis, listProviders: [], listModels: [] });
+    const unused = await run(["doctor"], { status, detectProviders: clis, providerExecutables: [], listProviders: [], listModels: [] });
     expect(unused.code).toBe(0);
-    const used = await run(["doctor"], { status, detectProviders: clis, listProviders: [{ ...provider, type: "codex-cli" }], listModels: [] });
+    expect(unused.out).toContain("not found, not used");
+    const missing = [{ provider: "Work", type: "codex-cli", command: "codex", path: null }];
+    const used = await run(["doctor"], { status, detectProviders: clis, providerExecutables: missing, listProviders: [], listModels: [] });
     expect(used.code).toBe(EXIT_FAILURE);
+    expect(used.out).toContain("codex is not on the host's PATH");
+  });
+
+  it("checks the binary a provider has configured, not the one on PATH", async () => {
+    const configured = [{ provider: "Work", type: "codex-cli", command: "/opt/codex/bin/codex", path: "/opt/codex/bin/codex" }];
+    const ok = await run(["doctor"], { status, detectProviders: clis, providerExecutables: configured, listProviders: [], listModels: [] });
+    expect(ok.code).toBe(0);
+    expect(ok.out).toMatch(/ok\s+Work\s+\/opt\/codex\/bin\/codex/);
+    const gone = await run(["doctor"], {
+      status, detectProviders: [{ ...clis[0], path: "/usr/bin/codex" }],
+      providerExecutables: [{ ...configured[0], path: null }], listProviders: [], listModels: [],
+    });
+    expect(gone.code).toBe(EXIT_FAILURE);
+    expect(gone.out).toContain("/opt/codex/bin/codex is missing or not executable");
+  });
+
+  it("only warns when a project brings the Codex command that PATH lacks", async () => {
+    const local = [{ provider: "Work", type: "codex-cli", command: "codex", path: null, projects: ["app"] }];
+    const result = await run(["doctor"], { status, detectProviders: clis, providerExecutables: local, listProviders: [], listModels: [] });
+    expect(result.code).toBe(0);
+    expect(result.out).toContain("only runs that use the node_modules of app find it, not worktrees with dependencies of their own");
   });
 });

@@ -183,6 +183,13 @@ describe("provider CLI command lookup", () => {
     expect(found).toBe("/Users/dev/.local/bin/claude");
   });
 
+  it("searches only PATH when asked to, as starting the bare command does", () => {
+    const options = { platform: "linux" as const, homeDir: "/home/dev", exists: (path: string) => path === "/home/dev/.local/bin/claude" };
+    expect(resolveProviderCliCommandPath("claude", { ...options, env: { PATH: "/usr/bin" }, commonDirs: false })).toBeNull();
+    expect(resolveProviderCliCommandPath("claude", { ...options, env: { PATH: "/usr/bin:/home/dev/.local/bin" }, commonDirs: false }))
+      .toBe("/home/dev/.local/bin/claude");
+  });
+
   it("returns configured absolute paths only when they exist", () => {
     const options = { platform: "linux" as const, env: {}, homeDir: "/home/dev", exists: (path: string) => path === "/opt/claude" };
     expect(resolveProviderCliCommandPath("/opt/claude", options)).toBe("/opt/claude");
