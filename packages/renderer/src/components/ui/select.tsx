@@ -112,6 +112,10 @@ export const Select = ({
 
   /** Keys that move through or pick from the open list; `typing` keeps Home, End and Space for the search field. */
   const handleListKey = (event: KeyboardEvent<HTMLElement>, typing: boolean) => {
+    // Enter that confirms an IME composition belongs to the search text, not the list.
+    if (event.nativeEvent.isComposing) {
+      return;
+    }
     if (typing && (event.key === "Home" || event.key === "End")) {
       return;
     }

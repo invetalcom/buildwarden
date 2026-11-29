@@ -82,6 +82,10 @@ describe("Select keyboard navigation", () => {
     });
     await press(search, "ArrowDown");
     expect(document.getElementById(search.getAttribute("aria-activedescendant") ?? "")?.textContent).toBe("Gamma");
+    await act(async () => {
+      search.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", isComposing: true, bubbles: true, cancelable: true }));
+    });
+    expect(onValueChange).not.toHaveBeenCalled();
     await press(search, "Enter");
     expect(onValueChange).toHaveBeenCalledWith("c");
   });
