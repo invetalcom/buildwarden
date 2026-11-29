@@ -14,7 +14,7 @@ import type {
   RunToolResult,
 } from "@buildwarden/shared";
 import { AppController } from "./app-controller";
-import { internalsOf } from "./controller-test-internals";
+import { internalsOf, serviceOf } from "./controller-test-internals";
 import { HostEventBus } from "./host-events";
 import { captureOrchestrationBaseline } from "./orchestration-workspace";
 
@@ -240,6 +240,32 @@ describe("project MCP startup validation", () => {
     delete (internals as Partial<ControllerInternals>).followUpRunInternal;
     await internals.followUpRunInternal(orchestration.coordinatorRunId, "", { modelId: model.id, goalText: "Updated goal" });
     expect(db.getRun(orchestration.coordinatorRunId)).toMatchObject({ status: "completed", goalText: "Updated goal" });
+  });
+});
+
+describe("stopping a child that is still starting", () => {
+  it("starts no child that is stopped while its delegated task is recorded", async () => {
+    const { db, controller, orchestration, internals, addTask } = await fixture();
+    const coordinator = db.getRun(orchestration.coordinatorRunId);
+    Object.assign(internals, {
+      prepareContinuationWorkspace: vi.fn(async () => ({ workspaceType: "copy", workspaceVcs: "folder", branchName: "copy", worktreePath: coordinator.worktreePath })),
+    });
+    const runEvents = serviceOf(controller, "runEvents");
+    const append = runEvents.appendRunEvent.bind(runEvents);
+    let release!: () => void;
+    vi.spyOn(runEvents, "appendRunEvent").mockImplementation((...args) => args[2] === "Delegated task"
+      ? new Promise((resolve, reject) => { release = () => { append(...args).then(resolve, reject); }; })
+      : append(...args));
+    const starting = internals.createOrchestrationChildRun(coordinator, addTask("child", "provisioning"));
+    await vi.waitFor(() => expect(release).toBeTypeOf("function"));
+    const child = db.listRunsForProject(coordinator.projectId).find((run) => run.kind === "orchestration-task")!;
+
+    await controller.cancelRun(child.id);
+    release();
+
+    await expect(starting).rejects.toThrow("Run cancelled by user.");
+    expect(db.getRun(child.id).status).toBe("cancelled");
+    expect(internals.runWorkers.has(child.id)).toBe(false);
   });
 });
 

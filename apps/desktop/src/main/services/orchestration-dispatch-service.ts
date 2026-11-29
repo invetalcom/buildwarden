@@ -137,6 +137,8 @@ export class OrchestrationDispatchService extends AppService<
       await this.services.orchestrationResults.closeFailedChildLaunch(launch, project.repoPath, workspace, error);
       throw error;
     }
+    // From here the child reads active, so a stop must reach this start.
+    using startAttempt = this.services.activeWorkers.beginRunStart(child.id);
     // The run now owns the workspace; task reconciliation handles anything that follows.
     this.db.updateOrchestrationEffect(launch.id, { status: "completed", payload: { workspace, childRunId: child.id }, incrementAttempts: true });
     this.db.upsertWorktree({
@@ -171,7 +173,8 @@ export class OrchestrationDispatchService extends AppService<
       anthropicEffort: childExecutionOptions?.anthropicEffort,
       executionOptions: childExecutionOptions,
     });
-    using startAttempt = this.services.activeWorkers.beginRunStart(child.id);
+    // A stop during the write above already marked the child cancelled.
+    if (startAttempt.cancelled) throw new RunStartCancelledError();
     child = this.db.updateRunStatus(child.id, "preparing");
     await this.services.runLifecycle.captureFolderBaselineSnapshotOrFail(child, project, startAttempt);
     await this.services.turnState.capturePromptRestorePoint(child.id, "initial", startAttempt);

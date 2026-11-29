@@ -289,6 +289,8 @@ export class CouncilRunService extends AppService<
       await this.services.runDeletion.discardPreparedRunWorkspace(project.repoPath, workspace);
       throw error;
     }
+    // From here the reviewer reads active, so a stop must reach this start.
+    using startAttempt = this.services.activeWorkers.beginRunStart(child.id);
     this.db.upsertWorktree({ id: child.id, projectId: child.projectId, runId: child.id, branchName: child.branchName, worktreePath: child.worktreePath, status: "ready" });
     const inherited = input.modelId === parent.modelId ? this.services.turnState.getLatestRunExecutionOptions(parent.id, provider) : undefined;
     const executionOptions = resolveProviderExecutionOptions(provider, {
@@ -302,7 +304,11 @@ export class CouncilRunService extends AppService<
       yoloMode: false,
       executionOptions,
     });
-    using startAttempt = this.services.activeWorkers.beginRunStart(child.id);
+    // A stop during the write above already marked the reviewer cancelled.
+    if (startAttempt.cancelled) {
+      await this.releaseCouncilChildWorkspace(child);
+      throw new RunStartCancelledError();
+    }
     child = this.db.updateRunStatus(child.id, "preparing");
     try {
       const worker = await this.services.runWorkerHost.startWorker(child, provider, model, apiKey ?? "", await this.services.settings.resolveNetworkProxyRuntimeConfig(), {
