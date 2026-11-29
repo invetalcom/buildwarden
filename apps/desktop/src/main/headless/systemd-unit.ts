@@ -44,13 +44,16 @@ export const unitDataDir = (unit: string, home: string = homedir()): string | nu
 /** Reads a unit file by name, null when it does not exist. */
 export type ReadUnit = (unitName: string) => string | null;
 
-/** The installed unit that runs the host of a data directory: its own, or the shared one of older installs. */
-export const findInstalledUnit = (dataDir: string | null, readUnit: ReadUnit, home?: string): string | null => {
+/**
+ * The installed units that run the host of a data directory: its own, and the shared one of older installs.
+ * Both exist when a move to the own unit stopped halfway.
+ */
+export const findInstalledUnits = (dataDir: string | null, readUnit: ReadUnit, home?: string): string[] => {
   const candidates = [systemdUnitName(dataDir), ...(dataDir === null ? [] : [DEFAULT_SYSTEMD_UNIT_NAME])];
-  return candidates.find((name) => {
+  return candidates.filter((name) => {
     const unit = readUnit(name);
     return unit !== null && unitDataDir(unit, home) === dataDir;
-  }) ?? null;
+  });
 };
 
 /** Why installing the unit of a data directory would take over another directory's service, or null. */

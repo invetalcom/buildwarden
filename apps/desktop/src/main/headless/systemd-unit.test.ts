@@ -1,6 +1,6 @@
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { buildSystemdUnit, findInstalledUnit, systemdUnitName, unitConflict, unitDataDir, type ReadUnit } from "./systemd-unit";
+import { buildSystemdUnit, findInstalledUnits, systemdUnitName, unitConflict, unitDataDir, type ReadUnit } from "./systemd-unit";
 
 const HOME = resolve("/home/me");
 const unitFor = (dataDir: string | null): string =>
@@ -26,11 +26,14 @@ describe("systemd units per data directory", () => {
   });
 
   it("finds a directory's own unit, or the shared unit an older install used for it", () => {
-    expect(findInstalledUnit(work, units({ [systemdUnitName(work)]: unitFor(work) }), HOME)).toBe(systemdUnitName(work));
-    expect(findInstalledUnit(work, units({ "buildwarden.service": unitFor(work) }), HOME)).toBe("buildwarden.service");
-    expect(findInstalledUnit(work, units({ "buildwarden.service": unitFor(other) }), HOME)).toBeNull();
-    expect(findInstalledUnit(null, units({ "buildwarden.service": unitFor(work) }), HOME)).toBeNull();
-    expect(findInstalledUnit(null, units({ "buildwarden.service": unitFor(null) }), HOME)).toBe("buildwarden.service");
+    expect(findInstalledUnits(work, units({ [systemdUnitName(work)]: unitFor(work) }), HOME)).toEqual([systemdUnitName(work)]);
+    expect(findInstalledUnits(work, units({ "buildwarden.service": unitFor(work) }), HOME)).toEqual(["buildwarden.service"]);
+    expect(findInstalledUnits(work, units({ "buildwarden.service": unitFor(other) }), HOME)).toEqual([]);
+    expect(findInstalledUnits(null, units({ "buildwarden.service": unitFor(work) }), HOME)).toEqual([]);
+    expect(findInstalledUnits(null, units({ "buildwarden.service": unitFor(null) }), HOME)).toEqual(["buildwarden.service"]);
+    // A move that stopped after writing the own unit leaves both; install and uninstall must see the shared one too.
+    expect(findInstalledUnits(work, units({ [systemdUnitName(work)]: unitFor(work), "buildwarden.service": unitFor(work) }), HOME))
+      .toEqual([systemdUnitName(work), "buildwarden.service"]);
   });
 
   it("refuses to take over the default unit while it runs another data directory", () => {

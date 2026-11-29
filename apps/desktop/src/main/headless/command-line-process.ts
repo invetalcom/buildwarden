@@ -15,7 +15,7 @@ import { promptLine } from "./prompt-line";
 import { waitForService } from "./service-start";
 import {
   buildSystemdUnit,
-  findInstalledUnit,
+  findInstalledUnits,
   systemdUnitName,
   systemdUserUnitPath,
   unitConflict,
@@ -121,11 +121,12 @@ const createService = (request: HostControlRequest, dataDir: string | null): Com
     if (conflict) throw new Error(conflict);
     const name = systemdUnitName(dataDir);
     const path = systemdUserUnitPath(name);
-    const previous = findInstalledUnit(dataDir, readUnit);
+    // Older installs ran every data directory under the default unit; this one takes over, also on a retry
+    // after a move that stopped once the own unit was written.
+    const previous = findInstalledUnits(dataDir, readUnit).filter((installed) => installed !== name);
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, unit, "utf8");
-    // Older installs ran every data directory under the default unit; this one takes over.
-    if (previous !== null && previous !== name) await removeUnit(previous);
+    for (const installed of previous) await removeUnit(installed);
     await systemctl("daemon-reload");
     await systemctl("enable", name);
     await systemctl("restart", name);
@@ -140,11 +141,11 @@ const createService = (request: HostControlRequest, dataDir: string | null): Com
   },
   uninstall: async () => {
     requireSystemd();
-    const name = findInstalledUnit(dataDir, readUnit);
-    if (name === null) return "No BuildWarden service is installed for this data directory.";
-    await removeUnit(name);
+    const names = findInstalledUnits(dataDir, readUnit);
+    if (names.length === 0) return "No BuildWarden service is installed for this data directory.";
+    for (const name of names) await removeUnit(name);
     await systemctl("daemon-reload");
-    return `Removed ${name}. Its data was kept.`;
+    return `Removed ${names.join(" and ")}. Its data was kept.`;
   },
 });
 
@@ -172,7 +173,7 @@ const createDoctorProbes = (dataDir: string, serviceDataDir: string | null): Doc
     }
   },
   serviceLingers: async () => {
-    if (process.platform !== "linux" || findInstalledUnit(serviceDataDir, readUnit) === null) return null;
+    if (process.platform !== "linux" || findInstalledUnits(serviceDataDir, readUnit).length === 0) return null;
     try {
       const { stdout } = await execFileAsync("loginctl", ["show-user", userInfo().username, "--property=Linger"]);
       return stdout.trim() === "Linger=yes";
