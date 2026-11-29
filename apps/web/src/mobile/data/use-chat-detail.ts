@@ -1,5 +1,5 @@
 import { useLatestRef } from "@buildwarden/renderer/logic";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ChatDetail, ChatEvent } from "@buildwarden/shared";
 import type { BuildWardenClient } from "@buildwarden/renderer";
 import { applyLiveChatEventToDetail, mergeOrderedRecords, readQueuedFollowUpsFromEvent } from "@buildwarden/renderer/logic";
@@ -72,9 +72,13 @@ export const useChatDetail = (client: BuildWardenClient, chatId: string | null):
     }
   }, [client, chatId]);
 
-  useEffect(() => {
-    // `load` changes with the chat and the client.
+  // `load` changes with the chat and the client. The generation advances during the commit: a
+  // passive effect may run after a pending earlier-history response has already continued.
+  useLayoutEffect(() => {
     historyRequestRef.current += 1;
+  }, [load]);
+
+  useEffect(() => {
     setHistoryLoading(false);
     void load(false);
   }, [load]);

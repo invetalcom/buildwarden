@@ -1,5 +1,5 @@
 import { useLatestRef } from "@buildwarden/renderer/logic";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { RunDetail, RunEvent, RunForgeRequestChangedPayload, RunWorktreeDiffResult, WorkspaceRevision } from "@buildwarden/shared";
 import type { BuildWardenClient } from "@buildwarden/renderer";
 import { applyLiveRunEventToDetail, mergeOrderedRecords, readQueuedFollowUpsFromEvent } from "@buildwarden/renderer/logic";
@@ -125,11 +125,16 @@ export const useRunDetail = (client: BuildWardenClient, runId: string | null): R
     }
   }, [client, detailRef, historyLoading, load, runId]);
 
+  // `load` changes with the run and the client. The generation advances during the commit: a
+  // passive effect may run after a pending earlier-history response has already continued.
+  useLayoutEffect(() => {
+    historyRequestRef.current += 1;
+  }, [load]);
+
   useEffect(() => {
     let active = true;
     const diffRequests = diffRequestRef;
     ++diffRequests.current;
-    historyRequestRef.current += 1;
     setHistoryLoading(false);
     diffRequested.current = false;
     setDiffLoading(false);
