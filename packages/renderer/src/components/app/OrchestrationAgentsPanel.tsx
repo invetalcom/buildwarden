@@ -199,6 +199,7 @@ export const OrchestrationAgentsPanel = ({
   }, [buildwarden, coordinatorRunId, reload]);
 
   const selectedTask = detail?.tasks.find((task) => task.id === selectedTaskId) ?? null;
+  const selectedTaskIdRef = useLatestRef(selectedTaskId);
   const selectedChildRunId = selectedTask?.childRunId ?? null;
 
   useEffect(() => {
@@ -268,10 +269,13 @@ export const OrchestrationAgentsPanel = ({
 
   const loadPreview = async () => {
     if (!selectedTask) return;
+    const taskId = selectedTask.id;
     setBusyAction("preview");
     setError(null);
     try {
-      setPreview(await buildwarden.getOrchestrationAdoptionPreview(selectedTask.id));
+      const next = await buildwarden.getOrchestrationAdoptionPreview(taskId);
+      // Another task may have been selected while it loaded; its Adopt must not get this task's result.
+      if (selectedTaskIdRef.current === taskId) setPreview(next);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Could not prepare the adoption preview.");
     } finally {
@@ -293,7 +297,7 @@ export const OrchestrationAgentsPanel = ({
     let disposed = false;
     void buildwarden.getOrchestrationAdoptionPreview(selectedProposalId)
       .then((next) => {
-        if (!disposed) setPreview((current) => current ?? next);
+        if (!disposed) setPreview((current) => current?.taskId === selectedProposalId ? current : next);
       })
       .catch(() => undefined);
     return () => {
