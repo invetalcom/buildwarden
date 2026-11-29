@@ -10,6 +10,7 @@ import { useLatestRef } from "../../lib/use-latest-ref";
 import { Button } from "../ui/button";
 import { runWorktreeTerminalSessionId } from "./run-worktree-terminal-session";
 import { observeTerminalThemeChanges, readTerminalFont, readTerminalTheme } from "./run-worktree-terminal-theme";
+import { writeClipboardText } from "../../lib/clipboard";
 
 const MIN_START_PX = 48;
 const MIN_COLS = 20;
@@ -62,7 +63,7 @@ const configureTerminalClipboard = (term: Terminal): void => {
     }
     const mod = event.ctrlKey || event.metaKey;
     if (mod && event.key.toLowerCase() === "c" && term.hasSelection()) {
-      void navigator.clipboard.writeText(term.getSelection()).catch(() => {});
+      void writeClipboardText(term.getSelection());
       return false;
     }
     const pasteFromClipboard = (event.shiftKey && event.key === "Insert" && !mod) || (mod && event.key.toLowerCase() === "v");

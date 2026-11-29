@@ -38,7 +38,6 @@ import {
   type RunWorkspaceFileReference,
   type RunWorkspacePanelId,
   type RunWorkspaceTileSize,
-  type ShellApprovalDecision,
 } from "@buildwarden/shared";
 import {
   Check,
@@ -62,7 +61,6 @@ import {
   StickyNote,
   Cpu,
   Target,
-  Terminal,
   UsersRound,
   X,
 } from "lucide-react";
@@ -105,6 +103,7 @@ import { shouldAutoOpenAgentsPanel } from "./run-workspace-layout";
 import { buildRunReasoningInput } from "./app-model";
 import { RunForgeRequestPanel } from "./RunForgeRequestPanel";
 import { RunPrWatchControl } from "./RunPrWatchControl";
+import { writeClipboardText } from "../../lib/clipboard";
 
 const RunFilePanel = lazy(() => import("./RunFilePanel").then((module) => ({ default: module.RunFilePanel })));
 const RunTerminalWorkspace = lazy(() =>
@@ -225,7 +224,6 @@ export interface RunDetailPageProps {
   busy: boolean;
   modelOptions: RunDetailModelOption[];
   keyboardShortcuts: Record<KeyboardShortcutId, string>;
-  pendingShellApproval: { command: string; secondsRemaining: number } | null;
   timelineDensity: RunTimelineDensity;
   tokenUsage?: Partial<RunTokenUsage> | null;
   /** Request to scroll to and expand a subagent card in the activity timeline. */
@@ -261,7 +259,6 @@ export interface RunDetailPageProps {
   onTerminalOpenLinksInAppChange: (enabled: boolean) => void;
   onBrowserSessionChange: (session: RunBrowserSessionState) => void;
   onOpenBrowserUrl: (url: string) => void;
-  onRespondToShellApproval: (decision: ShellApprovalDecision) => void;
   onCancelRunShell: (run: RunListItem, toolCallId: string) => void;
   onCancelRun: (run: RunListItem) => void;
   onUndoRunToLastPrompt: (run: RunListItem) => void;
@@ -302,7 +299,6 @@ export const RunDetailPage = ({
   busy,
   modelOptions,
   keyboardShortcuts,
-  pendingShellApproval,
   timelineDensity,
   tokenUsage,
   subagentFocus = null,
@@ -328,7 +324,6 @@ export const RunDetailPage = ({
   onTerminalOpenLinksInAppChange,
   onBrowserSessionChange,
   onOpenBrowserUrl,
-  onRespondToShellApproval,
   onCancelRunShell,
   onCancelRun,
   onUndoRunToLastPrompt,
@@ -900,7 +895,7 @@ export const RunDetailPage = ({
   };
 
   const copyStepContent = async (text: string, stepId: string) => {
-    await navigator.clipboard.writeText(text);
+    if (!(await writeClipboardText(text))) return;
     setCopiedStepId(stepId);
     window.setTimeout(() => {
       setCopiedStepId((current) => (current === stepId ? null : current));
@@ -1405,7 +1400,7 @@ export const RunDetailPage = ({
             type="button"
             className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs text-[var(--ec-text)] transition hover:bg-[var(--ec-hover)]"
             onClick={() => {
-              void navigator.clipboard.writeText(selectionMenu.text);
+              void writeClipboardText(selectionMenu.text);
               setSelectionMenu(null);
             }}
           >
@@ -1948,56 +1943,8 @@ export const RunDetailPage = ({
         </div>
       ) : null}
 
-      {/* Bottom: shell approval + follow-up composer */}
+      {/* Bottom: follow-up composer */}
       <div className="shrink-0 space-y-1 pt-0.5">
-        {!readOnly && pendingShellApproval ? (
-          <Card className="border-[var(--ec-warning-ring)] bg-[linear-gradient(180deg,var(--ec-warning-soft),var(--ec-panel-strong))] p-4">
-            <div className="flex flex-col gap-4 xl:flex-row xl:items-start xl:justify-between">
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-3">
-                  <div className="rounded-full border border-[var(--ec-warning-ring)] bg-[var(--ec-warning-soft)] p-2 text-[var(--ec-warning)]">
-                    <Terminal className="h-4 w-4" />
-                  </div>
-                  <div className="min-w-0">
-                    <p className="text-xs text-[var(--ec-warning)]">Shell approval needed</p>
-                    <p className="mt-1 text-sm text-[var(--ec-text)]">
-                      This command is outside the default safe allowlist. It will be auto-denied in{" "}
-                      <span className="font-medium text-[var(--ec-warning)]">{pendingShellApproval.secondsRemaining}s</span> if you do nothing.
-                    </p>
-                  </div>
-                </div>
-                <pre className="app-scrollbar mt-4 max-h-40 overflow-auto rounded-2xl border border-[var(--ec-border)] bg-[var(--ec-panel)] p-4 text-sm text-[var(--ec-text)]">
-                  {pendingShellApproval.command}
-                </pre>
-                <p className="mt-3 text-xs text-[var(--ec-muted)]">
-                  Allow once for a single execution. &quot;For this run&quot; remembers the exact command until the run ends. &quot;Save to
-                  settings&quot; adds a permanent exact-match pattern (see Settings &gt; Projects &amp; Workspace).
-                </p>
-              </div>
-              <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
-                <Button variant="ghost" onClick={() => onRespondToShellApproval("deny")} disabled={busy}>
-                  Deny
-                </Button>
-                <Button variant="secondary" onClick={() => onRespondToShellApproval("allow-once")} disabled={busy}>
-                  Allow once
-                </Button>
-                <Button variant="secondary" onClick={() => onRespondToShellApproval("allow-for-run")} disabled={busy}>
-                  Allow for this run
-                </Button>
-                <Button
-                  className="gap-2"
-                  onClick={() => onRespondToShellApproval("allow-always")}
-                  disabled={busy}
-                  title="Adds an exact-match regex for this command to Settings"
-                >
-                  <ShieldCheck className="h-4 w-4 shrink-0" />
-                  Always allow (save to settings)
-                </Button>
-              </div>
-            </div>
-          </Card>
-        ) : null}
-
         {/* The prompt area takes 75% of the page (a theme may change that), but never less than 40rem unless the page itself is narrower. */}
         <div className="mx-auto w-full max-w-[max(var(--bw-composer-width,75%),40rem)]">
           {runDetail.run.goalText || goalEditing ? (

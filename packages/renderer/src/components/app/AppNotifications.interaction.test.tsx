@@ -28,7 +28,6 @@ describe("application automation notifications", () => {
     root = createRoot(container);
     await act(async () => root?.render(
       <AppNotifications
-        busy={false}
         pendingDeleteRunCount={0}
         visibleShellApprovals={[]}
         shellApprovalQueueLength={0}
@@ -71,7 +70,7 @@ describe("application automation notifications", () => {
 });
 
 const notificationProps = (): ComponentProps<typeof AppNotifications> => ({
-  busy: false, pendingDeleteRunCount: 0, visibleShellApprovals: [], shellApprovalQueueLength: 0,
+  pendingDeleteRunCount: 0, visibleShellApprovals: [], shellApprovalQueueLength: 0,
   queuedShellApprovalCount: 0, visibleShellApprovalStartedAtById: {}, getShellApprovalTarget: () => null,
   onOpenShellApprovalRun: vi.fn(), onRespondToShellApproval: vi.fn(), error: null, selectedProjectName: null,
   detachedCheckoutBranch: "", availableRunBranches: [], projectCheckoutBusy: false,
@@ -119,4 +118,42 @@ it("offers only allow once and deny for an action with nothing specific to remem
   expect(labels()).toEqual(expect.arrayContaining(["Deny", "Allow once"]));
   expect(labels()).not.toContain("For this run");
   expect(labels()).not.toContain("Always allow");
+});
+
+it("disables only the approval whose decision is on its way", async () => {
+  const props = notificationProps();
+  const requests = ["r1", "r2"].map((requestId) => ({ runId: "run-1", requestId, command: `cmd ${requestId}`, requestedAt: Date.now() }));
+  container = document.createElement("div"); document.body.append(container); root = createRoot(container);
+  await act(async () => root?.render(
+    <AppNotifications {...props} visibleShellApprovals={requests} shellApprovalQueueLength={2} submittingShellApprovalIds={new Set(["r1"])} />,
+  ));
+  const cards = Array.from(container.querySelectorAll('[role="region"][aria-label="Shell command approvals"] [data-ui="notification"]'));
+  const denyIn = (card: Element | undefined) => Array.from(card?.querySelectorAll("button") ?? []).find((button) => button.textContent === "Deny");
+  expect(denyIn(cards[0])?.disabled).toBe(true);
+  expect(denyIn(cards[1])?.disabled).toBe(false);
+});
+
+it("stacks an error, a warning and toasts instead of placing them on top of each other", async () => {
+  const props = notificationProps();
+  container = document.createElement("div"); document.body.append(container); root = createRoot(container);
+  await act(async () => root?.render(
+    <AppNotifications
+      {...props}
+      error="A run failed"
+      appWarning={{ title: "Low disk space", message: "Free some space." }}
+      automationStartedToasts={[{ automationId: "a1", automationName: "Daily review", projectId: "p1", projectName: "BuildWarden", runId: "run-1", startedAt: "2026-08-19T09:00:00.000Z" }]}
+    />,
+  ));
+  const error = container.querySelector('[role="alert"]');
+  const warning = Array.from(container.querySelectorAll("p")).find((p) => p.textContent === "Low disk space");
+  const toasts = container.querySelector('[aria-label="Application notifications"]');
+  const stack = error?.parentElement;
+  expect(stack?.className).toContain("fixed");
+  // A stack taller than the window scrolls instead of pushing its last buttons off screen.
+  expect(stack?.className).toContain("overflow-y-auto");
+  expect(stack?.className).toMatch(/max-h-\[calc\(100dvh/);
+  expect(error?.className).not.toContain("fixed");
+  expect(stack?.contains(warning ?? null)).toBe(true);
+  expect(toasts?.parentElement).toBe(stack);
+  expect(toasts?.className).not.toContain("fixed");
 });

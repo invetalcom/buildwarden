@@ -10,7 +10,6 @@ import {
 } from "@buildwarden/shared";
 import { AlertTriangle, CalendarClock, ChevronRight, GitPullRequest, PackageCheck, ShieldCheck, SquareTerminal, X } from "lucide-react";
 import { Spinner } from "../ui/motion";
-import { cn } from "../../lib/cn";
 import { Button } from "../ui/button";
 import { Card } from "../ui/card";
 import { ErrorNotification } from "./ErrorNotification";
@@ -36,7 +35,8 @@ type ShellApprovalTarget = {
 } | null;
 
 interface AppNotificationsProps {
-  busy: boolean;
+  /** Approvals whose decision is on its way; only their own buttons wait. */
+  submittingShellApprovalIds?: ReadonlySet<string>;
   pendingDeleteRunCount: number;
   visibleShellApprovals: ShellApprovalRequestState[];
   shellApprovalQueueLength: number;
@@ -67,7 +67,7 @@ interface AppNotificationsProps {
 }
 
 type ShellApprovalNotificationsProps = Pick<AppNotificationsProps,
-  | "busy"
+  | "submittingShellApprovalIds"
   | "visibleShellApprovals"
   | "shellApprovalQueueLength"
   | "queuedShellApprovalCount"
@@ -77,7 +77,9 @@ type ShellApprovalNotificationsProps = Pick<AppNotificationsProps,
   | "onRespondToShellApproval"
 > & { now: number };
 
-const ShellApprovalNotifications = ({ busy, visibleShellApprovals, shellApprovalQueueLength, queuedShellApprovalCount, visibleShellApprovalStartedAtById, getShellApprovalTarget, onOpenShellApprovalRun, onRespondToShellApproval, now }: ShellApprovalNotificationsProps) => {
+const noSubmittingApprovals: ReadonlySet<string> = new Set();
+
+const ShellApprovalNotifications = ({ submittingShellApprovalIds = noSubmittingApprovals, visibleShellApprovals, shellApprovalQueueLength, queuedShellApprovalCount, visibleShellApprovalStartedAtById, getShellApprovalTarget, onOpenShellApprovalRun, onRespondToShellApproval, now }: ShellApprovalNotificationsProps) => {
   if (visibleShellApprovals.length === 0) {
     return null;
   }
@@ -87,6 +89,7 @@ const ShellApprovalNotifications = ({ busy, visibleShellApprovals, shellApproval
         const target = getShellApprovalTarget(request);
         const visibleStartedAt = visibleShellApprovalStartedAtById[request.requestId] ?? now;
         const secondsRemaining = Math.max(0, Math.ceil((visibleStartedAt + 30_000 - now) / 1000));
+        const submitting = submittingShellApprovalIds.has(request.requestId);
         return (
           <Card key={request.requestId} data-ui="notification" className="border-[var(--ec-warning-ring)] bg-[var(--ec-panel)] p-3 shadow-2xl shadow-[var(--ec-warning-soft)] backdrop-blur">
             <div className="flex flex-col gap-2.5">
@@ -105,12 +108,12 @@ const ShellApprovalNotifications = ({ busy, visibleShellApprovals, shellApproval
               <div className="flex flex-col gap-2">
                 <p className="text-[11px] leading-snug text-[var(--ec-muted)]">Outside the safe allowlist. Auto-denies if no decision is made.</p>
                 <div className="flex flex-wrap items-center justify-end gap-1.5">
-                  <Button type="button" variant="secondary" size="sm" className="h-8 gap-1.5 border-[var(--ec-accent-ring)] bg-[var(--ec-accent-soft)] px-2.5 text-xs text-[var(--ec-accent)] hover:bg-[var(--ec-accent-soft)]" onClick={() => onOpenShellApprovalRun(request)} disabled={busy}><ChevronRight className="h-3.5 w-3.5 shrink-0" aria-hidden />Go to run</Button>
-                  <Button type="button" variant="ghost" size="sm" className="h-8 px-2.5 text-xs" onClick={() => onRespondToShellApproval(request, "deny")} disabled={busy}>Deny</Button>
-                  <Button type="button" variant="secondary" size="sm" className="h-8 px-2.5 text-xs" onClick={() => onRespondToShellApproval(request, "allow-once")} disabled={busy}>Allow once</Button>
+                  <Button type="button" variant="secondary" size="sm" className="h-8 gap-1.5 border-[var(--ec-accent-ring)] bg-[var(--ec-accent-soft)] px-2.5 text-xs text-[var(--ec-accent)] hover:bg-[var(--ec-accent-soft)]" onClick={() => onOpenShellApprovalRun(request)}><ChevronRight className="h-3.5 w-3.5 shrink-0" aria-hidden />Go to run</Button>
+                  <Button type="button" variant="ghost" size="sm" className="h-8 px-2.5 text-xs" onClick={() => onRespondToShellApproval(request, "deny")} disabled={submitting}>Deny</Button>
+                  <Button type="button" variant="secondary" size="sm" className="h-8 px-2.5 text-xs" onClick={() => onRespondToShellApproval(request, "allow-once")} disabled={submitting}>Allow once</Button>
                   {!request.onceOnly && <>
-                    <Button type="button" variant="secondary" size="sm" className="h-8 px-2.5 text-xs" onClick={() => onRespondToShellApproval(request, "allow-for-run")} disabled={busy} title="Remember this exact command until the run ends">For this run</Button>
-                    <Button type="button" size="sm" className="h-8 gap-1.5 px-2.5 text-xs" onClick={() => onRespondToShellApproval(request, "allow-always")} disabled={busy} title={request.toolApproval ? "Always allow this action in this project" : "Adds an exact-match regex for this command to Settings"}><ShieldCheck className="h-3.5 w-3.5 shrink-0" aria-hidden />Always allow</Button>
+                    <Button type="button" variant="secondary" size="sm" className="h-8 px-2.5 text-xs" onClick={() => onRespondToShellApproval(request, "allow-for-run")} disabled={submitting} title="Remember this exact command until the run ends">For this run</Button>
+                    <Button type="button" size="sm" className="h-8 gap-1.5 px-2.5 text-xs" onClick={() => onRespondToShellApproval(request, "allow-always")} disabled={submitting} title={request.toolApproval ? "Always allow this action in this project" : "Adds an exact-match regex for this command to Settings"}><ShieldCheck className="h-3.5 w-3.5 shrink-0" aria-hidden />Always allow</Button>
                   </>}
                 </div>
               </div>
@@ -128,7 +131,7 @@ const ShellApprovalNotifications = ({ busy, visibleShellApprovals, shellApproval
 };
 
 export const AppNotifications = ({
-  busy,
+  submittingShellApprovalIds,
   pendingDeleteRunCount,
   visibleShellApprovals,
   shellApprovalQueueLength,
@@ -163,6 +166,8 @@ export const AppNotifications = ({
   // it only runs while shell-approval toasts are actually visible.
   const [shellApprovalNow, setShellApprovalNow] = useState(() => Date.now());
   const approvalsVisible = visibleShellApprovals.length > 0;
+  const toastsVisible = automationStartedToasts.length > 0 || projectForgeRequestToasts.length > 0 || providerCliUpdateToasts.length > 0;
+  const topNotificationsVisible = Boolean(error ?? connectionError?.message) || Boolean(appWarning) || toastsVisible;
   useEffect(() => {
     if (!approvalsVisible) {
       return;
@@ -186,7 +191,7 @@ export const AppNotifications = ({
     ) : null}
 
     <ShellApprovalNotifications
-      busy={busy}
+      submittingShellApprovalIds={submittingShellApprovalIds}
       visibleShellApprovals={visibleShellApprovals}
       shellApprovalQueueLength={shellApprovalQueueLength}
       queuedShellApprovalCount={queuedShellApprovalCount}
@@ -197,22 +202,27 @@ export const AppNotifications = ({
       now={shellApprovalNow}
     />
 
-    <ErrorNotification
-      error={error ?? connectionError?.message ?? null}
-      selectedProjectName={selectedProjectName}
-      detachedCheckoutBranch={detachedCheckoutBranch}
-      availableRunBranches={availableRunBranches}
-      projectCheckoutBusy={projectCheckoutBusy}
-      onDetachedCheckoutBranchChange={onDetachedCheckoutBranchChange}
-      onSubmitCheckoutDetachedProjectBranch={onSubmitCheckoutDetachedProjectBranch}
-      onDismissError={error ? onDismissError : connectionError?.onDismiss ?? onDismissError}
-      action={!error && connectionError && instanceContext ? { label: "Manage instances", onClick: () => {
-        connectionError.onDismiss(); instanceContext.manageInstances();
-      } } : undefined}
-    />
+    {topNotificationsVisible ? (
+    // Taller than the window, the stack scrolls so the lowest buttons stay reachable. The padding
+    // keeps the cards where they were (1rem from the right, 3.5rem from the top, at most 28rem
+    // wide) and leaves room for their shadows, which the scroll box would otherwise cut off.
+    <div className="app-scrollbar pointer-events-none fixed right-0 top-10 z-[20050] flex max-h-[calc(100dvh-2.5rem)] w-screen max-w-[30rem] flex-col gap-2 overflow-y-auto px-4 pb-10 pt-4 *:pointer-events-auto *:shrink-0">
+      <ErrorNotification
+        stacked
+        error={error ?? connectionError?.message ?? null}
+        selectedProjectName={selectedProjectName}
+        detachedCheckoutBranch={detachedCheckoutBranch}
+        availableRunBranches={availableRunBranches}
+        projectCheckoutBusy={projectCheckoutBusy}
+        onDetachedCheckoutBranchChange={onDetachedCheckoutBranchChange}
+        onSubmitCheckoutDetachedProjectBranch={onSubmitCheckoutDetachedProjectBranch}
+        onDismissError={error ? onDismissError : connectionError?.onDismiss ?? onDismissError}
+        action={!error && connectionError && instanceContext ? { label: "Manage instances", onClick: () => {
+          connectionError.onDismiss(); instanceContext.manageInstances();
+        } } : undefined}
+      />
 
-    {appWarning ? (
-      <div className="fixed right-4 top-14 z-[20040] w-[calc(100vw-2rem)] max-w-md">
+      {appWarning ? (
         <Card className="border-[var(--ec-warning-ring)] bg-[var(--ec-panel)] p-4 shadow-2xl shadow-[var(--ec-warning-soft)] backdrop-blur">
           <div className="flex items-start gap-3">
             <div className="mt-0.5 rounded-full border border-[var(--ec-warning-ring)] bg-[var(--ec-warning-soft)] p-2 text-[var(--ec-warning)]">
@@ -238,118 +248,116 @@ export const AppNotifications = ({
             </button>
           </div>
         </Card>
-      </div>
-    ) : null}
+      ) : null}
 
-    {automationStartedToasts.length > 0 || projectForgeRequestToasts.length > 0 || providerCliUpdateToasts.length > 0 ? (
-      <div
-        className={cn(
-          "fixed right-4 z-[20039] flex w-[calc(100vw-2rem)] max-w-md flex-col gap-2",
-          appWarning || error ? "top-64" : "top-14",
-        )}
-        role="region"
-        aria-live="polite"
-        aria-label="Application notifications"
-      >
-        {automationStartedToasts.map((toast) => (
-          <Card key={toast.runId} className="border-[var(--ec-accent-ring)] bg-[var(--ec-panel)] p-3 shadow-2xl shadow-[var(--ec-accent-soft)] backdrop-blur">
-            <div className="flex items-start gap-3">
-              <div className="mt-0.5 rounded-full border border-[var(--ec-accent-ring)] bg-[var(--ec-accent-soft)] p-2 text-[var(--ec-accent)]">
-                <CalendarClock className="h-4 w-4" aria-hidden />
-              </div>
-              <div className="min-w-0 flex-1">
-                <p className="text-[10px] font-semibold text-[var(--ec-accent)]">Automation started</p>
-                <p className="mt-1 truncate text-sm font-semibold text-[var(--ec-text)]" title={toast.automationName}>{toast.automationName}</p>
-                <p className="mt-1 truncate text-xs text-[var(--ec-muted)]">{toast.projectName} · Agent run is active</p>
-              </div>
-              <button
-                type="button"
-                className="rounded-lg border border-[var(--ec-border)] bg-[var(--ec-panel)] p-1.5 text-[var(--ec-muted)] transition hover:bg-[var(--ec-hover)] hover:text-[var(--ec-text)]"
-                onClick={() => onDismissAutomationStartedToast(toast.runId)}
-                aria-label={`Dismiss ${toast.automationName} automation notification`}
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-          </Card>
-        ))}
-        {projectForgeRequestToasts.map((toast) => (
-          <Card key={toast.id} className="border-[var(--ec-accent-ring)] bg-[var(--ec-panel)] p-3 shadow-2xl shadow-[var(--ec-accent-soft)] backdrop-blur">
-            <div className="flex items-start gap-3">
-              <div className="mt-0.5 rounded-full border border-[var(--ec-accent-ring)] bg-[var(--ec-accent-soft)] p-2 text-[var(--ec-accent)]">
-                <GitPullRequest className="h-4 w-4" aria-hidden />
-              </div>
-              <div className="min-w-0 flex-1">
-                <p className="text-[10px] font-semibold text-[var(--ec-accent)]">
-                  {toast.headline ?? `New ${toast.providerLabel}`}
-                </p>
-                <p className="mt-1 truncate text-sm font-semibold text-[var(--ec-text)]" title={toast.title}>
-                  {toast.title}
-                </p>
-                <p className="mt-1 truncate text-xs text-[var(--ec-muted)]">
-                  {toast.projectName}
-                  {toast.author ? ` by ${toast.author}` : ""} - <span className="font-mono">{toast.repoLabel}</span>
-                </p>
-                <div className="mt-3 flex flex-wrap items-center gap-2">
-                  <Button type="button" size="xs" onClick={() => onOpenProjectForgeRequest(toast)}>
-                    Open project and {toast.providerLabel === "Issue" ? "issue" : toast.providerLabel}
-                  </Button>
-                  <Button type="button" size="xs" variant="ghost" onClick={() => onDismissProjectForgeRequestToast(toast.id)}>
-                    Dismiss
-                  </Button>
-                </div>
-              </div>
-              <button
-                type="button"
-                className="rounded-lg border border-[var(--ec-border)] bg-[var(--ec-panel)] p-1.5 text-[var(--ec-muted)] transition hover:bg-[var(--ec-hover)] hover:text-[var(--ec-text)]"
-                onClick={() => onDismissProjectForgeRequestToast(toast.id)}
-                aria-label={toast.providerLabel === "Issue" ? "Dismiss issue notification" : "Dismiss pull request notification"}
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-          </Card>
-        ))}
-        {providerCliUpdateToasts.map((toast) => {
-          // The update may have been started elsewhere: the inbox, Settings, or another client.
-          const updating = providerCliUpdatingType === toast.providerType || toast.state === "updating";
-          return (
-            <Card key={toast.providerType} className="border-[var(--ec-accent-ring)] bg-[var(--ec-panel)] p-3 shadow-2xl shadow-[var(--ec-accent-soft)] backdrop-blur">
+      {toastsVisible ? (
+        <div
+          className="flex flex-col gap-2"
+          role="region"
+          aria-live="polite"
+          aria-label="Application notifications"
+        >
+          {automationStartedToasts.map((toast) => (
+            <Card key={toast.runId} className="border-[var(--ec-accent-ring)] bg-[var(--ec-panel)] p-3 shadow-2xl shadow-[var(--ec-accent-soft)] backdrop-blur">
               <div className="flex items-start gap-3">
                 <div className="mt-0.5 rounded-full border border-[var(--ec-accent-ring)] bg-[var(--ec-accent-soft)] p-2 text-[var(--ec-accent)]">
-                  <PackageCheck className="h-4 w-4" aria-hidden />
+                  <CalendarClock className="h-4 w-4" aria-hidden />
                 </div>
                 <div className="min-w-0 flex-1">
-                  <p className="text-[10px] font-semibold text-[var(--ec-accent)]">CLI update available</p>
-                  <p className="mt-1 truncate text-sm font-semibold text-[var(--ec-text)]">
-                    {toast.label} {toast.installedVersion ? `v${toast.installedVersion} → ` : ""}v{toast.latestVersion ?? "?"}
+                  <p className="text-[10px] font-semibold text-[var(--ec-accent)]">Automation started</p>
+                  <p className="mt-1 truncate text-sm font-semibold text-[var(--ec-text)]" title={toast.automationName}>{toast.automationName}</p>
+                  <p className="mt-1 truncate text-xs text-[var(--ec-muted)]">{toast.projectName} · Agent run is active</p>
+                </div>
+                <button
+                  type="button"
+                  className="rounded-lg border border-[var(--ec-border)] bg-[var(--ec-panel)] p-1.5 text-[var(--ec-muted)] transition hover:bg-[var(--ec-hover)] hover:text-[var(--ec-text)]"
+                  onClick={() => onDismissAutomationStartedToast(toast.runId)}
+                  aria-label={`Dismiss ${toast.automationName} automation notification`}
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            </Card>
+          ))}
+          {projectForgeRequestToasts.map((toast) => (
+            <Card key={toast.id} className="border-[var(--ec-accent-ring)] bg-[var(--ec-panel)] p-3 shadow-2xl shadow-[var(--ec-accent-soft)] backdrop-blur">
+              <div className="flex items-start gap-3">
+                <div className="mt-0.5 rounded-full border border-[var(--ec-accent-ring)] bg-[var(--ec-accent-soft)] p-2 text-[var(--ec-accent)]">
+                  <GitPullRequest className="h-4 w-4" aria-hidden />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="text-[10px] font-semibold text-[var(--ec-accent)]">
+                    {toast.headline ?? `New ${toast.providerLabel}`}
                   </p>
-                  <p className="mt-1 text-xs text-[var(--ec-muted)]">
-                    {toast.state === "updating"
-                      ? "Update in progress…"
-                      : !toast.canAutoUpdate
-                        ? toast.manualReason ?? "Update it manually on the host."
-                        : toast.inUse
-                          ? "In use by an active run or chat. Update once they finish."
-                          : "Update now, or later from the attention inbox or Settings › Network."}
+                  <p className="mt-1 truncate text-sm font-semibold text-[var(--ec-text)]" title={toast.title}>
+                    {toast.title}
+                  </p>
+                  <p className="mt-1 truncate text-xs text-[var(--ec-muted)]">
+                    {toast.projectName}
+                    {toast.author ? ` by ${toast.author}` : ""} - <span className="font-mono">{toast.repoLabel}</span>
                   </p>
                   <div className="mt-3 flex flex-wrap items-center gap-2">
-                    {toast.canAutoUpdate && onUpdateProviderCli ? (
-                      <Button type="button" size="xs" disabled={updating || providerCliUpdatingType !== null || toast.inUse} onClick={() => onUpdateProviderCli(toast.providerType)}>
-                        {updating ? <Spinner className="mr-1.5 h-3.5 w-3.5" aria-hidden /> : null}
-                        {updating ? "Updating…" : "Update"}
-                      </Button>
-                    ) : null}
-                    <Button type="button" size="xs" variant="ghost" disabled={updating} onClick={() => onDismissProviderCliUpdateToast?.(toast.providerType)}>
+                    <Button type="button" size="xs" onClick={() => onOpenProjectForgeRequest(toast)}>
+                      Open project and {toast.providerLabel === "Issue" ? "issue" : toast.providerLabel}
+                    </Button>
+                    <Button type="button" size="xs" variant="ghost" onClick={() => onDismissProjectForgeRequestToast(toast.id)}>
                       Dismiss
                     </Button>
                   </div>
                 </div>
+                <button
+                  type="button"
+                  className="rounded-lg border border-[var(--ec-border)] bg-[var(--ec-panel)] p-1.5 text-[var(--ec-muted)] transition hover:bg-[var(--ec-hover)] hover:text-[var(--ec-text)]"
+                  onClick={() => onDismissProjectForgeRequestToast(toast.id)}
+                  aria-label={toast.providerLabel === "Issue" ? "Dismiss issue notification" : "Dismiss pull request notification"}
+                >
+                  <X className="h-4 w-4" />
+                </button>
               </div>
             </Card>
-          );
-        })}
-      </div>
+          ))}
+          {providerCliUpdateToasts.map((toast) => {
+            // The update may have been started elsewhere: the inbox, Settings, or another client.
+            const updating = providerCliUpdatingType === toast.providerType || toast.state === "updating";
+            return (
+              <Card key={toast.providerType} className="border-[var(--ec-accent-ring)] bg-[var(--ec-panel)] p-3 shadow-2xl shadow-[var(--ec-accent-soft)] backdrop-blur">
+                <div className="flex items-start gap-3">
+                  <div className="mt-0.5 rounded-full border border-[var(--ec-accent-ring)] bg-[var(--ec-accent-soft)] p-2 text-[var(--ec-accent)]">
+                    <PackageCheck className="h-4 w-4" aria-hidden />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-[10px] font-semibold text-[var(--ec-accent)]">CLI update available</p>
+                    <p className="mt-1 truncate text-sm font-semibold text-[var(--ec-text)]">
+                      {toast.label} {toast.installedVersion ? `v${toast.installedVersion} → ` : ""}v{toast.latestVersion ?? "?"}
+                    </p>
+                    <p className="mt-1 text-xs text-[var(--ec-muted)]">
+                      {toast.state === "updating"
+                        ? "Update in progress…"
+                        : !toast.canAutoUpdate
+                          ? toast.manualReason ?? "Update it manually on the host."
+                          : toast.inUse
+                            ? "In use by an active run or chat. Update once they finish."
+                            : "Update now, or later from the attention inbox or Settings › Network."}
+                    </p>
+                    <div className="mt-3 flex flex-wrap items-center gap-2">
+                      {toast.canAutoUpdate && onUpdateProviderCli ? (
+                        <Button type="button" size="xs" disabled={updating || providerCliUpdatingType !== null || toast.inUse} onClick={() => onUpdateProviderCli(toast.providerType)}>
+                          {updating ? <Spinner className="mr-1.5 h-3.5 w-3.5" aria-hidden /> : null}
+                          {updating ? "Updating…" : "Update"}
+                        </Button>
+                      ) : null}
+                      <Button type="button" size="xs" variant="ghost" disabled={updating} onClick={() => onDismissProviderCliUpdateToast?.(toast.providerType)}>
+                        Dismiss
+                      </Button>
+                    </div>
+                  </div>
+                </div>
+              </Card>
+            );
+          })}
+        </div>
+      ) : null}
+    </div>
     ) : null}
   </>
   );

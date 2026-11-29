@@ -18,6 +18,7 @@ import { Copy, Cpu, Eraser, OctagonX, RotateCw, ScrollText, Square } from "lucid
 import { cn } from "../lib/cn";
 import { Badge, Button, EmptyState, FilterChip, InlineError, ListRow, type Tone } from "./primitives";
 import { ActionSheet, ConfirmSheet, Sheet, type SheetAction } from "./Sheet";
+import { writeClipboardText } from "@buildwarden/renderer";
 
 const OUTPUT_REFRESH_MS = 1_500;
 
@@ -30,7 +31,7 @@ const STATUS_TONES: Record<string, Tone> = {
 };
 
 const copyText = (text: string) => {
-  void navigator.clipboard?.writeText(text).catch(() => undefined);
+  void writeClipboardText(text);
 };
 
 const statusDot = (process: OwnedProcessRecord) =>

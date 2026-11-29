@@ -26,6 +26,7 @@ import { ProviderCliUpdatesSettings } from "./settings-provider-cli-updates";
 import { SettingsRow, SettingsSection } from "./settings-layout";
 import { AgentTokenRow } from "./settings-agent-token-row";
 import { LinkedHostsRow } from "./settings-linked-hosts-row";
+import { writeClipboardText } from "../../lib/clipboard";
 
 export type NetworkProxyDraft = {
   enabled: boolean;
@@ -326,7 +327,7 @@ const RemoteAccessSettings = ({
           {tailscaleEndpoint ? (
             <div className="flex w-full max-w-md items-center gap-1 rounded-md border border-[var(--ec-border)] bg-[var(--ec-panel-soft)] py-0.5 pr-0.5 pl-2.5">
               <code className="min-w-0 flex-1 truncate text-xs text-[var(--ec-accent)]" title={tailscaleEndpoint}>{tailscaleEndpoint}</code>
-              <Button type="button" variant="ghost" size="xs" aria-label="Copy remote URL" title="Copy URL" onClick={() => void navigator.clipboard.writeText(tailscaleEndpoint)}>
+              <Button type="button" variant="ghost" size="xs" aria-label="Copy remote URL" title="Copy URL" onClick={() => void writeClipboardText(tailscaleEndpoint)}>
                 <Copy className="size-3.5" />
               </Button>
               <Button type="button" variant="ghost" size="xs" aria-label="Open remote URL" title="Open" onClick={() => void buildwarden.openExternalUrl(tailscaleEndpoint)}>
@@ -445,12 +446,12 @@ const RemoteAccessSettings = ({
               {pairing.pairingUrl ? <p className="mt-0.5 truncate font-mono text-[10px] text-[var(--ec-success)]">{pairing.pairingUrl}</p> : null}
             </div>
             <div className="flex flex-wrap gap-1.5">
-              <Button type="button" variant="secondary" size="xs" onClick={() => void navigator.clipboard.writeText(pairing.code)}>
+              <Button type="button" variant="secondary" size="xs" onClick={() => void writeClipboardText(pairing.code)}>
                 <Copy className="mr-1.5 size-3.5" />
                 Copy code
               </Button>
               {pairing.pairingUrl ? (
-                <Button type="button" variant="secondary" size="xs" onClick={() => void navigator.clipboard.writeText(pairing.pairingUrl ?? "")}>
+                <Button type="button" variant="secondary" size="xs" onClick={() => void writeClipboardText(pairing.pairingUrl ?? "")}>
                   <Copy className="mr-1.5 size-3.5" />
                   Copy link
                 </Button>

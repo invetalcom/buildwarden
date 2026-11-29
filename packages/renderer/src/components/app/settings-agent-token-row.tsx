@@ -6,6 +6,7 @@ import { Button } from "../ui/button";
 import { Spinner } from "../ui/motion";
 import { SegmentedControl } from "../ui/segmented-control";
 import { SettingsRow } from "./settings-layout";
+import { writeClipboardText } from "../../lib/clipboard";
 
 const AGENT_ACCESS_OPTIONS = [
   { value: "read", label: "Read only" },
@@ -63,10 +64,10 @@ export function AgentTokenRow({ enabled, onIssued }: { enabled: boolean; onIssue
         {token ? (
           <div className="flex w-full max-w-md items-center gap-1 rounded-md bg-[var(--ec-panel-soft)] py-0.5 pr-0.5 pl-2.5">
             <code className="min-w-0 flex-1 truncate text-[11px] text-[var(--ec-text)]" title={token.mcpUrl}>{token.mcpUrl}</code>
-            <Button type="button" variant="ghost" size="xs" title="Copy the Claude Code command" onClick={() => void navigator.clipboard.writeText(claudeMcpAddCommand(token))}>
+            <Button type="button" variant="ghost" size="xs" title="Copy the Claude Code command" onClick={() => void writeClipboardText(claudeMcpAddCommand(token))}>
               <Copy className="mr-1 size-3.5" />claude mcp add
             </Button>
-            <Button type="button" variant="ghost" size="xs" title="Copy the bearer token" onClick={() => void navigator.clipboard.writeText(token.token)}>
+            <Button type="button" variant="ghost" size="xs" title="Copy the bearer token" onClick={() => void writeClipboardText(token.token)}>
               <Copy className="mr-1 size-3.5" />Token
             </Button>
           </div>
