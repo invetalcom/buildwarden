@@ -10,9 +10,11 @@ import { SELECTED_PROJECT_KEY, SELECTED_RUN_KEY, SESSION_INTERRUPTED_MESSAGE } f
 import { isSettledChildRun } from "./orchestration-policy";
 import { providerSupportsInterruptedRunRecovery, unknownProviderReason } from "./provider-model-support";
 import { latestUserTurnUsedFullAccess, resolveOrchestrationChildFullAccess } from "./run-execution-settings";
+import { RunStartCancelledError } from "./run-start-cancelled";
 
 /** Reconciles orchestrations after a restart and deletes them completely. */
 export class OrchestrationRecoveryService extends AppService<
+  | "activeWorkers"
   | "chats"
   | "orchestration"
   | "orchestrationCoordinator"
@@ -368,6 +370,10 @@ export class OrchestrationRecoveryService extends AppService<
           } else {
             throw new Error("The provider cursor or checkpoint is unavailable for an interrupted child with existing activity.");
           }
+          if (this.db.getRun(child.id).status === "cancelled" && !this.services.activeWorkers.runWorkers.has(child.id)) {
+            this.services.orchestrationDispatch.settleStoppedChildStart(task);
+            return;
+          }
           this.db.updateOrchestrationTask(task.id, {
             status: "running",
             attentionReason: null,
@@ -384,6 +390,11 @@ export class OrchestrationRecoveryService extends AppService<
               : "The child had not begun provider work and was restarted from its durable prompt.",
           });
         } catch (error) {
+          // A restart the user stopped while it was prepared is a stopped child, not a blocked one.
+          if (error instanceof RunStartCancelledError) {
+            this.services.orchestrationDispatch.settleStoppedChildStart(this.db.getOrchestrationTask(task.id));
+            return;
+          }
           this.db.updateOrchestrationTask(task.id, {
             status: "blocked",
             attentionReason: error instanceof Error ? error.message : String(error),

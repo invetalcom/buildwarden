@@ -1,5 +1,7 @@
 import { stopWorkerAfterCleanup } from "../worker-shutdown";
 import { AppService } from "./app-service";
+import { ACTIVE_RUN_STATUSES } from "./app-service-constants";
+import type { RunStartAttempt } from "./run-start-cancelled";
 import { type ActiveWorker, ActiveWorkerMap } from "./worker-payloads";
 
 /** Tracks the live run and chat worker threads and stops them. */
@@ -17,6 +19,8 @@ export class ActiveWorkers extends AppService<
   agentWorkersStopping = false;
   private agentWorkerShutdown: Promise<void> | null = null;
   readonly chatWorkers = new ActiveWorkerMap(() => this.handleActiveWorkersChanged());
+  /** Starts that are preparing a turn and have not registered a worker yet. */
+  private readonly runStarts = new Map<string, RunStartAttempt>();
 
   handleActiveWorkersChanged(): void {
     this.services.providerRuntime.providerCliUpdateServiceInstance?.refreshUsage();
@@ -63,14 +67,49 @@ export class ActiveWorkers extends AppService<
     return this.agentWorkerShutdown;
   }
 
-  async cancelRunWorker(runId: string): Promise<void> {
-    const active = this.runWorkers.get(runId);
+  /**
+   * Begins an attempt to start a turn of the run. One attempt may be pending per run. A stopped one
+   * may be replaced by a new start, but it stays cancelled and never launches its worker.
+   */
+  beginRunStart(runId: string): RunStartAttempt {
+    const pending = this.runStarts.get(runId);
+    if (pending && !pending.cancelled) throw new Error("This run is already starting.");
+    const attempt: RunStartAttempt = {
+      runId,
+      cancelled: false,
+      [Symbol.dispose]: () => {
+        if (this.runStarts.get(runId) === attempt) this.runStarts.delete(runId);
+      },
+    };
+    this.runStarts.set(runId, attempt);
+    return attempt;
+  }
 
-    if (!active) {
+  /** Cancels the run's start that is still preparing, if any, so it launches no worker. Records nothing. */
+  cancelRunStart(runId: string): void {
+    const starting = this.runStarts.get(runId);
+    if (starting) starting.cancelled = true;
+  }
+
+  /**
+   * Stops a run's worker. With `includeStarting`, a start that is still preparing, and so has no
+   * worker yet, is cancelled too: the worker host does not launch a worker for that attempt. A run
+   * that reads active with neither a worker nor a start is marked cancelled as well.
+   */
+  async cancelRunWorker(runId: string, options: { includeStarting?: boolean } = {}): Promise<void> {
+    const active = this.runWorkers.get(runId);
+    const starting = this.runStarts.get(runId);
+
+    if (active) {
+      this.requestRunWorkerStop(active);
+    } else if (!options.includeStarting) {
+      return;
+    } else if (starting) {
+      this.cancelRunStart(runId);
+    } else if (!ACTIVE_RUN_STATUSES.has(this.db.getRun(runId).status)) {
       return;
     }
 
-    this.requestRunWorkerStop(active);
     this.db.updateRunStatus(runId, "cancelled", { errorMessage: "Run cancelled by user." });
     await this.services.runEvents.appendRunEvent(runId, "status", "Run cancelled", "Cancellation requested.");
     const run = this.db.getRun(runId);

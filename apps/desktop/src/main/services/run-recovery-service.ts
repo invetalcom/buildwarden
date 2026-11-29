@@ -1,5 +1,6 @@
 import { dirname, join } from "node:path";
-import type { RunRecord, RunRewindArchive, RunRewindInput, RunRewindResult } from "@buildwarden/shared";
+import type { Worker } from "node:worker_threads";
+import type { ProviderAccountRecord, RunRecord, RunRewindArchive, RunRewindInput, RunRewindResult } from "@buildwarden/shared";
 import { executeRunRewind } from "../run-rewind-service";
 import { canonicalWorkspacePath, workspacePathsOverlap } from "../workspace-restore-safety";
 import { AppService } from "./app-service";
@@ -7,6 +8,7 @@ import { SESSION_INTERRUPTED_MESSAGE } from "./app-service-constants";
 import { providerAllowsMissingApiKey, providerSupportsInterruptedRunRecovery, requireKnownProvider } from "./provider-model-support";
 import { latestRunExecutionSettings } from "./run-execution-settings";
 import { resolveRecoveryKind } from "./run-recovery-kind";
+import { RunStartCancelledError, type RunStartAttempt } from "./run-start-cancelled";
 import { AUTOMATION_RUN_NOTE, latestTurnRequest } from "./run-step-content";
 
 /** Resumes interrupted runs and rewinds runs to earlier prompts. */
@@ -149,6 +151,7 @@ export class RunRecoveryService extends AppService<
 
     // A failing lookup must leave the interrupted run recoverable.
     const networkProxy = await this.services.settings.resolveNetworkProxyRuntimeConfig();
+    using startAttempt = this.services.activeWorkers.beginRunStart(run.id);
     this.db.updateRunStatus(run.id, "preparing", { errorMessage: null });
     await this.services.runEvents.appendRunEvent(
       run.id,
@@ -158,12 +161,35 @@ export class RunRecoveryService extends AppService<
       { recoveredInterruptedSession: true, recoveryKind: "provider-session" },
     );
 
-    const worker = await this.services.runWorkerHost.startWorker(run, provider, model, apiKey ?? "", networkProxy, {
+    await this.startRecoveryWorker(run, provider, startAttempt, () => this.services.runWorkerHost.startWorker(run, provider, model, apiKey ?? "", networkProxy, {
       promptOverride: this.buildInterruptedRunRecoveryPrompt(run),
       recoverSkills: true,
       providerOptions: this.services.turnState.getLatestRunExecutionOptions(run.id, provider),
       yoloMode: latestRunExecutionSettings(this.db.getRunSteps(run.id))?.yoloMode === true,
-    });
+      startAttempt,
+    }));
+  }
+
+  /**
+   * Starts a recovery turn. If its worker does not start, the run ends failed (or stays cancelled when the
+   * user stopped it) instead of preparing, and a new interruption step offers recovery again: the
+   * checkpoint and the provider session are kept.
+   */
+  private async startRecoveryWorker(run: RunRecord, provider: ProviderAccountRecord, startAttempt: RunStartAttempt, start: () => Promise<Worker>): Promise<void> {
+    let worker: Worker;
+    try {
+      worker = await start();
+    } catch (error) {
+      // A stop during preparation wins over an error that preparation raised afterwards.
+      const cancelled = error instanceof RunStartCancelledError || startAttempt.cancelled;
+      const message = error instanceof Error ? error.message : String(error);
+      if (!cancelled) this.db.updateRunStatus(run.id, "failed", { errorMessage: message });
+      await this.services.runEvents.appendRunEvent(run.id, "status", cancelled ? "Recovery stopped" : "Recovery could not start", message, {
+        sessionInterrupted: true,
+      }).catch((recordError) => this.logControllerError("Could not record why a recovery did not start.", recordError, { runId: run.id }));
+      if (cancelled) return;
+      throw error;
+    }
     this.services.activeWorkers.runWorkers.set(run.id, { worker, cancelled: false, providerType: provider.providerType });
   }
 
@@ -292,6 +318,7 @@ export class RunRecoveryService extends AppService<
     }
 
     const networkProxy = await this.services.settings.resolveNetworkProxyRuntimeConfig();
+    using startAttempt = this.services.activeWorkers.beginRunStart(run.id);
     this.db.updateRunStatus(run.id, "preparing", { errorMessage: null });
     await this.services.runEvents.appendRunEvent(
       run.id,
@@ -301,11 +328,11 @@ export class RunRecoveryService extends AppService<
       { resumedFromCheckpoint: true, recoveredInterruptedSession: origin === "manual", round: checkpoint.round },
     );
 
-    const worker = await this.services.runWorkerHost.startWorker(run, provider, model, apiKey ?? "", networkProxy, {
+    await this.startRecoveryWorker(run, provider, startAttempt, () => this.services.runWorkerHost.startWorker(run, provider, model, apiKey ?? "", networkProxy, {
       providerOptions: this.services.turnState.getLatestRunExecutionOptions(run.id, provider),
       yoloMode: latestRunExecutionSettings(this.db.getRunSteps(run.id))?.yoloMode === true,
-    });
-    this.services.activeWorkers.runWorkers.set(run.id, { worker, cancelled: false, providerType: provider.providerType });
+      startAttempt,
+    }));
     return true;
   }
 

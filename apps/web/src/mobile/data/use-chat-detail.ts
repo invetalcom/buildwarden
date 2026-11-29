@@ -1,5 +1,5 @@
 import { useLatestRef } from "@buildwarden/renderer/logic";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ChatDetail, ChatEvent } from "@buildwarden/shared";
 import type { BuildWardenClient } from "@buildwarden/renderer";
 import { applyLiveChatEventToDetail, mergeOrderedRecords, readQueuedFollowUpsFromEvent } from "@buildwarden/renderer/logic";
@@ -30,6 +30,9 @@ export const useChatDetail = (client: BuildWardenClient, chatId: string | null):
   // The chatId changes under an in-flight fetch as the user navigates; only the newest request may
   // write state, or a slow response for the previous chat overwrites this one.
   const requestRef = useRef(0);
+  // Earlier turns are fetched for one chat on one client. Opening another chat or connection starts
+  // a new generation, and a response from an older one is dropped.
+  const historyRequestRef = useRef(0);
 
   const load = useCallback(async (silent: boolean) => {
     const requestId = ++requestRef.current;
@@ -69,7 +72,15 @@ export const useChatDetail = (client: BuildWardenClient, chatId: string | null):
     }
   }, [client, chatId]);
 
+  // `load` changes with the chat and the client. Requests for the previous one are dropped during the
+  // commit: a passive effect may run after a pending response has already continued.
+  useLayoutEffect(() => {
+    historyRequestRef.current += 1;
+    requestRef.current += 1;
+  }, [load]);
+
   useEffect(() => {
+    setHistoryLoading(false);
     void load(false);
   }, [load]);
 
@@ -78,20 +89,23 @@ export const useChatDetail = (client: BuildWardenClient, chatId: string | null):
     const page = detailRef.current?.historyPage;
     if (!page?.hasMore || !page.beforeCursor) return;
     const request = { beforeCursor: page.beforeCursor, snapshotRevision: page.snapshotRevision };
+    const requestId = ++historyRequestRef.current;
+    const current = () => historyRequestRef.current === requestId;
     setHistoryLoading(true);
     try {
       const result = await client.getEarlierChatHistory(chatId, request);
+      if (!current()) return;
       if (result.stale) {
         await load(false);
         return;
       }
-      setDetail((current) => current?.historyPage?.beforeCursor === request.beforeCursor
-        ? { ...current, steps: mergeOrderedRecords(result.steps, current.steps), historyPage: result.page }
-        : current);
+      setDetail((detail) => detail?.chat.id === chatId && detail.historyPage?.beforeCursor === request.beforeCursor
+        ? { ...detail, steps: mergeOrderedRecords(result.steps, detail.steps), historyPage: result.page }
+        : detail);
     } catch (caught) {
-      setError(errorMessage(caught, "Could not load earlier turns."));
+      if (current()) setError(errorMessage(caught, "Could not load earlier turns."));
     } finally {
-      setHistoryLoading(false);
+      if (current()) setHistoryLoading(false);
     }
   }, [chatId, client, detailRef, historyLoading, load]);
 

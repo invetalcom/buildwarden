@@ -125,7 +125,7 @@ describe("runtime effects across a crash", () => {
 
     await controller.reconcileOrchestrationsAfterRestart();
 
-    expect(cancel).toHaveBeenCalledExactlyOnceWith(child.id);
+    expect(cancel).toHaveBeenCalledExactlyOnceWith(child.id, { includeStarting: true });
     expect(db.getOrchestrationTask(task.id).status).toBe("blocked");
     expect(db.listPendingOrchestrationEffects({ kind: "cancel-child" })).toMatchObject([
       { id: effect.id, errorMessage: expect.stringContaining("worker unavailable") },

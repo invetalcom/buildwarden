@@ -14,8 +14,6 @@ export class WorkspaceGuard extends AppService<"activeWorkers"> {
   readonly restoringWorkspaces = new Set<string>();
   /** Serializes Git branch mutations per project while allowing different projects to proceed independently. */
   private readonly projectBranchMutations = new Map<string, Promise<unknown>>();
-  /** Prevents concurrent agents from mutating the same checked-out project workspace. */
-  private readonly projectLocalRunStarts = new Map<string, Promise<unknown>>();
 
   getFolderSnapshotRoot(): string {
     return getFolderSnapshotRoot(this.db.getFilePath());
@@ -129,15 +127,6 @@ export class WorkspaceGuard extends AppService<"activeWorkers"> {
     return run.workspaceType === "worktree" && !existsSync(run.worktreePath) && branchPromotedToProject
       ? owningProject.repoPath
       : run.worktreePath;
-  }
-
-  serializeProjectLocalRunStart<T>(projectId: string, start: () => Promise<T>): Promise<T> {
-    const previous = this.projectLocalRunStarts.get(projectId) ?? Promise.resolve();
-    const current = previous.catch(() => undefined).then(start);
-    this.projectLocalRunStarts.set(projectId, current);
-    return current.finally(() => {
-      if (this.projectLocalRunStarts.get(projectId) === current) this.projectLocalRunStarts.delete(projectId);
-    });
   }
 
   updateWorktreeStatus(run: RunRecord, status: WorktreeStatus): void {

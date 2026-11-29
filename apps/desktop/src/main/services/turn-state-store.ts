@@ -35,6 +35,7 @@ import {
 import { runAssistantSourceText } from "../run-chat-context";
 import { AppService } from "./app-service";
 import { latestRunExecutionSettings, resolveProviderExecutionOptions } from "./run-execution-settings";
+import type { RunStartAttempt } from "./run-start-cancelled";
 import { buildPriorRunMessagesFromSteps, extractInitialRunAttachmentsFromSteps, isTurnStartMetadata, parseMetadataRecord } from "./run-step-content";
 import type { WorkerDoneResult } from "./worker-payloads";
 
@@ -293,8 +294,14 @@ export class TurnStateStore extends AppService {
     this.db.deleteRunPromptRestorePoint(runId);
   }
 
-  async capturePromptRestorePoint(runId: string, commandType: "initial" | "follow-up"): Promise<void> {
+  /**
+   * Captures the restore point of the prompt `startAttempt` is about to send. A stopped attempt writes
+   * nothing: a follow-up sent after the stop may already own the run's restore point.
+   */
+  async capturePromptRestorePoint(runId: string, commandType: "initial" | "follow-up", startAttempt?: RunStartAttempt): Promise<void> {
+    const stopped = () => startAttempt?.cancelled === true;
     const run = this.db.getRun(runId);
+    if (stopped()) return;
     if (run.workspaceVcs !== "git") {
       this.clearRunPromptRestorePoint(runId);
       this.captureConversationRestorePoint(runId, commandType);
@@ -302,10 +309,12 @@ export class TurnStateStore extends AppService {
     }
     try {
       const headSha = await this.gitService.getHeadCommitSha(run.worktreePath).catch(() => null);
+      if (stopped()) return;
       // Recorded first: a review still needs the start when undo can't be captured.
       if (headSha && commandType === "initial") this.db.recordRunReviewBaseline(runId, headSha);
       const patch = await this.gitService.createPromptRestorePatch(run.worktreePath);
       if (headSha !== await this.gitService.getHeadCommitSha(run.worktreePath)) throw new Error("HEAD moved while capturing the restore point.");
+      if (stopped()) return;
       this.setRunPromptRestorePoint(runId, {
         createdAt: new Date().toISOString(),
         commandType,
@@ -313,6 +322,7 @@ export class TurnStateStore extends AppService {
         headSha,
       });
     } catch (error) {
+      if (stopped()) return;
       // An older point would undo the wrong prompt. Keep execution available without undo.
       this.clearRunPromptRestorePoint(runId);
       this.logControllerWarn("Could not capture a prompt restore point; undo is unavailable for this prompt.", {

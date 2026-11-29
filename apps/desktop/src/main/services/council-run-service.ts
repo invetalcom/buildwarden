@@ -21,6 +21,7 @@ import { providerAllowsMissingApiKey } from "./provider-model-support";
 import type { RunEnded, RunEndedListener } from "./run-ended-notifier";
 import { latestUserTurnUsedFullAccess, mergeOrchestrationExecutionOptions, resolveProviderExecutionOptions } from "./run-execution-settings";
 import type { RunLifecycleService } from "./run-lifecycle-service";
+import { RunStartCancelledError } from "./run-start-cancelled";
 import { latestRunAnswerText, parseMetadataRecord, runUserRequests } from "./run-step-content";
 
 const councilCodeFingerprint = (revision: { fingerprint: string }): string => `code:${revision.fingerprint}`;
@@ -102,6 +103,8 @@ export class CouncilRunService extends AppService<
         await this.services.runTurns.followUpRunInternal(childRunId, prompt, { mode: "ask", modelId: child.modelId, yoloMode: false }, { source: "council" }, { background: true });
       },
       stopChild: async (childRunId) => {
+        // A reviewer still preparing has no worker to stop; its start must not launch one afterwards.
+        this.services.activeWorkers.cancelRunStart(childRunId);
         await this.services.processes.stopRunOwnedProcesses(childRunId);
         const child = this.db.getRun(childRunId);
         if (["queued", "preparing", "running"].includes(child.status)) this.db.updateRunStatus(childRunId, "cancelled", { errorMessage: "Stopped by validation." });
@@ -286,6 +289,8 @@ export class CouncilRunService extends AppService<
       await this.services.runDeletion.discardPreparedRunWorkspace(project.repoPath, workspace);
       throw error;
     }
+    // From here the reviewer reads active, so a stop must reach this start.
+    using startAttempt = this.services.activeWorkers.beginRunStart(child.id);
     this.db.upsertWorktree({ id: child.id, projectId: child.projectId, runId: child.id, branchName: child.branchName, worktreePath: child.worktreePath, status: "ready" });
     const inherited = input.modelId === parent.modelId ? this.services.turnState.getLatestRunExecutionOptions(parent.id, provider) : undefined;
     const executionOptions = resolveProviderExecutionOptions(provider, {
@@ -299,16 +304,24 @@ export class CouncilRunService extends AppService<
       yoloMode: false,
       executionOptions,
     });
+    // A stop during the write above already marked the reviewer cancelled.
+    if (startAttempt.cancelled) {
+      await this.releaseCouncilChildWorkspace(child);
+      throw new RunStartCancelledError();
+    }
     child = this.db.updateRunStatus(child.id, "preparing");
     try {
       const worker = await this.services.runWorkerHost.startWorker(child, provider, model, apiKey ?? "", await this.services.settings.resolveNetworkProxyRuntimeConfig(), {
         promptOverride: input.prompt,
         providerOptions: executionOptions,
         yoloMode: false,
+        startAttempt,
       });
       this.services.activeWorkers.runWorkers.set(child.id, { worker, cancelled: false, providerType: provider.providerType });
     } catch (error) {
-      this.db.updateRunStatus(child.id, "failed", { errorMessage: error instanceof Error ? error.message : String(error) });
+      if (!(error instanceof RunStartCancelledError) && !startAttempt.cancelled) {
+        this.db.updateRunStatus(child.id, "failed", { errorMessage: error instanceof Error ? error.message : String(error) });
+      }
       await this.releaseCouncilChildWorkspace(child);
       throw error;
     }

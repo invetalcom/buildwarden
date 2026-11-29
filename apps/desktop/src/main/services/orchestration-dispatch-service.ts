@@ -24,6 +24,7 @@ import {
   resolveOrchestrationChildFullAccess,
   resolveProviderExecutionOptions,
 } from "./run-execution-settings";
+import { RunStartCancelledError } from "./run-start-cancelled";
 
 /** Longer waits and repeated limits go to the coordinator instead of holding the wave. */
 const ORCHESTRATION_MAX_DEFER_MS = 8 * 24 * 60 * 60 * 1_000;
@@ -136,6 +137,8 @@ export class OrchestrationDispatchService extends AppService<
       await this.services.orchestrationResults.closeFailedChildLaunch(launch, project.repoPath, workspace, error);
       throw error;
     }
+    // From here the child reads active, so a stop must reach this start.
+    using startAttempt = this.services.activeWorkers.beginRunStart(child.id);
     // The run now owns the workspace; task reconciliation handles anything that follows.
     this.db.updateOrchestrationEffect(launch.id, { status: "completed", payload: { workspace, childRunId: child.id }, incrementAttempts: true });
     this.db.upsertWorktree({
@@ -170,31 +173,40 @@ export class OrchestrationDispatchService extends AppService<
       anthropicEffort: childExecutionOptions?.anthropicEffort,
       executionOptions: childExecutionOptions,
     });
+    // A stop during the write above already marked the child cancelled.
+    if (startAttempt.cancelled) throw new RunStartCancelledError();
     child = this.db.updateRunStatus(child.id, "preparing");
-    await this.services.runLifecycle.captureFolderBaselineSnapshotOrFail(child, project);
-    await this.services.turnState.capturePromptRestorePoint(child.id, "initial");
+    try {
+      await this.services.runLifecycle.captureFolderBaselineSnapshotOrFail(child, project, startAttempt);
+      await this.services.turnState.capturePromptRestorePoint(child.id, "initial", startAttempt);
 
-    const role = this.db.getOrchestration(task.orchestrationId).teamSnapshot.roles.find(
-      (entry) => entry.id === task.roleId,
-    );
-    const prompt = buildDelegatedTaskPrompt({
-      roleName: role?.name ?? task.roleId, roleDescription: role?.description, intent: task.intent, task: task.prompt, goalText: coordinator.goalText,
-      mayDelegate: Boolean(child.delegationEnabled),
-    });
-    this.services.skills.skillService.inheritSelection("run", child.id, coordinator.id);
-    const worker = await this.services.runWorkerHost.startWorker(
-      child,
-      provider,
-      model,
-      apiKey ?? "",
-      await this.services.settings.resolveNetworkProxyRuntimeConfig(),
-      {
-        promptOverride: prompt,
-        providerOptions: childExecutionOptions,
-        yoloMode: inheritedFullAccess,
-      },
-    );
-    this.services.activeWorkers.runWorkers.set(child.id, { worker, cancelled: false, providerType: provider.providerType });
+      const role = this.db.getOrchestration(task.orchestrationId).teamSnapshot.roles.find(
+        (entry) => entry.id === task.roleId,
+      );
+      const prompt = buildDelegatedTaskPrompt({
+        roleName: role?.name ?? task.roleId, roleDescription: role?.description, intent: task.intent, task: task.prompt, goalText: coordinator.goalText,
+        mayDelegate: Boolean(child.delegationEnabled),
+      });
+      this.services.skills.skillService.inheritSelection("run", child.id, coordinator.id);
+      const worker = await this.services.runWorkerHost.startWorker(
+        child,
+        provider,
+        model,
+        apiKey ?? "",
+        await this.services.settings.resolveNetworkProxyRuntimeConfig(),
+        {
+          promptOverride: prompt,
+          providerOptions: childExecutionOptions,
+          yoloMode: inheritedFullAccess,
+          startAttempt,
+        },
+      );
+      this.services.activeWorkers.runWorkers.set(child.id, { worker, cancelled: false, providerType: provider.providerType });
+    } catch (error) {
+      // A stop during preparation wins over an error that preparation raised afterwards.
+      if (startAttempt.cancelled) throw new RunStartCancelledError();
+      throw error;
+    }
     this.db.updateOrchestrationTask(task.id, {
       status: "running",
       startedAt: new Date().toISOString(),
@@ -298,6 +310,10 @@ export class OrchestrationDispatchService extends AppService<
           content: `Started ${role.name} with model ${this.db.getModel(task.modelId).displayName}.`,
         });
       } catch (error) {
+        if (error instanceof RunStartCancelledError) {
+          this.settleStoppedChildStart(this.db.getOrchestrationTask(task.id));
+          continue;
+        }
         const message = error instanceof Error ? error.message : String(error);
         this.db.updateOrchestrationTask(task.id, {
           status: "blocked",
@@ -370,6 +386,15 @@ export class OrchestrationDispatchService extends AppService<
     return this.deferOrchestrationTask(task, limit);
   }
 
+  /** A child the user stopped before its worker started ends its task like a stopped running child. */
+  settleStoppedChildStart(task: OrchestrationTaskRecord): void {
+    this.db.updateOrchestrationTask(task.id, { status: "cancelled", deferredUntil: null, attentionReason: null, finishedAt: new Date().toISOString() });
+    this.db.appendOrchestrationEvent({
+      orchestrationId: task.orchestrationId, taskId: task.id, type: "attention",
+      title: "Child stopped", content: "The child run was stopped before it started.",
+    });
+  }
+
   private async continueDeferredOrchestrationChild(task: OrchestrationTaskRecord): Promise<void> {
     const child = this.db.getRun(task.childRunId ?? "");
     const settings = latestRunExecutionSettings(this.db.getRunSteps(child.id));
@@ -380,6 +405,8 @@ export class OrchestrationDispatchService extends AppService<
       { orchestrationTaskId: task.id, orchestrationResume: true },
       { background: true },
     );
+    // A stopped start returns the cancelled run instead of throwing.
+    if (this.db.getRun(child.id).status === "cancelled" && !this.services.activeWorkers.runWorkers.has(child.id)) throw new RunStartCancelledError();
     this.db.updateOrchestrationTask(task.id, {
       status: "running",
       attentionReason: null,
@@ -547,20 +574,18 @@ export class OrchestrationDispatchService extends AppService<
       // As at its first start: a child within the depth limit may delegate.
       mayDelegate: Boolean(child.delegationEnabled),
     });
+    using startAttempt = this.services.activeWorkers.beginRunStart(child.id);
     this.db.updateRunStatus(child.id, "preparing", { errorMessage: null });
     this.services.skills.skillService.inheritSelection("run", child.id, coordinator.id);
-    const worker = await this.services.runWorkerHost.startWorker(
-      child,
-      provider,
-      model,
-      apiKey ?? "",
-      await this.services.settings.resolveNetworkProxyRuntimeConfig(),
-      {
-        promptOverride: prompt,
-        providerOptions: childExecutionOptions,
-        yoloMode: inheritedFullAccess,
-      },
-    );
-    this.services.activeWorkers.runWorkers.set(child.id, { worker, cancelled: false, providerType: provider.providerType });
+    try {
+      const worker = await this.services.runWorkerHost.startWorker(child, provider, model, apiKey ?? "", await this.services.settings.resolveNetworkProxyRuntimeConfig(), {
+        promptOverride: prompt, providerOptions: childExecutionOptions, yoloMode: inheritedFullAccess, startAttempt,
+      });
+      this.services.activeWorkers.runWorkers.set(child.id, { worker, cancelled: false, providerType: provider.providerType });
+    } catch (error) {
+      // A stop during preparation wins over an error that preparation raised afterwards.
+      if (startAttempt.cancelled) throw new RunStartCancelledError();
+      throw error;
+    }
   }
 }

@@ -13,6 +13,7 @@ import { type RunStartOptions, SELECTED_PROJECT_KEY, SELECTED_RUN_KEY } from "./
 import { ORCHESTRATION_CANCELLABLE_STATUSES } from "./orchestration-policy";
 import { providerAllowsMissingApiKey } from "./provider-model-support";
 import { resolveProviderExecutionOptions } from "./run-execution-settings";
+import { RunStartCancelledError } from "./run-start-cancelled";
 import { buildPromptWithRunGoal, mergeProjectTaskRunAttachments, normalizeRunGoalText } from "./run-step-content";
 
 /** Starts follow-up turns on existing runs and cancels active ones. */
@@ -109,9 +110,13 @@ export class RunTurnService extends AppService<
     if (!userText && attachmentNames.length === 0 && !hasGoalUpdate) {
       throw new Error("Enter a follow-up command or attach at least one file.");
     }
-    if (userText || attachmentNames.length > 0) {
+    const startsTurn = userText.length > 0 || attachmentNames.length > 0;
+    if (startsTurn) {
       this.services.providerRuntime.requireProjectMcpSupported(project.id, provider);
     }
+    // Claimed before the run changes: a follow-up refused because another start is pending leaves the
+    // run as it was. A goal-only update starts nothing and claims nothing.
+    using startAttempt = startsTurn ? this.services.activeWorkers.beginRunStart(run.id) : undefined;
 
     // Internal turns send a generated prompt but record a readable version of it in the run.
     const { displayPrompt, ...followUpLogMetadata } = extraLogMetadata ?? {};
@@ -149,7 +154,8 @@ export class RunTurnService extends AppService<
     const handoffAttachments = selectHandoffAttachments(historySteps, contextHandoff, options?.attachments, this.db.resolveAttachmentBlob);
     const workerAttachments = mergeProjectTaskRunAttachments(handoffAttachments.attachments, options?.attachments);
     validateChatAttachmentPayloads(workerAttachments);
-    if (hasGoalUpdate && !userText && attachmentNames.length === 0) {
+    if (!startAttempt) {
+      // Only a goal update reaches here without a turn to start.
       await this.services.runEvents.appendRunEvent(run.id, "log", "Run goal updated", run.goalText ?? "No run goal set.", {
         source: "user",
         commandType: "goal",
@@ -214,6 +220,11 @@ export class RunTurnService extends AppService<
       ...followUpLogMetadata,
       ...this.services.runEvents.buildStoredAttachmentMetadata(options?.attachments),
     });
+    if (startAttempt.cancelled) {
+      // Stopped while the turn was written: it is in the history, like a turn stopped right after it began.
+      this.services.followUps.acceptQueuedFollowUp(extraLogMetadata);
+      return this.db.getRun(run.id);
+    }
     // Published task results retain prior reports; the live summary belongs to this turn.
     this.db.updateRunStatus(run.id, "preparing", { errorMessage: null,
       ...(run.kind === "orchestration-task" ? { summary: "" } : {}),
@@ -222,7 +233,7 @@ export class RunTurnService extends AppService<
     try {
       await this.db.flushDurable();
       this.services.turnState.clearRunCheckpoint(run.id);
-      await this.services.turnState.capturePromptRestorePoint(run.id, "follow-up");
+      await this.services.turnState.capturePromptRestorePoint(run.id, "follow-up", startAttempt);
       worker = await this.services.runWorkerHost.startWorker(
         run,
         provider,
@@ -238,9 +249,15 @@ export class RunTurnService extends AppService<
           isOrchestrationUpdate,
           ...(sendVerbatim ? { nativeCommand: true } : {}),
           ...(resumeFallbackContext ? { resumeFallbackContext } : {}),
+          startAttempt,
         },
       );
     } catch (error) {
+      if (error instanceof RunStartCancelledError || startAttempt.cancelled) {
+        // Stopped before its worker started: the prompt is in the history, like a turn stopped right after it began.
+        this.services.followUps.acceptQueuedFollowUp(extraLogMetadata);
+        return this.db.getRun(run.id);
+      }
       // A turn that never started must not leave the run looking active.
       if (!this.services.activeWorkers.runWorkers.has(run.id)) {
         this.db.updateRunStatus(run.id, "failed", { errorMessage: error instanceof Error ? error.message : String(error) });
@@ -260,6 +277,6 @@ export class RunTurnService extends AppService<
       return;
     }
 
-    await this.services.activeWorkers.cancelRunWorker(runId);
+    await this.services.activeWorkers.cancelRunWorker(runId, { includeStarting: true });
   }
 }

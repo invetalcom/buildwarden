@@ -1,5 +1,5 @@
 import { useLatestRef } from "@buildwarden/renderer/logic";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { RunDetail, RunEvent, RunForgeRequestChangedPayload, RunWorktreeDiffResult, WorkspaceRevision } from "@buildwarden/shared";
 import type { BuildWardenClient } from "@buildwarden/renderer";
 import { applyLiveRunEventToDetail, mergeOrderedRecords, readQueuedFollowUpsFromEvent } from "@buildwarden/renderer/logic";
@@ -51,6 +51,9 @@ export const useRunDetail = (client: BuildWardenClient, runId: string | null): R
   const liveEventRevisionRef = useRef(0);
   const recentLiveEventsRef = useRef<Array<{ revision: number; event: RunEvent }>>([]);
   const diffRequestRef = useRef(0);
+  // Earlier turns are fetched for one run on one client. Opening another run or connection starts
+  // a new generation, and a response from an older one is dropped.
+  const historyRequestRef = useRef(0);
   const forgeProbeRunIdRef = useRef<string | null>(null);
   const latestForgeEventRef = useRef<RunForgeRequestChangedPayload | null>(null);
 
@@ -104,25 +107,36 @@ export const useRunDetail = (client: BuildWardenClient, runId: string | null): R
     const page = detailRef.current?.historyPage;
     if (!page?.hasMore || !page.beforeCursor) return;
     const request = { beforeCursor: page.beforeCursor, snapshotRevision: page.snapshotRevision };
+    const requestId = ++historyRequestRef.current;
+    const current = () => historyRequestRef.current === requestId;
     setHistoryLoading(true);
     try {
       const result = await client.getEarlierRunHistory(runId, request);
+      if (!current()) return;
       if (result.stale) {
         await load(false);
         return;
       }
-      setDetail((current) => current?.historyPage?.beforeCursor === request?.beforeCursor
-        ? { ...current, steps: mergeOrderedRecords(result.steps, current.steps), historyPage: result.page }
-        : current);
+      setDetail((detail) => detail?.run.id === runId && detail.historyPage?.beforeCursor === request.beforeCursor
+        ? { ...detail, steps: mergeOrderedRecords(result.steps, detail.steps), historyPage: result.page }
+        : detail);
     } finally {
-      setHistoryLoading(false);
+      if (current()) setHistoryLoading(false);
     }
   }, [client, detailRef, historyLoading, load, runId]);
+
+  // `load` changes with the run and the client. Requests for the previous one are dropped during the
+  // commit: a passive effect may run after a pending response has already continued.
+  useLayoutEffect(() => {
+    historyRequestRef.current += 1;
+    loadRequestRef.current += 1;
+  }, [load]);
 
   useEffect(() => {
     let active = true;
     const diffRequests = diffRequestRef;
     ++diffRequests.current;
+    setHistoryLoading(false);
     diffRequested.current = false;
     setDiffLoading(false);
     setDiff("");

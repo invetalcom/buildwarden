@@ -7,6 +7,7 @@ import { APP_SETTING_KEYS, getHarnessCapabilities, type ProviderType } from "@bu
 import { AppController } from "./app-controller";
 import { serviceOf } from "./controller-test-internals";
 import { HostEventBus } from "./host-events";
+import { RunStartCancelledError } from "./services/run-start-cancelled";
 import { reconcileStartupState } from "./startup-reconciliation";
 
 const dirs: string[] = [];
@@ -164,6 +165,30 @@ describe("startup recovery", () => {
 
     expect(restart).not.toHaveBeenCalled();
     expect(db.getOrchestrationTask(task.id)).toMatchObject({ status: "blocked", attentionReason: expect.stringContaining("does not support (retired-provider)") });
+  });
+
+  it("cancels, not blocks, an interrupted child whose fresh restart is stopped while it is prepared", async () => {
+    const { db, controller, addRun } = await fixture();
+    db.setSetting(APP_SETTING_KEYS.sessionTitlesEnabled, "false");
+    const { run: root } = addRun("codex-cli", "Coordinate", { delegationEnabled: true });
+    const orchestration = serviceOf(controller, "orchestration").getOrCreateOrchestration(root);
+    const wave = db.createOrchestrationWave(orchestration.id);
+    const task = db.createOrchestrationTask({
+      orchestrationId: orchestration.id, waveId: wave.id, clientTaskId: "c1", title: "c1", prompt: "Part", roleId: "general", modelId: root.modelId, intent: "inspect",
+    });
+    const { run: child } = addRun("codex-cli", "Part", {
+      kind: "orchestration-task", parentRunId: root.id, rootRunId: root.id, orchestrationTaskId: task.id,
+    });
+    db.updateRunStatus(child.id, "running");
+    db.updateOrchestrationTask(task.id, { childRunId: child.id, status: "running" });
+    const restart = vi.spyOn(serviceOf(controller, "orchestrationDispatch"), "restartOrchestrationChildFromBeginning")
+      .mockRejectedValue(new RunStartCancelledError());
+
+    await controller.reconcileOrchestrationsAfterRestart();
+
+    expect(restart).toHaveBeenCalledOnce();
+    expect(db.getOrchestrationTask(task.id)).toMatchObject({ status: "cancelled" });
+    expect(db.listOrchestrationEvents(orchestration.id).map((event) => event.title)).not.toContain("Child recovery blocked");
   });
 
   const startupController = () => ({

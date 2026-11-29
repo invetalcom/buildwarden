@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { promisify } from "node:util";
 import { BuildWardenDatabase } from "@buildwarden/db";
-import { readRecentCommitLog } from "@buildwarden/git-service";
+import { GitService, readRecentCommitLog } from "@buildwarden/git-service";
 import { APP_SETTING_KEYS, buildDefaultProjectLabSettings, type ChatEvent, type RunEvent } from "@buildwarden/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AppController } from "./app-controller";
@@ -227,13 +227,229 @@ describe("run turns", () => {
     expect(existsSync(run!.worktreePath)).toBe(true);
   });
 
-  it("blocks a second local run in the same project folder", async () => {
+  it("starts a second local run in the project folder while another agent works there", async () => {
     const { db, controller, project, request, runInput } = await setup();
     const active = db.createRun(runInput);
     db.updateRunStatus(active.id, "running");
-    await expect(controller.createRun({ ...request, projectId: project.id, workspaceType: "local" })).rejects.toThrow("already used by an active run");
-    db.updateRunStatus(active.id, "completed");
     await expect(controller.createRun({ ...request, projectId: project.id, workspaceType: "local" })).resolves.toMatchObject({ status: "running" });
+    expect(db.getRun(active.id).status).toBe("running");
+  });
+
+  it.each([
+    ["initial", "succeeds"], ["follow-up", "succeeds"], ["initial", "fails"], ["follow-up", "fails"],
+  ] as const)("keeps a stop that arrives while the %s turn is prepared and preparation %s", async (turn, outcome) => {
+    const { db, controller, project, request, runInput } = await setup();
+    let releaseProxy!: () => void;
+    vi.spyOn(serviceOf(controller, "settings"), "resolveNetworkProxyRuntimeConfig")
+      .mockImplementationOnce(() => new Promise((resolve, reject) => {
+        releaseProxy = () => outcome === "succeeds" ? resolve(undefined) : reject(new Error("proxy unavailable"));
+      }));
+    let starting: Promise<{ id: string; status: string }>;
+    if (turn === "initial") {
+      starting = controller.createRun({ ...request, projectId: project.id, workspaceType: "copy" });
+    } else {
+      const existing = db.createRun(runInput);
+      db.updateRunStatus(existing.id, "completed");
+      starting = controller.followUpRun(existing.id, "Again");
+    }
+    await vi.waitFor(() => expect(releaseProxy).toBeTypeOf("function"));
+    const [run] = db.listRunsForProject(project.id);
+    expect(run!.status).toBe("preparing");
+
+    await controller.cancelRun(run!.id);
+    releaseProxy();
+
+    await expect(starting).resolves.toMatchObject({ id: run!.id, status: "cancelled" });
+    expect(workers.instances).toHaveLength(0);
+    expect(serviceOf(controller, "activeWorkers").runWorkers.has(run!.id)).toBe(false);
+  });
+
+  it("keeps a stop that arrives while a new run records that it is queued", async () => {
+    const { db, controller, project, request } = await setup();
+    const runEvents = serviceOf(controller, "runEvents");
+    const append = runEvents.appendRunEvent.bind(runEvents);
+    let releaseQueued!: () => void;
+    vi.spyOn(runEvents, "appendRunEvent").mockImplementation((...args) => args[2] === "Run queued"
+      ? new Promise((resolve, reject) => { releaseQueued = () => { append(...args).then(resolve, reject); }; })
+      : append(...args));
+    const creating = controller.createRun({ ...request, projectId: project.id, workspaceType: "copy" });
+    await vi.waitFor(() => expect(releaseQueued).toBeTypeOf("function"));
+    const [run] = db.listRunsForProject(project.id);
+    expect(run!.status).toBe("queued");
+
+    await controller.cancelRun(run!.id);
+    releaseQueued();
+
+    await expect(creating).resolves.toMatchObject({ id: run!.id, status: "cancelled" });
+    expect(workers.instances).toHaveLength(0);
+  });
+
+  it("keeps a run stopped during its folder baseline cancelled, with its workspace, when the baseline then fails", async () => {
+    const { db, controller, project, request } = await setup();
+    let failBaseline!: () => void;
+    vi.spyOn(serviceOf(controller, "runLifecycle") as unknown as { captureFolderBaselineSnapshot: () => Promise<void> }, "captureFolderBaselineSnapshot")
+      .mockImplementationOnce(() => new Promise((_resolve, reject) => { failBaseline = () => reject(new Error("disk full")); }));
+    const creating = controller.createRun({ ...request, projectId: project.id, workspaceType: "copy" });
+    await vi.waitFor(() => expect(failBaseline).toBeTypeOf("function"));
+    const [run] = db.listRunsForProject(project.id);
+
+    await controller.cancelRun(run!.id);
+    failBaseline();
+
+    await expect(creating).resolves.toMatchObject({ id: run!.id, status: "cancelled", errorMessage: "Run cancelled by user." });
+    expect(existsSync(run!.worktreePath)).toBe(true);
+    expect(db.getRunSteps(run!.id).some((step) => step.title === "Folder snapshot failed")).toBe(false);
+    expect(workers.instances).toHaveLength(0);
+  });
+
+  it("launches no worker for a reviewer that validation stops while it is prepared", async () => {
+    const { db, controller, provider, model, runInput } = await setup();
+    const run = db.createRun({ ...runInput, kind: "council-review" });
+    const active = serviceOf(controller, "activeWorkers");
+    let releaseSkills!: () => void;
+    const skills = serviceOf(controller, "skills");
+    const prepare = skills.prepareSessionSkills.bind(skills);
+    vi.spyOn(skills, "prepareSessionSkills").mockImplementationOnce((...args) => new Promise((resolve, reject) => {
+      releaseSkills = () => { prepare(...args).then(resolve, reject); };
+    }));
+    const starting = (async () => {
+      using startAttempt = active.beginRunStart(run.id);
+      db.updateRunStatus(run.id, "preparing");
+      return await serviceOf(controller, "runWorkerHost").startWorker(db.getRun(run.id), provider, model, "", undefined, { startAttempt });
+    })();
+    await vi.waitFor(() => expect(releaseSkills).toBeTypeOf("function"));
+
+    const host = (serviceOf(controller, "council").getCouncilService() as unknown as { host: { stopChild: (id: string) => Promise<void> } }).host;
+    await host.stopChild(run.id);
+    releaseSkills();
+
+    await expect(starting).rejects.toThrow("Run cancelled by user.");
+    expect(db.getRun(run.id)).toMatchObject({ status: "cancelled", errorMessage: "Stopped by validation." });
+    expect(workers.instances).toHaveLength(0);
+  });
+
+  it("refuses a follow-up while the first start is prepared without changing the run", async () => {
+    const { db, controller, project, request } = await setup();
+    let releaseSkills!: () => void;
+    const skills = serviceOf(controller, "skills");
+    const prepare = skills.prepareSessionSkills.bind(skills);
+    vi.spyOn(skills, "prepareSessionSkills").mockImplementationOnce((...args) => new Promise((resolve, reject) => {
+      releaseSkills = () => { prepare(...args).then(resolve, reject); };
+    }));
+    const creating = controller.createRun({ ...request, projectId: project.id, workspaceType: "copy" });
+    await vi.waitFor(() => expect(releaseSkills).toBeTypeOf("function"));
+    const [run] = db.listRunsForProject(project.id);
+    const stepsBefore = db.getRunSteps(run!.id).length;
+
+    await expect(controller.followUpRun(run!.id, "Also this", { mode: "code" })).rejects.toThrow("This run is already starting.");
+
+    expect(db.getRun(run!.id).mode).toBe("ask");
+    expect(db.getRunSteps(run!.id)).toHaveLength(stepsBefore);
+    releaseSkills();
+    await expect(creating).resolves.toMatchObject({ id: run!.id });
+    expect(workers.instances).toHaveLength(1);
+  });
+
+  it("keeps the follow-up's restore point when the stopped first start finishes capturing later", async () => {
+    const { db, controller, project, request } = await setup("git");
+    const capture = GitService.prototype.createPromptRestorePatch;
+    let releaseFirst!: () => void;
+    vi.spyOn(GitService.prototype, "createPromptRestorePatch").mockImplementationOnce(
+      () => new Promise((resolve) => { releaseFirst = () => resolve("stale first patch"); }),
+    ).mockImplementation(function (this: GitService, ...args) {
+      return capture.apply(this, args);
+    });
+    const creating = controller.createRun({ ...request, projectId: project.id, workspaceType: "local" });
+    await vi.waitFor(() => expect(releaseFirst).toBeTypeOf("function"));
+    const [run] = db.listRunsForProject(project.id);
+
+    await controller.cancelRun(run!.id);
+    await controller.followUpRun(run!.id, "Try again");
+    const followUpPoint = db.getRunPromptRestorePoint(run!.id);
+    expect(followUpPoint).toMatchObject({ commandType: "follow-up" });
+    releaseFirst();
+    await creating;
+
+    expect(db.getRunPromptRestorePoint(run!.id)).toEqual(followUpPoint);
+    expect(workers.instances).toHaveLength(1);
+  });
+
+  it("launches only the follow-up sent after a stop, not the stopped first start", async () => {
+    const { db, controller, project, request } = await setup();
+    let releaseSkills!: () => void;
+    const skills = serviceOf(controller, "skills");
+    const prepare = skills.prepareSessionSkills.bind(skills);
+    vi.spyOn(skills, "prepareSessionSkills").mockImplementationOnce((...args) => new Promise((resolve, reject) => {
+      releaseSkills = () => { prepare(...args).then(resolve, reject); };
+    }));
+    const creating = controller.createRun({ ...request, projectId: project.id, workspaceType: "copy" });
+    await vi.waitFor(() => expect(releaseSkills).toBeTypeOf("function"));
+    const [run] = db.listRunsForProject(project.id);
+
+    await controller.cancelRun(run!.id);
+    await controller.followUpRun(run!.id, "Try again");
+    expect(workers.instances).toHaveLength(1);
+    const followUpWorker = serviceOf(controller, "activeWorkers").runWorkers.get(run!.id)?.worker;
+    releaseSkills();
+    await creating;
+
+    expect(workers.instances).toHaveLength(1);
+    expect(serviceOf(controller, "activeWorkers").runWorkers.get(run!.id)?.worker).toBe(followUpWorker);
+  });
+
+  it.each(["provider-session", "checkpoint"] as const)("leaves a %s recovery whose worker cannot start failed and recoverable", async (kind) => {
+    const { db, controller, provider, runInput } = await setup();
+    const run = db.createRun(runInput);
+    db.updateRunStatus(run.id, "cancelled", { errorMessage: "BuildWarden closed." });
+    db.appendRunStep(run.id, "status", "Session interrupted", "BuildWarden closed.", JSON.stringify({ sessionInterrupted: true }));
+    db.upsertProviderSessionRuntime({
+      ownerId: run.id, ownerKind: "run", providerAccountId: provider.id, providerType: "codex-cli", harnessType: "codex-app-server",
+      status: "ready", cwd: run.worktreePath, modelId: "default", runtimeMode: "ask", resumeCursor: { threadId: "thread-1" },
+    });
+    if (kind === "checkpoint") {
+      vi.spyOn(serviceOf(controller, "turnState"), "getRunCheckpoint").mockReturnValue({ round: 2, memo: "Saved round" } as never);
+    }
+    vi.spyOn(serviceOf(controller, "skills"), "prepareSessionSkills").mockRejectedValueOnce(new Error("skills unavailable"));
+
+    await expect(controller.recoverInterruptedRun(run.id)).rejects.toThrow("skills unavailable");
+    expect(db.getRun(run.id)).toMatchObject({ status: "failed", errorMessage: "skills unavailable" });
+    expect(serviceOf(controller, "activeWorkers").runWorkers.has(run.id)).toBe(false);
+    expect((await controller.getRunDetail(run.id)).canRecoverInterruptedSession).toBe(true);
+
+    await controller.recoverInterruptedRun(run.id);
+    expect(serviceOf(controller, "activeWorkers").runWorkers.has(run.id)).toBe(true);
+  });
+
+  it("keeps a recovery stopped while skills are prepared cancelled when that preparation then fails", async () => {
+    const { db, controller, provider, runInput } = await setup();
+    const run = db.createRun(runInput);
+    db.updateRunStatus(run.id, "cancelled", { errorMessage: "BuildWarden closed." });
+    db.appendRunStep(run.id, "status", "Session interrupted", "BuildWarden closed.", JSON.stringify({ sessionInterrupted: true }));
+    db.upsertProviderSessionRuntime({
+      ownerId: run.id, ownerKind: "run", providerAccountId: provider.id, providerType: "codex-cli", harnessType: "codex-app-server",
+      status: "ready", cwd: run.worktreePath, modelId: "default", runtimeMode: "ask", resumeCursor: { threadId: "thread-1" },
+    });
+    let failSkills!: () => void;
+    vi.spyOn(serviceOf(controller, "skills"), "prepareSessionSkills")
+      .mockImplementationOnce(() => new Promise((_resolve, reject) => { failSkills = () => reject(new Error("skills unavailable")); }));
+
+    const recovering = controller.recoverInterruptedRun(run.id);
+    await vi.waitFor(() => expect(failSkills).toBeTypeOf("function"));
+    await controller.cancelRun(run.id);
+    failSkills();
+
+    await expect(recovering).resolves.toBeUndefined();
+    expect(db.getRun(run.id).status).toBe("cancelled");
+    expect(db.getRunSteps(run.id).at(-1)).toMatchObject({ title: "Recovery stopped", content: "skills unavailable" });
+    expect((await controller.getRunDetail(run.id)).canRecoverInterruptedSession).toBe(true);
+    expect(workers.instances).toHaveLength(0);
+  });
+
+  it("starts no local run while the project folder is being restored", async () => {
+    const { db, controller, project, request, repoPath } = await setup();
+    serviceOf(controller, "workspaceGuard").restoringWorkspaces.add(repoPath);
+    await expect(controller.createRun({ ...request, projectId: project.id, workspaceType: "local" })).rejects.toThrow("Wait for workspace restoration");
+    expect(db.listRunsForProject(project.id)).toEqual([]);
   });
 
   it("keeps the selected run when BuildWarden starts a turn on its own", async () => {

@@ -5271,26 +5271,23 @@ export class BuildWardenDatabase {
     ).reverse();
   }
 
-  getRunRecoveryEventTimestamps(runId: string): { latestInterruptedAt: string; latestRecoveryAt: string } {
-    const latestInterruptedAt =
-      this.first<{ createdAt: string }>(
-        `select created_at as createdAt from run_steps
-         where run_id = ? and json_valid(metadata_json) and json_extract(metadata_json, '$.sessionInterrupted') = 1
-         order by rowid desc limit 1`,
-        [runId],
-      )?.createdAt ?? "";
-    const latestRecoveryAt = this.first<{ createdAt: string }>(
-      `select created_at as createdAt from run_steps
+  /**
+   * Whether the run's latest interruption has not been followed by a recovery. Steps are compared in the
+   * order they were written: a recovery that fails within the same millisecond still counts as later.
+   */
+  isRunSessionInterrupted(runId: string): boolean {
+    const latest = this.first<{ recovered: number }>(
+      `select (coalesce(json_extract(metadata_json, '$.recoveredInterruptedSession'), 0) = 1
+           or coalesce(json_extract(metadata_json, '$.resumedFromCheckpoint'), 0) = 1) as recovered
+       from run_steps
        where run_id = ? and json_valid(metadata_json)
-         and (json_extract(metadata_json, '$.recoveredInterruptedSession') = 1
+         and (json_extract(metadata_json, '$.sessionInterrupted') = 1
+           or json_extract(metadata_json, '$.recoveredInterruptedSession') = 1
            or json_extract(metadata_json, '$.resumedFromCheckpoint') = 1)
        order by rowid desc limit 1`,
       [runId],
-    )?.createdAt ?? "";
-    return {
-      latestInterruptedAt,
-      latestRecoveryAt,
-    };
+    );
+    return latest?.recovered === 0;
   }
 
   getInitialRunHistory(runId: string): RunHistoryPage {
