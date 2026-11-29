@@ -26,33 +26,41 @@ export const systemdUserUnitPath = (unitName: string, env: NodeJS.ProcessEnv = p
 
 const unquoteUnitValue = (value: string): string => value.replace(/\$\$/g, "$").replace(/%%/g, "%").replace(/\\(.)/g, "$1");
 
-/**
- * The data directory of a unit's host, null for the default one. Older units kept the switch as it was
- * typed, and systemd starts user services in the home directory, which a relative path is read against.
- */
-export const unitDataDir = (unit: string, home: string = homedir()): string | null => {
+export interface UnitContext {
+  /** Older units kept the switch as it was typed; systemd starts user services here, so relative paths point into it. */
+  home?: string;
+  /** A switch that names the default data directory means the same host as no switch. */
+  defaultDataDir?: string;
+}
+
+/** The data directory a launch or unit names, null for the default one, so both spellings of it are one identity. */
+export const serviceDataDir = (dataDir: string | null, context: UnitContext = {}): string | null =>
+  dataDir === null || dataDir === context.defaultDataDir ? null : dataDir;
+
+/** The data directory of a unit's host, null for the default one. */
+export const unitDataDir = (unit: string, context: UnitContext = {}): string | null => {
   const execStart = unit.split(/\r?\n/).find((line) => line.startsWith("ExecStart="));
   let dataDir: string | null = null;
   // Chromium takes the last switch.
   for (const match of execStart?.matchAll(/"((?:[^"\\]|\\.)*)"/g) ?? []) {
     const argument = unquoteUnitValue(match[1]);
-    if (argument.startsWith(DATA_DIR_SWITCH)) dataDir = resolve(home, argument.slice(DATA_DIR_SWITCH.length));
+    if (argument.startsWith(DATA_DIR_SWITCH)) dataDir = resolve(context.home ?? homedir(), argument.slice(DATA_DIR_SWITCH.length));
   }
-  return dataDir;
+  return serviceDataDir(dataDir, context);
 };
 
 /** Reads a unit file by name, null when it does not exist. */
 export type ReadUnit = (unitName: string) => string | null;
 
 /**
- * The installed units that run the host of a data directory: its own, and the shared one of older installs.
- * Both exist when a move to the own unit stopped halfway.
+ * The installed units that run the host of a data directory (null for the default one): its own, and the shared
+ * one of older installs. Both exist when a move to the own unit stopped halfway.
  */
-export const findInstalledUnits = (dataDir: string | null, readUnit: ReadUnit, home?: string): string[] => {
+export const findInstalledUnits = (dataDir: string | null, readUnit: ReadUnit, context: UnitContext = {}): string[] => {
   const candidates = [systemdUnitName(dataDir), ...(dataDir === null ? [] : [DEFAULT_SYSTEMD_UNIT_NAME])];
   return candidates.filter((name) => {
     const unit = readUnit(name);
-    return unit !== null && unitDataDir(unit, home) === dataDir;
+    return unit !== null && unitDataDir(unit, context) === dataDir;
   });
 };
 
@@ -60,11 +68,11 @@ export const findInstalledUnits = (dataDir: string | null, readUnit: ReadUnit, h
 const shellQuote = (value: string): string => /^[\w@%+=:,./-]+$/.test(value) ? value : `'${value.replace(/'/g, "'\\''")}'`;
 
 /** Why installing the unit of a data directory would take over another directory's service, or null. */
-export const unitConflict = (dataDir: string | null, readUnit: ReadUnit, home?: string): string | null => {
+export const unitConflict = (dataDir: string | null, readUnit: ReadUnit, context: UnitContext = {}): string | null => {
   const name = systemdUnitName(dataDir);
   const unit = readUnit(name);
   if (unit === null) return null;
-  const owner = unitDataDir(unit, home);
+  const owner = unitDataDir(unit, context);
   if (owner === dataDir) return null;
   return owner === null
     ? `${name} already runs the host of the default data directory.`

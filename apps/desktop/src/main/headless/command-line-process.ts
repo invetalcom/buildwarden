@@ -16,10 +16,12 @@ import { waitForService } from "./service-start";
 import {
   buildSystemdUnit,
   findInstalledUnits,
+  serviceDataDir,
   systemdUnitName,
   systemdUserUnitPath,
   unitConflict,
   type ReadUnit,
+  type UnitContext,
 } from "./systemd-unit";
 
 const execFileAsync = promisify(execFile);
@@ -113,17 +115,17 @@ const removeUnit = async (unitName: string): Promise<void> => {
   rmSync(systemdUserUnitPath(unitName), { force: true });
 };
 
-const createService = (request: HostControlRequest, dataDir: string | null): CommandLineIo["service"] => ({
+const createService = (request: HostControlRequest, dataDir: string | null, units: UnitContext): CommandLineIo["service"] => ({
   print: (options) => serviceUnit(options, dataDir),
   install: async (options) => {
     const unit = serviceUnit(options, dataDir);
-    const conflict = unitConflict(dataDir, readUnit);
+    const conflict = unitConflict(dataDir, readUnit, units);
     if (conflict) throw new Error(conflict);
     const name = systemdUnitName(dataDir);
     const path = systemdUserUnitPath(name);
     // Older installs ran every data directory under the default unit; this one takes over, also on a retry
     // after a move that stopped once the own unit was written.
-    const previous = findInstalledUnits(dataDir, readUnit).filter((installed) => installed !== name);
+    const previous = findInstalledUnits(dataDir, readUnit, units).filter((installed) => installed !== name);
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, unit, "utf8");
     for (const installed of previous) await removeUnit(installed);
@@ -141,7 +143,7 @@ const createService = (request: HostControlRequest, dataDir: string | null): Com
   },
   uninstall: async () => {
     requireSystemd();
-    const names = findInstalledUnits(dataDir, readUnit);
+    const names = findInstalledUnits(dataDir, readUnit, units);
     if (names.length === 0) return "No BuildWarden service is installed for this data directory.";
     for (const name of names) await removeUnit(name);
     await systemctl("daemon-reload");
@@ -156,7 +158,7 @@ const gitClone = (url: string, folder: string): Promise<void> => new Promise((re
   git.once("exit", (code) => code === 0 ? resolve() : reject(new Error("The repository could not be cloned.")));
 });
 
-const createDoctorProbes = (dataDir: string, serviceDataDir: string | null): DoctorProbes => ({
+const createDoctorProbes = (dataDir: string, serviceDataDir: string | null, units: UnitContext): DoctorProbes => ({
   toolVersion: async (file, args) => {
     try {
       return (await execFileAsync(file, args, { timeout: 10_000 })).stdout.split("\n", 1)[0].trim();
@@ -173,7 +175,7 @@ const createDoctorProbes = (dataDir: string, serviceDataDir: string | null): Doc
     }
   },
   serviceLingers: async () => {
-    if (process.platform !== "linux" || findInstalledUnits(serviceDataDir, readUnit).length === 0) return null;
+    if (process.platform !== "linux" || findInstalledUnits(serviceDataDir, readUnit, units).length === 0) return null;
     try {
       const { stdout } = await execFileAsync("loginctl", ["show-user", userInfo().username, "--property=Linger"]);
       return stdout.trim() === "Linger=yes";
@@ -191,7 +193,10 @@ const write = (stream: NodeJS.WriteStream, text: string): void => {
 };
 
 /** Runs a command in this process. Electron has not opened a window or the database at this point. */
-export const runCommandLineProcess = async (args: readonly string[], options: { dataDir: string; version: string }): Promise<number> => {
+export const runCommandLineProcess = async (
+  args: readonly string[],
+  options: { dataDir: string; defaultDataDir: string; version: string },
+): Promise<number> => {
   if (process.platform === "win32") {
     write(process.stderr, "BuildWarden's terminal commands are available on Linux and macOS.");
     return 1;
@@ -201,8 +206,9 @@ export const runCommandLineProcess = async (args: readonly string[], options: { 
     return 1;
   }
   const request = createHostControlClient(controlSocketPath(options.dataDir));
+  const units: UnitContext = { defaultDataDir: options.defaultDataDir };
   // Electron reports a data directory given with the switch as `userData`.
-  const serviceDataDir = namesDataDir(process.argv) ? options.dataDir : null;
+  const instanceDataDir = serviceDataDir(namesDataDir(process.argv) ? options.dataDir : null, units);
   const code = await runCommandLine(args, {
     out: (text) => write(process.stdout, text),
     error: (text) => write(process.stderr, text),
@@ -218,8 +224,8 @@ export const runCommandLineProcess = async (args: readonly string[], options: { 
       return qrcode.toString(text, { type: "utf8", margin: 1 });
     },
     gitClone,
-    doctor: createDoctorProbes(options.dataDir, serviceDataDir),
-    service: createService(request, serviceDataDir),
+    doctor: createDoctorProbes(options.dataDir, instanceDataDir, units),
+    service: createService(request, instanceDataDir, units),
   });
   // Output to a pipe is asynchronous; exiting now could cut it off.
   await Promise.all([process.stdout, process.stderr].map((stream) => new Promise<void>((resolve) => stream.write("", () => resolve()))));
