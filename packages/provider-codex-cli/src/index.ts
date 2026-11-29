@@ -1413,6 +1413,7 @@ export class CodexAppServerSession {
   private threadId: string | null = null;
   private resumedThread = false;
   private turnId: string | null = null;
+  private readonly completedTurnIds = new Set<string>();
   private usage: RunTokenUsage = { inputTokens: 0, outputTokens: 0 };
   private assistantText = "";
   private stopped = false;
@@ -2018,7 +2019,11 @@ export class CodexAppServerSession {
 
   private handleTurnCompleted(params: Record<string, unknown> | undefined): void {
     const turn = asRecord(params?.turn);
-    if (this.turnId && asString(turn?.id) && turn?.id !== this.turnId) return;
+    const turnId = asString(turn?.id);
+    // A new turn can complete before turn/start responds. Reject known old IDs
+    // even in that startup window, without dropping the new turn's completion.
+    if (turnId && (this.completedTurnIds.has(turnId) || (this.turnId && turnId !== this.turnId))) return;
+    if (turnId) this.completedTurnIds.add(turnId);
     // Also recover questions when only the terminal turn snapshot was delivered.
     for (const item of asArray(turn?.items) ?? []) {
       const record = asRecord(item);

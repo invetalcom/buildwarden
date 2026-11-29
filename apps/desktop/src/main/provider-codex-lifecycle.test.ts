@@ -13,6 +13,7 @@ afterEach(() => { for (const session of sessions.splice(0)) session.stop(); vi.u
 async function createSession(options: {
   hang?: string;
   failStart?: boolean;
+  holdContinuationStart?: boolean;
   readResponse?: Record<string, unknown>;
   requestUserInput?: (request: RunUserInputRequest) => Promise<RunUserInputAnswers>;
 } = {}) {
@@ -29,9 +30,11 @@ async function createSession(options: {
     methods.push(request.method);
     requests.push(request);
     if (request.method === options.hang) return;
+    const turnCount = methods.filter((method) => method === "turn/start").length;
+    if (options.holdContinuationStart && request.method === "turn/start" && turnCount > 1) return;
     const response = request.method === "thread/read" && options.readResponse ? options.readResponse : options.failStart && request.method === "turn/start"
       ? { error: { message: "Cannot start turn" } }
-      : { result: { thread: { id: "thread" }, turn: { id: methods.filter((method) => method === "turn/start").length > 1 ? "turn-2" : "turn" } } };
+      : { result: { thread: { id: "thread" }, turn: { id: turnCount > 1 ? `turn-${turnCount}` : "turn" } } };
     stdout.write(`${JSON.stringify({ id: request.id, ...response })}\n`);
   });
   const session = new CodexAppServerSession(child, "thread", "C:\\repo", undefined, options.requestUserInput, vi.fn());
@@ -50,6 +53,31 @@ const asyncQuestionItem = {
 };
 
 describe("Codex asynchronous questions", () => {
+  it.each([false, true])("ignores an earlier turn while starting, and accepts a new completion before its start response: %s", async (completeBeforeResponse) => {
+    const { start, complete, notify, stdout, requests } = await createSession({ holdContinuationStart: true });
+    const first = start();
+    await vi.advanceTimersByTimeAsync(0);
+    complete();
+    await first;
+    const finished = vi.fn();
+    const second = start().then(finished);
+    void second.catch(() => {});
+    await vi.advanceTimersByTimeAsync(0);
+    complete(); // A duplicate for the previous turn, while turnId is still unknown.
+    notify("item/completed", { threadId: "thread", item: { type: "agentMessage", id: "new-result", phase: "final_answer", text: "New turn result" } });
+    const completeSecond = () => notify("turn/completed", { threadId: "thread", turn: { id: "turn-2", status: "completed" } });
+    if (completeBeforeResponse) completeSecond();
+    const startRequest = requests.filter((request) => request.method === "turn/start").at(-1);
+    stdout.write(`${JSON.stringify({ id: startRequest?.id, result: { turn: { id: "turn-2" } } })}\n`);
+    await vi.advanceTimersByTimeAsync(0);
+    if (!completeBeforeResponse) {
+      expect(finished).not.toHaveBeenCalled();
+      completeSecond();
+    }
+    await second;
+    expect(finished).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ summary: "New turn result" }));
+  });
+
   it("keeps the synchronous requestUserInput RPC working without starting another turn", async () => {
     const requestUserInput = vi.fn(async () => ({ format: "Markdown" }));
     const { start, stdout, child, complete, methods } = await createSession({ requestUserInput });
