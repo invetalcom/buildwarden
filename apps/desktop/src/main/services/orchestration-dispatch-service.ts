@@ -176,31 +176,37 @@ export class OrchestrationDispatchService extends AppService<
     // A stop during the write above already marked the child cancelled.
     if (startAttempt.cancelled) throw new RunStartCancelledError();
     child = this.db.updateRunStatus(child.id, "preparing");
-    await this.services.runLifecycle.captureFolderBaselineSnapshotOrFail(child, project, startAttempt);
-    await this.services.turnState.capturePromptRestorePoint(child.id, "initial", startAttempt);
+    try {
+      await this.services.runLifecycle.captureFolderBaselineSnapshotOrFail(child, project, startAttempt);
+      await this.services.turnState.capturePromptRestorePoint(child.id, "initial", startAttempt);
 
-    const role = this.db.getOrchestration(task.orchestrationId).teamSnapshot.roles.find(
-      (entry) => entry.id === task.roleId,
-    );
-    const prompt = buildDelegatedTaskPrompt({
-      roleName: role?.name ?? task.roleId, roleDescription: role?.description, intent: task.intent, task: task.prompt, goalText: coordinator.goalText,
-      mayDelegate: Boolean(child.delegationEnabled),
-    });
-    this.services.skills.skillService.inheritSelection("run", child.id, coordinator.id);
-    const worker = await this.services.runWorkerHost.startWorker(
-      child,
-      provider,
-      model,
-      apiKey ?? "",
-      await this.services.settings.resolveNetworkProxyRuntimeConfig(),
-      {
-        promptOverride: prompt,
-        providerOptions: childExecutionOptions,
-        yoloMode: inheritedFullAccess,
-        startAttempt,
-      },
-    );
-    this.services.activeWorkers.runWorkers.set(child.id, { worker, cancelled: false, providerType: provider.providerType });
+      const role = this.db.getOrchestration(task.orchestrationId).teamSnapshot.roles.find(
+        (entry) => entry.id === task.roleId,
+      );
+      const prompt = buildDelegatedTaskPrompt({
+        roleName: role?.name ?? task.roleId, roleDescription: role?.description, intent: task.intent, task: task.prompt, goalText: coordinator.goalText,
+        mayDelegate: Boolean(child.delegationEnabled),
+      });
+      this.services.skills.skillService.inheritSelection("run", child.id, coordinator.id);
+      const worker = await this.services.runWorkerHost.startWorker(
+        child,
+        provider,
+        model,
+        apiKey ?? "",
+        await this.services.settings.resolveNetworkProxyRuntimeConfig(),
+        {
+          promptOverride: prompt,
+          providerOptions: childExecutionOptions,
+          yoloMode: inheritedFullAccess,
+          startAttempt,
+        },
+      );
+      this.services.activeWorkers.runWorkers.set(child.id, { worker, cancelled: false, providerType: provider.providerType });
+    } catch (error) {
+      // A stop during preparation wins over an error that preparation raised afterwards.
+      if (startAttempt.cancelled) throw new RunStartCancelledError();
+      throw error;
+    }
     this.db.updateOrchestrationTask(task.id, {
       status: "running",
       startedAt: new Date().toISOString(),

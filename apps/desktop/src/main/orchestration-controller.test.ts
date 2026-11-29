@@ -267,6 +267,31 @@ describe("stopping a child that is still starting", () => {
     expect(db.getRun(child.id).status).toBe("cancelled");
     expect(internals.runWorkers.has(child.id)).toBe(false);
   });
+
+  it("cancels the task of a child stopped during preparation that then fails", async () => {
+    const { db, controller, orchestration, internals, addTask } = await fixture();
+    const coordinator = db.getRun(orchestration.coordinatorRunId);
+    Object.assign(internals, {
+      prepareContinuationWorkspace: vi.fn(async () => ({ workspaceType: "copy", workspaceVcs: "folder", branchName: "copy", worktreePath: coordinator.worktreePath })),
+    });
+    const settings = serviceOf(controller, "settings");
+    let failProxy!: () => void;
+    vi.spyOn(settings, "resolveNetworkProxyRuntimeConfig")
+      .mockImplementationOnce(() => new Promise((_resolve, reject) => { failProxy = () => reject(new Error("proxy unavailable")); }));
+    const task = addTask("child", "pending");
+    db.updateOrchestration(orchestration.id, { status: "active" });
+    const dispatching = serviceOf(controller, "orchestrationDispatch").dispatchOrchestrationTasks(orchestration.id);
+    await vi.waitFor(() => expect(failProxy).toBeTypeOf("function"));
+    const child = db.listRunsForProject(coordinator.projectId).find((run) => run.kind === "orchestration-task")!;
+
+    await controller.cancelRun(child.id);
+    failProxy();
+    await dispatching;
+
+    expect(db.getOrchestrationTask(task.id)).toMatchObject({ status: "cancelled" });
+    expect(db.listOrchestrationEvents(orchestration.id).map((event) => event.title)).not.toContain("Task could not start");
+    expect(db.getRun(child.id).status).toBe("cancelled");
+  });
 });
 
 describe("coordinator token budget coverage", () => {
