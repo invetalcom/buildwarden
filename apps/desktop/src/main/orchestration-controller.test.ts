@@ -1331,6 +1331,24 @@ describe("provider usage limits", () => {
     expect(db.getOrchestrationTask(task.id)).toMatchObject({ status: "running", deferredUntil: null, attentionReason: null });
   });
 
+  it("cancels a deferred child's task when the child is stopped before its turn starts", async () => {
+    const { db, orchestration, internals, followUp, addChildTask } = await fixture();
+    const { child, task } = addChildTask("interrupted", "pending");
+    db.updateRunStatus(child.id, "failed", { errorMessage: "You have hit your usage limit." });
+    db.updateOrchestrationTask(task.id, { deferredUntil: new Date(Date.now() - 1_000).toISOString() });
+    // The user stops the child while its resumed turn is prepared; the follow-up returns the cancelled run.
+    followUp.mockImplementationOnce(async () => {
+      db.updateRunStatus(child.id, "cancelled", { errorMessage: "Run cancelled by user." });
+      return undefined;
+    });
+
+    await internals.dispatchDueDeferredOrchestrationTasks();
+
+    expect(followUp).toHaveBeenCalledOnce();
+    expect(db.getOrchestrationTask(task.id)).toMatchObject({ status: "cancelled", deferredUntil: null });
+    expect(db.listOrchestrationEvents(orchestration.id).map((event) => event.type)).not.toContain("task-started");
+  });
+
   it("starts deferred tasks while automations still wait for the startup review", async () => {
     const { db, controller, internals } = await fixture();
     const dispatchDeferred = vi.fn(async () => undefined);

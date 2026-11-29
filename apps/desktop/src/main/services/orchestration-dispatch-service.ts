@@ -24,6 +24,7 @@ import {
   resolveOrchestrationChildFullAccess,
   resolveProviderExecutionOptions,
 } from "./run-execution-settings";
+import { RunStartCancelledError } from "./run-start-cancelled";
 
 /** Longer waits and repeated limits go to the coordinator instead of holding the wave. */
 const ORCHESTRATION_MAX_DEFER_MS = 8 * 24 * 60 * 60 * 1_000;
@@ -300,6 +301,10 @@ export class OrchestrationDispatchService extends AppService<
           content: `Started ${role.name} with model ${this.db.getModel(task.modelId).displayName}.`,
         });
       } catch (error) {
+        if (error instanceof RunStartCancelledError) {
+          this.settleStoppedChildStart(this.db.getOrchestrationTask(task.id));
+          continue;
+        }
         const message = error instanceof Error ? error.message : String(error);
         this.db.updateOrchestrationTask(task.id, {
           status: "blocked",
@@ -372,6 +377,15 @@ export class OrchestrationDispatchService extends AppService<
     return this.deferOrchestrationTask(task, limit);
   }
 
+  /** A child the user stopped before its worker started ends its task like a stopped running child. */
+  settleStoppedChildStart(task: OrchestrationTaskRecord): void {
+    this.db.updateOrchestrationTask(task.id, { status: "cancelled", deferredUntil: null, attentionReason: null, finishedAt: new Date().toISOString() });
+    this.db.appendOrchestrationEvent({
+      orchestrationId: task.orchestrationId, taskId: task.id, type: "attention",
+      title: "Child stopped", content: "The child run was stopped before it started.",
+    });
+  }
+
   private async continueDeferredOrchestrationChild(task: OrchestrationTaskRecord): Promise<void> {
     const child = this.db.getRun(task.childRunId ?? "");
     const settings = latestRunExecutionSettings(this.db.getRunSteps(child.id));
@@ -382,6 +396,8 @@ export class OrchestrationDispatchService extends AppService<
       { orchestrationTaskId: task.id, orchestrationResume: true },
       { background: true },
     );
+    // A stopped start returns the cancelled run instead of throwing.
+    if (this.db.getRun(child.id).status === "cancelled" && !this.services.activeWorkers.runWorkers.has(child.id)) throw new RunStartCancelledError();
     this.db.updateOrchestrationTask(task.id, {
       status: "running",
       attentionReason: null,

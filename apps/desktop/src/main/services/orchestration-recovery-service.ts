@@ -13,6 +13,7 @@ import { latestUserTurnUsedFullAccess, resolveOrchestrationChildFullAccess } fro
 
 /** Reconciles orchestrations after a restart and deletes them completely. */
 export class OrchestrationRecoveryService extends AppService<
+  | "activeWorkers"
   | "chats"
   | "orchestration"
   | "orchestrationCoordinator"
@@ -367,6 +368,10 @@ export class OrchestrationRecoveryService extends AppService<
             await this.services.orchestrationDispatch.restartOrchestrationChildFromBeginning(orchestration, task, child, provider, model);
           } else {
             throw new Error("The provider cursor or checkpoint is unavailable for an interrupted child with existing activity.");
+          }
+          if (this.db.getRun(child.id).status === "cancelled" && !this.services.activeWorkers.runWorkers.has(child.id)) {
+            this.services.orchestrationDispatch.settleStoppedChildStart(task);
+            return;
           }
           this.db.updateOrchestrationTask(task.id, {
             status: "running",
