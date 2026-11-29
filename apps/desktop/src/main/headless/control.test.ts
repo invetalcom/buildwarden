@@ -9,9 +9,9 @@ import {
   type RemoteAccessSession,
   type RemoteAccessStatus,
 } from "@buildwarden/shared";
-import { createHostControlClient } from "./control-client";
+import { createHostControlClient, HostTimeoutError } from "./control-client";
 import { createHostControlHandlers, type HostControlDependencies } from "./control-handlers";
-import { controlSocketPath, HostNotRunningError, MAX_CONTROL_MESSAGE_BYTES } from "./control-protocol";
+import { controlSocketPath, HostNotRunningError, MAX_CONTROL_MESSAGE_BYTES, type HostControlHandlers } from "./control-protocol";
 import { HostControlServer } from "./control-server";
 
 const tailscale: RemoteAccessStatus["tailscale"] = {
@@ -137,6 +137,22 @@ describe("host control socket", () => {
 
   it("reports a host that is not running", async () => {
     await expect(createHostControlClient(controlSocketPath(dataDir))("status")).rejects.toThrow(HostNotRunningError);
+  });
+
+  it("gives up on a quick request the host never answers, but waits for slow ones", async () => {
+    const socketPath = controlSocketPath(dataDir);
+    const handlers = {
+      status: () => new Promise(() => undefined),
+      backupCreate: async () => {
+        await new Promise((done) => setTimeout(done, 150));
+        return { filePath: "/b" };
+      },
+    } as unknown as HostControlHandlers;
+    server = new HostControlServer({ socketPath, handlers, onError: (error) => { throw error; } });
+    await server.start();
+    const request = createHostControlClient(socketPath, { quickTimeoutMs: 50 });
+    await expect(request("status")).rejects.toThrow(HostTimeoutError);
+    expect(await request("backupCreate", { filePath: "/b", password: "p" })).toEqual({ filePath: "/b" });
   });
 
   it("survives malformed and abandoned connections", async () => {

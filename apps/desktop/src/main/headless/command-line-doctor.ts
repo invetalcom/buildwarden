@@ -41,7 +41,8 @@ export const runDoctor: Command = async (args, io) => {
   } catch (error) {
     checks.push({
       level: "fail", name: "Host",
-      detail: error instanceof HostNotRunningError ? "not running; start it with: buildwarden serve" : String(error),
+      detail: error instanceof HostNotRunningError ? "not running; start it with: buildwarden serve"
+        : error instanceof Error ? error.message : String(error),
     });
   }
 
@@ -49,15 +50,28 @@ export const runDoctor: Command = async (args, io) => {
   checks.push(git ? { level: "ok", name: "Git", detail: git } : { level: "fail", name: "Git", detail: "not installed" });
 
   if (running) {
-    const [clis, providers, models] = [
-      await io.request("detectProviders"), await io.request("listProviders"), await io.request("listModels"),
+    const [clis, executables, providers, models] = [
+      await io.request("detectProviders"), await io.request("providerExecutables"),
+      await io.request("listProviders"), await io.request("listModels"),
     ];
-    // The host's PATH decides, not the one of this terminal.
-    checks.push(...clis.map((cli): Check => {
-      if (cli.path) return { level: "ok", name: cli.label, detail: cli.path };
-      const used = providers.some((provider) => provider.type === cli.type);
-      return { level: used ? "fail" : "ok", name: cli.label, detail: used ? "not found on the host's PATH, but a provider uses it" : "not found, not used" };
+    // What runs start decides: a provider's own binary, else the command on the host's PATH, not this terminal's.
+    checks.push(...executables.map((executable): Check => {
+      const name = executable.provider;
+      if (executable.path) return { level: "ok", name, detail: executable.path };
+      if (executable.projects?.length) {
+        return {
+          level: "warn", name,
+          detail: `${executable.command} is not on the host's PATH; only runs that use the node_modules of ${executable.projects.join(", ")} find it, `
+            + "not worktrees with dependencies of their own",
+        };
+      }
+      return {
+        level: "fail", name,
+        detail: /[\\/]/.test(executable.command) ? `${executable.command} is missing or not executable` : `${executable.command} is not on the host's PATH`,
+      };
     }));
+    checks.push(...clis.filter((cli) => !executables.some((executable) => executable.type === cli.type))
+      .map((cli): Check => ({ level: "ok", name: cli.label, detail: cli.path ? `${cli.path}, not used` : "not found, not used" })));
     checks.push(models.length > 0
       ? { level: "ok", name: "Models", detail: `${String(models.length)} from ${count(providers.length, "provider")}` }
       : { level: "warn", name: "Models", detail: "none; see: buildwarden provider add, buildwarden model add" });

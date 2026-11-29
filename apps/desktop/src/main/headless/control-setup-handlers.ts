@@ -1,5 +1,6 @@
 import { realpathSync } from "node:fs";
 import { statfs } from "node:fs/promises";
+import { join } from "node:path";
 import {
   APP_SETTING_KEYS,
   connectionKindForProviderType,
@@ -28,6 +29,8 @@ import {
 } from "@buildwarden/shared";
 import type { BuildWardenDatabase } from "@buildwarden/db";
 import type { AppController } from "../app-controller";
+import { locateProviderCliCommand, providerCliCommand } from "../provider-executables";
+import { parseProviderConfigJson } from "../services/provider-model-support";
 import { requireAbsolutePath, requireText } from "./control-input";
 import {
   type HostAutomation,
@@ -56,7 +59,7 @@ export interface HostSetupDependencies {
 }
 
 type SetupMethod =
-  | "listProviders" | "findProvider" | "detectProviders" | "addProvider" | "setProviderKey" | "checkProvider" | "removeProvider"
+  | "listProviders" | "findProvider" | "detectProviders" | "providerExecutables" | "addProvider" | "setProviderKey" | "checkProvider" | "removeProvider"
   | "listModels" | "availableModels" | "addModel" | "modelImpact" | "removeModel"
   | "listProjects" | "addProject" | "projectImpact" | "removeProject" | "projectToken" | "setProjectToken" | "removeProjectToken"
   | "providerClis" | "checkProviderClis" | "updateProviderCli" | "enableProviderCliUpdates"
@@ -213,6 +216,19 @@ export const createHostSetupHandlers = (deps: HostSetupDependencies): Pick<HostC
         const found = await detectInstallation(type);
         return { type, label, path: found.binaryPath, ...(found.message ? { message: found.message } : {}) };
       })),
+    // Looked up afresh, unlike detectProviders, whose results the app keeps while it runs.
+    providerExecutables: async () => db.listProviderAccounts().flatMap((provider) => {
+      const command = providerCliCommand(provider.providerType, parseProviderConfigJson(provider.configJson));
+      if (command === null) return [];
+      const path = locateProviderCliCommand(command);
+      const entry = { provider: provider.label, type: provider.providerType, command, path };
+      // Codex runs put the run folder's node_modules/.bin first on PATH, so a project may bring its own.
+      if (path !== null || provider.providerType !== "codex-cli" || /[\\/]/.test(command)) return [entry];
+      const projects = db.listProjects()
+        .filter((project) => locateProviderCliCommand(command, { env: { PATH: join(project.repoPath, "node_modules", ".bin") } }) !== null)
+        .map((project) => project.name);
+      return [projects.length > 0 ? { ...entry, projects } : entry];
+    }),
     addProvider: async (input) => {
       const type = input?.providerType;
       if (!isProviderType(type)) throw new Error("Unknown provider type.");

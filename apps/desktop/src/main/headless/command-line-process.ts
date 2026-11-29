@@ -1,5 +1,5 @@
 import { execFile, spawn } from "node:child_process";
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { statfs } from "node:fs/promises";
 import { userInfo } from "node:os";
 import { dirname, resolve as resolvePath } from "node:path";
@@ -10,10 +10,19 @@ import { controlSocketPath, type HostControlRequest } from "./control-protocol";
 import { runCommandLine } from "./command-line";
 import type { DoctorProbes } from "./command-line-doctor";
 import type { CommandLineIo } from "./command-line-shared";
-import { HOST_CHILD_ENV, passThroughSwitches, serveArgs, type ServeOptions } from "./launch";
+import { DATA_DIR_SWITCH, HOST_CHILD_ENV, namesDataDir, passThroughSwitches, serveArgs, type ServeOptions } from "./launch";
 import { promptLine } from "./prompt-line";
 import { waitForService } from "./service-start";
-import { buildSystemdUnit, SYSTEMD_UNIT_NAME, systemdUserUnitPath } from "./systemd-unit";
+import {
+  buildSystemdUnit,
+  findInstalledUnits,
+  serviceDataDir,
+  systemdUnitName,
+  systemdUserUnitPath,
+  unitConflict,
+  type ReadUnit,
+  type UnitContext,
+} from "./systemd-unit";
 
 const execFileAsync = promisify(execFile);
 
@@ -63,7 +72,17 @@ const systemctl = async (...args: string[]): Promise<void> => {
   }
 };
 
-const serviceUnit = (options: ServeOptions): string => {
+/** The unit files of this user's services. */
+const readUnit: ReadUnit = (unitName) => {
+  try {
+    return readFileSync(systemdUserUnitPath(unitName), "utf8");
+  } catch {
+    return null;
+  }
+};
+
+/** `dataDir` is null for the default data directory. */
+const serviceUnit = (options: ServeOptions, dataDir: string | null): string => {
   requireSystemd();
   // An AppImage runs from a temporary mount; the service must start the file itself.
   const executable = process.env.APPIMAGE || process.execPath;
@@ -72,7 +91,9 @@ const serviceUnit = (options: ServeOptions): string => {
   return buildSystemdUnit({
     command: [
       executable,
-      ...passThroughSwitches(process.argv),
+      // The service starts in the home directory, so the switch as typed could name another folder.
+      ...passThroughSwitches(process.argv).filter((arg) => !arg.startsWith(DATA_DIR_SWITCH)),
+      ...(dataDir === null ? [] : [`${DATA_DIR_SWITCH}${dataDir}`]),
       ...appPath,
       ...serveArgs(options),
     ],
@@ -86,34 +107,47 @@ const serviceUnit = (options: ServeOptions): string => {
 };
 
 /** Not the main process or control group: a launcher may wrap the host, and Chromium moves it to a scope of its own. */
-const serviceInvocationId = async (): Promise<string> =>
-  (await execFileAsync("systemctl", ["--user", "show", "--property=InvocationID", "--value", SYSTEMD_UNIT_NAME])).stdout.trim();
+const serviceInvocationId = async (unitName: string): Promise<string> =>
+  (await execFileAsync("systemctl", ["--user", "show", "--property=InvocationID", "--value", unitName])).stdout.trim();
 
-const createService = (request: HostControlRequest): CommandLineIo["service"] => ({
-  print: serviceUnit,
+const removeUnit = async (unitName: string): Promise<void> => {
+  await systemctl("disable", "--now", unitName);
+  rmSync(systemdUserUnitPath(unitName), { force: true });
+};
+
+const createService = (request: HostControlRequest, dataDir: string | null, units: UnitContext): CommandLineIo["service"] => ({
+  print: (options) => serviceUnit(options, dataDir),
   install: async (options) => {
-    const unit = serviceUnit(options);
-    const path = systemdUserUnitPath();
+    const unit = serviceUnit(options, dataDir);
+    const conflict = unitConflict(dataDir, readUnit, units);
+    if (conflict) throw new Error(conflict);
+    const name = systemdUnitName(dataDir);
+    const path = systemdUserUnitPath(name);
+    // Older installs ran every data directory under the default unit; this one takes over, also on a retry
+    // after a move that stopped once the own unit was written.
+    const previous = findInstalledUnits(dataDir, readUnit, units).filter((installed) => installed !== name);
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, unit, "utf8");
+    for (const installed of previous) await removeUnit(installed);
     await systemctl("daemon-reload");
-    await systemctl("enable", SYSTEMD_UNIT_NAME);
-    await systemctl("restart", SYSTEMD_UNIT_NAME);
-    if (!await waitForService(request, serviceInvocationId)) {
-      throw new Error(`Installed ${path}, but the host did not start. See: journalctl --user -u ${SYSTEMD_UNIT_NAME}`);
+    await systemctl("enable", name);
+    await systemctl("restart", name);
+    if (!await waitForService(request, () => serviceInvocationId(name))) {
+      throw new Error(`Installed ${path}, but the host did not start. See: journalctl --user -u ${name}`);
     }
     return [
       `Installed and started ${path}`,
       `To keep it running after you log out: sudo loginctl enable-linger ${userInfo().username}`,
-      `Logs: journalctl --user -u ${SYSTEMD_UNIT_NAME} -f`,
+      `Logs: journalctl --user -u ${name} -f`,
     ].join("\n");
   },
   uninstall: async () => {
     requireSystemd();
-    await systemctl("disable", "--now", SYSTEMD_UNIT_NAME);
-    rmSync(systemdUserUnitPath(), { force: true });
+    const names = findInstalledUnits(dataDir, readUnit, units);
+    if (names.length === 0) return "No BuildWarden service is installed for this data directory.";
+    for (const name of names) await removeUnit(name);
     await systemctl("daemon-reload");
-    return "Removed the BuildWarden service. Its data was kept.";
+    return `Removed ${names.join(" and ")}. Its data was kept.`;
   },
 });
 
@@ -124,7 +158,7 @@ const gitClone = (url: string, folder: string): Promise<void> => new Promise((re
   git.once("exit", (code) => code === 0 ? resolve() : reject(new Error("The repository could not be cloned.")));
 });
 
-const createDoctorProbes = (dataDir: string): DoctorProbes => ({
+const createDoctorProbes = (dataDir: string, serviceDataDir: string | null, units: UnitContext): DoctorProbes => ({
   toolVersion: async (file, args) => {
     try {
       return (await execFileAsync(file, args, { timeout: 10_000 })).stdout.split("\n", 1)[0].trim();
@@ -141,7 +175,7 @@ const createDoctorProbes = (dataDir: string): DoctorProbes => ({
     }
   },
   serviceLingers: async () => {
-    if (process.platform !== "linux" || !existsSync(systemdUserUnitPath())) return null;
+    if (process.platform !== "linux" || findInstalledUnits(serviceDataDir, readUnit, units).length === 0) return null;
     try {
       const { stdout } = await execFileAsync("loginctl", ["show-user", userInfo().username, "--property=Linger"]);
       return stdout.trim() === "Linger=yes";
@@ -159,7 +193,10 @@ const write = (stream: NodeJS.WriteStream, text: string): void => {
 };
 
 /** Runs a command in this process. Electron has not opened a window or the database at this point. */
-export const runCommandLineProcess = async (args: readonly string[], options: { dataDir: string; version: string }): Promise<number> => {
+export const runCommandLineProcess = async (
+  args: readonly string[],
+  options: { dataDir: string; defaultDataDir: string; version: string },
+): Promise<number> => {
   if (process.platform === "win32") {
     write(process.stderr, "BuildWarden's terminal commands are available on Linux and macOS.");
     return 1;
@@ -169,6 +206,9 @@ export const runCommandLineProcess = async (args: readonly string[], options: { 
     return 1;
   }
   const request = createHostControlClient(controlSocketPath(options.dataDir));
+  const units: UnitContext = { defaultDataDir: options.defaultDataDir };
+  // Electron reports a data directory given with the switch as `userData`.
+  const instanceDataDir = serviceDataDir(namesDataDir(process.argv) ? options.dataDir : null, units);
   const code = await runCommandLine(args, {
     out: (text) => write(process.stdout, text),
     error: (text) => write(process.stderr, text),
@@ -184,8 +224,8 @@ export const runCommandLineProcess = async (args: readonly string[], options: { 
       return qrcode.toString(text, { type: "utf8", margin: 1 });
     },
     gitClone,
-    doctor: createDoctorProbes(options.dataDir),
-    service: createService(request),
+    doctor: createDoctorProbes(options.dataDir, instanceDataDir, units),
+    service: createService(request, instanceDataDir, units),
   });
   // Output to a pipe is asynchronous; exiting now could cut it off.
   await Promise.all([process.stdout, process.stderr].map((stream) => new Promise<void>((resolve) => stream.write("", () => resolve()))));
