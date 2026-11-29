@@ -53,6 +53,21 @@ const asyncQuestionItem = {
 };
 
 describe("Codex asynchronous questions", () => {
+  it("rejects an interrupted native turn without presenting or continuing its questions", async () => {
+    const requestUserInput = vi.fn(async () => ({ question_1: "First" }));
+    const { start, notify, methods } = await createSession({ requestUserInput });
+    const rejected = vi.fn();
+    const turn = start().catch(rejected);
+    await vi.advanceTimersByTimeAsync(0);
+    notify("item/completed", { threadId: "thread", item: asyncQuestionItem });
+    notify("turn/completed", { threadId: "thread", turn: { id: "turn", status: "interrupted", items: [asyncQuestionItem] } });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(requestUserInput).not.toHaveBeenCalled();
+    expect(methods.filter((method) => method === "turn/start")).toHaveLength(1);
+    await turn;
+    expect(rejected).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ message: "Codex turn was interrupted." }));
+  });
+
   it("ignores answered question items repeated in later turns while accepting distinct new questions", async () => {
     const requestUserInput = vi.fn(async () => ({ question_1: "First" }));
     const { start, notify, complete, methods } = await createSession({ requestUserInput });

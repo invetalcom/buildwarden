@@ -2044,7 +2044,10 @@ export class CodexAppServerSession {
     const pendingTurn = this.pending.get("__turn_complete__");
     if (!pendingTurn) return;
     clearTimeout(pendingTurn.timeout);
-    if ((asString(turn?.status) ?? "").toLowerCase() === "failed") {
+    const status = (asString(turn?.status) ?? "").toLowerCase();
+    if (status === "interrupted") {
+      pendingTurn.reject(new Error("Codex turn was interrupted."));
+    } else if (status === "failed") {
       pendingTurn.reject(new Error(errorMessage || "Codex turn failed."));
     } else {
       pendingTurn.resolve(null);
