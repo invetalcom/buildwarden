@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -362,6 +362,29 @@ describe("ProjectLoopRunner", () => {
     await waitFor(() => db.getProjectLoop(loop.id).status === "completed");
     expect(existsSync(join(workspace, ".buildwarden", "ui-review"))).toBe(false);
     expect(readFileSync(join(workspace, ".buildwarden", "project-notes.md"), "utf8")).toBe("keep\n");
+  });
+
+  it("removes nothing through a .buildwarden link that leads outside the workspace", async () => {
+    const outside = mkdtempSync(join(tempRoot, "outside-"));
+    mkdirSync(join(outside, "ui-review"));
+    writeFileSync(join(outside, "ui-review", "manifest.json"), JSON.stringify({ pages: [] }));
+    let workspace = "";
+    worktreeSetup = (worktreePath) => {
+      workspace = worktreePath;
+      symlinkSync(outside, join(worktreePath, ".buildwarden"), process.platform === "win32" ? "junction" : "dir");
+    };
+    const loop = await runner.startLoop({
+      projectId: project.id,
+      name: "Linked folder loop",
+      prompt: "Change the dashboard",
+      runnerModelId: model.id,
+      mergePolicy: "auto-merge",
+      uiChangePolicy: "auto",
+    });
+
+    await waitFor(() => db.getProjectLoop(loop.id).status === "completed");
+    expect(existsSync(join(outside, "ui-review", "manifest.json"))).toBe(true);
+    expect(lstatSync(join(workspace, ".buildwarden")).isSymbolicLink()).toBe(true);
   });
 
   it("drops the .buildwarden folder once its UI review folder was all it held", async () => {
