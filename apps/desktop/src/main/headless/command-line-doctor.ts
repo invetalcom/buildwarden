@@ -59,7 +59,11 @@ export const runDoctor: Command = async (args, io) => {
       const name = executable.provider;
       if (executable.path) return { level: "ok", name, detail: executable.path };
       if (executable.projects?.length) {
-        return { level: "warn", name, detail: `${executable.command} is not on the host's PATH; only runs in ${executable.projects.join(", ")} find it in node_modules/.bin` };
+        return {
+          level: "warn", name,
+          detail: `${executable.command} is not on the host's PATH; only runs that use the node_modules of ${executable.projects.join(", ")} find it, `
+            + "not worktrees with dependencies of their own",
+        };
       }
       return {
         level: "fail", name,

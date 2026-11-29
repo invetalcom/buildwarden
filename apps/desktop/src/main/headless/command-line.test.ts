@@ -328,6 +328,6 @@ describe("doctor", () => {
     const local = [{ provider: "Work", type: "codex-cli", command: "codex", path: null, projects: ["app"] }];
     const result = await run(["doctor"], { status, detectProviders: clis, providerExecutables: local, listProviders: [], listModels: [] });
     expect(result.code).toBe(0);
-    expect(result.out).toContain("only runs in app find it in node_modules/.bin");
+    expect(result.out).toContain("only runs that use the node_modules of app find it, not worktrees with dependencies of their own");
   });
 });
