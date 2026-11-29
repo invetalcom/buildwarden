@@ -116,10 +116,9 @@ const mdComponents = (
       }
       const lower = href.trim().toLowerCase();
       if (!isExternalRunWorkspaceHref(lower)) {
-        if (onOpenWorkspaceFile && parseRunWorkspaceFileReference(href)) {
-          e.preventDefault();
-          onOpenWorkspaceFile(href);
-        }
+        // A relative link has no page to open: following it would load the app's own address in a new window.
+        e.preventDefault();
+        if (onOpenWorkspaceFile && parseRunWorkspaceFileReference(href)) onOpenWorkspaceFile(href);
         return;
       }
       e.preventDefault();
