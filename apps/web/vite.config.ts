@@ -3,9 +3,9 @@ import { resolve } from "node:path";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { defineConfig } from "vite";
-import { shikiLanguageSubsetPlugin } from "../../packages/renderer/vite/shiki-language-subset";
+import { shikiLanguageSubsetPlugin } from "../../packages/renderer/vite/shiki-language-subset.ts";
 
-const desktopPackage = JSON.parse(readFileSync(resolve(__dirname, "../desktop/package.json"), "utf8")) as {
+const desktopPackage = JSON.parse(readFileSync(resolve(import.meta.dirname, "../desktop/package.json"), "utf8")) as {
   version: string;
   releaseDate?: string;
 };
@@ -16,7 +16,7 @@ export default defineConfig(({ mode }) => {
     base: "/",
     plugins: [shikiLanguageSubsetPlugin(), react(), tailwindcss()],
     build: {
-      outDir: webMode === "embedded" ? resolve(__dirname, "../desktop/out/web") : resolve(__dirname, "dist"),
+      outDir: webMode === "embedded" ? resolve(import.meta.dirname, "../desktop/out/web") : resolve(import.meta.dirname, "dist"),
       emptyOutDir: true,
       reportCompressedSize: false,
     },
