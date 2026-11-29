@@ -63,9 +63,10 @@ describe("providers", () => {
     await handlers.addProvider({ ...codex, label: "Installed", options: { binary: installed } });
     await handlers.addProvider({ ...codex, label: "Gone", options: { binary: join(directory, "gone.cmd") } });
     await handlers.addProvider({ providerType: "ai-sdk", family: "xai", label: "xAI", apiKey: "sk", options: {} });
+    // Newest first, as everywhere providers are listed, also when both were added in one millisecond.
     expect(await handlers.providerExecutables(undefined)).toEqual([
-      { provider: "Installed", type: "codex-cli", command: installed, path: installed },
       { provider: "Gone", type: "codex-cli", command: join(directory, "gone.cmd"), path: null },
+      { provider: "Installed", type: "codex-cli", command: installed, path: installed },
     ]);
   });
 

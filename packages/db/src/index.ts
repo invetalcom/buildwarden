@@ -3540,7 +3540,8 @@ export class BuildWardenDatabase {
         created_at as createdAt,
         updated_at as updatedAt
       from provider_accounts
-      order by updated_at desc
+      -- Newest first; rowid orders rows written within the same millisecond the same way.
+      order by updated_at desc, rowid desc
       `,
     );
   }
@@ -3617,7 +3618,8 @@ export class BuildWardenDatabase {
         created_at as createdAt,
         updated_at as updatedAt
       from models
-      order by updated_at desc
+      -- Newest first; rowid orders rows written within the same millisecond the same way.
+      order by updated_at desc, rowid desc
       `,
     );
   }
