@@ -199,6 +199,7 @@ export const OrchestrationAgentsPanel = ({
   }, [buildwarden, coordinatorRunId, reload]);
 
   const selectedTask = detail?.tasks.find((task) => task.id === selectedTaskId) ?? null;
+  const selectedTaskIdRef = useLatestRef(selectedTaskId);
   const selectedChildRunId = selectedTask?.childRunId ?? null;
 
   useEffect(() => {
@@ -268,16 +269,41 @@ export const OrchestrationAgentsPanel = ({
 
   const loadPreview = async () => {
     if (!selectedTask) return;
+    const taskId = selectedTask.id;
     setBusyAction("preview");
     setError(null);
     try {
-      setPreview(await buildwarden.getOrchestrationAdoptionPreview(selectedTask.id));
+      const next = await buildwarden.getOrchestrationAdoptionPreview(taskId);
+      // Another task may have been selected while it loaded; its Adopt must not get this task's result.
+      if (selectedTaskIdRef.current === taskId) setPreview(next);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Could not prepare the adoption preview.");
     } finally {
       setBusyAction(null);
     }
   };
+
+  /** A proposal the parked coordinator resumes on only once the user adopts or rejects it. */
+  const awaitsDecision = (task: OrchestrationTaskRecord) => Boolean(detail && detail.pendingAdoptionTaskCount > 0 &&
+    task.adoptionStatus === "proposed" &&
+    (detail.orchestration.wakeTaskIds.length === 0 || detail.orchestration.wakeTaskIds.includes(task.id)));
+  const firstPendingAdoptionTask = detail?.tasks.find(awaitsDecision) ?? null;
+
+  // Such a proposal shows its Adopt and Reject buttons without another click. Other tasks wait for the
+  // Adoption preview button, because a preview diffs the child, baseline and coordinator workspaces.
+  const selectedProposalId = selectedTask && awaitsDecision(selectedTask) ? selectedTask.id : null;
+  useEffect(() => {
+    if (!selectedProposalId) return;
+    let disposed = false;
+    void buildwarden.getOrchestrationAdoptionPreview(selectedProposalId)
+      .then((next) => {
+        if (!disposed) setPreview((current) => current?.taskId === selectedProposalId ? current : next);
+      })
+      .catch(() => undefined);
+    return () => {
+      disposed = true;
+    };
+  }, [buildwarden, selectedProposalId]);
 
   const nativeSubagents = useMemo(() => nativeSubagentsFromRun(selectedRunDetail), [selectedRunDetail]);
   const taskOptions = useMemo(() => detail?.tasks.map((task) => {
@@ -328,6 +354,16 @@ export const OrchestrationAgentsPanel = ({
           <span className="text-[11px] tabular-nums text-[var(--ec-muted)]">
             {detail.activeTaskCount} running · {detail.queuedTaskCount} queued · {detail.attentionTaskCount} attention
           </span>
+          {firstPendingAdoptionTask ? (
+            <button
+              type="button"
+              className="text-[11px] font-medium text-[var(--ec-warning)] hover:underline"
+              title="The coordinator resumes once you adopt or reject these changes"
+              onClick={() => setSelectedTaskId(firstPendingAdoptionTask.id)}
+            >
+              {detail.pendingAdoptionTaskCount} change{detail.pendingAdoptionTaskCount === 1 ? "" : "s"} awaiting your decision
+            </button>
+          ) : null}
           <span className="text-[11px] tabular-nums text-[var(--ec-muted)]">
             {detail.tasks.length}/{detail.orchestration.teamSnapshot.maxTasksPerOrchestration} tasks · {tokenBudget ? `${formatCount.format(detail.budgetTokensUsed)}/${formatCount.format(tokenBudget)} budget` : `${formatCount.format(totalTokens)} tokens`}
           </span>

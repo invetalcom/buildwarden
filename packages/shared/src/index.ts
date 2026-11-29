@@ -2270,6 +2270,18 @@ export type OrchestrationTaskStatus =
 
 export type OrchestrationTaskIntent = "inspect" | "implement";
 export type OrchestrationWakeMode = "all-terminal" | "any-terminal" | "attention" | "adoption-decided";
+
+/** The timeline entry for a coordinator turn that ended while its orchestration waits under this wake mode. */
+export const orchestrationWaitStepText = (wakeMode: OrchestrationWakeMode | null | undefined): { title: string; content: string } =>
+  wakeMode === "adoption-decided"
+    ? {
+      title: "Waiting for your decision on proposed changes",
+      content: "The coordinator turn completed and is waiting for you to adopt or reject the proposed changes in the Agents panel.",
+    }
+    : {
+      title: "Waiting for subagents to complete",
+      content: "The coordinator turn completed and is waiting for delegated subagents.",
+    };
 /**
  * How a message reaches a child. `auto` steers a running turn when its provider can and
  * otherwise queues; `queue` waits for the child to stop; `steer` must reach the running turn;
@@ -2714,6 +2726,8 @@ export interface OrchestrationDetail {
   activeTaskCount: number;
   queuedTaskCount: number;
   attentionTaskCount: number;
+  /** Tasks whose proposed changes the coordinator is waiting for the user to adopt or reject. */
+  pendingAdoptionTaskCount: number;
   totalInputTokens: number;
   totalOutputTokens: number;
   /** What the token budget counts: the coordinator and every child, including running ones. */

@@ -567,6 +567,7 @@ const makeOrchestration = (): OrchestrationDetail => ({
       activeTaskCount: 0,
       queuedTaskCount: 0,
       attentionTaskCount: 0,
+      pendingAdoptionTaskCount: 0,
       totalInputTokens: 1200,
       totalOutputTokens: 400,
       budgetTokensUsed: 500,
@@ -651,6 +652,59 @@ describe("OrchestrationAgentsPanel", () => {
       await clickText(container, "Adoption preview");
       expect(container.textContent).toContain("older-host.ts");
       expect(container.textContent).not.toContain("Merges with coordinator edits");
+    } finally {
+      unmount();
+    }
+  });
+
+  it("shows the Adopt button of changes the coordinator is waiting on without another click", async () => {
+    const waiting = makeOrchestration();
+    waiting.orchestration.status = "waiting";
+    waiting.orchestration.wakeMode = "adoption-decided";
+    waiting.orchestration.wakeTaskIds = ["task-1"];
+    waiting.pendingAdoptionTaskCount = 1;
+    const getOrchestrationAdoptionPreview = vi.fn<DesktopApi["getOrchestrationAdoptionPreview"]>(async (taskId) => ({
+      taskId, resultId: "result-1", status: "proposed", diff: "", changedFiles: ["greeting.txt"], conflicts: [], autoMerged: [], unsupportedPaths: [],
+    }));
+    const { container, unmount } = await renderPanel(waiting, { getOrchestrationAdoptionPreview });
+    try {
+      expect(container.textContent).toContain("1 change awaiting your decision");
+      expect(getOrchestrationAdoptionPreview).toHaveBeenCalledWith("task-1");
+      expect(container.textContent).toContain("greeting.txt");
+      expect([...container.querySelectorAll("button")].some((button) => button.textContent?.trim() === "Adopt")).toBe(true);
+    } finally {
+      unmount();
+    }
+  });
+
+  it("does not show a manual preview that finishes after another task was selected", async () => {
+    const waiting = makeOrchestration();
+    waiting.tasks.push({ ...waiting.tasks[0]!, id: "task-2", childRunId: "child-2", title: "Second agent" });
+    waiting.orchestration.status = "waiting";
+    waiting.orchestration.wakeMode = "adoption-decided";
+    waiting.orchestration.wakeTaskIds = ["task-2"];
+    waiting.pendingAdoptionTaskCount = 1;
+    let finishFirst: () => void = () => undefined;
+    const getOrchestrationAdoptionPreview = vi.fn<DesktopApi["getOrchestrationAdoptionPreview"]>(async (taskId) => {
+      const preview = { taskId, resultId: `result-${taskId}`, status: "proposed" as const, diff: "", changedFiles: [`${taskId}-file.ts`], conflicts: [], autoMerged: [], unsupportedPaths: [] };
+      if (taskId === "task-1") await new Promise<void>((resolve) => { finishFirst = resolve; });
+      return preview;
+    });
+    const { container, unmount } = await renderPanel(waiting, { getOrchestrationAdoptionPreview });
+    try {
+      await clickText(container, "Adoption preview");
+      expect(getOrchestrationAdoptionPreview).toHaveBeenCalledWith("task-1");
+      await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Select agent"]')!.click());
+      const option = [...document.querySelectorAll<HTMLButtonElement>('[role="option"]')].find((entry) => entry.textContent?.includes("Second agent"))!;
+      await act(async () => option.click());
+      expect(container.textContent).toContain("task-2-file.ts");
+
+      await act(async () => {
+        finishFirst();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      expect(container.textContent).toContain("task-2-file.ts");
+      expect(container.textContent).not.toContain("task-1-file.ts");
     } finally {
       unmount();
     }

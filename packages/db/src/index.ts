@@ -6696,6 +6696,11 @@ export class BuildWardenDatabase {
       queuedTaskCount: tasks.filter((task) => task.status === "pending" || task.status === "queued").length,
       attentionTaskCount: tasks.filter((task) =>
         task.status === "waiting-input" || task.status === "interrupted" || task.status === "blocked").length,
+      // Counted only while the coordinator is parked on them; a proposal left behind by a finished run is not blocking.
+      pendingAdoptionTaskCount: orchestration.status === "waiting" && orchestration.wakeMode === "adoption-decided"
+        ? tasks.filter((task) => task.adoptionStatus === "proposed" &&
+          (orchestration.wakeTaskIds.length === 0 || orchestration.wakeTaskIds.includes(task.id))).length
+        : 0,
       totalInputTokens: tasks.reduce((sum, task) => sum + task.inputTokens, 0),
       totalOutputTokens: tasks.reduce((sum, task) => sum + task.outputTokens, 0),
       budgetTokensUsed: this.getOrchestrationTotalTokens(orchestration.id),

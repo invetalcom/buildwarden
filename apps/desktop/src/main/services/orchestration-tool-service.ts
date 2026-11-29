@@ -526,13 +526,12 @@ export class OrchestrationToolService extends AppService<
               throw new OrchestrationToolError("adoption_not_allowed", `The changes of task ${task.id} stay in its run on ${task.remote.hostLabel}; they cannot be adopted here.`);
             }
             const preview = await this.services.orchestrationAdoption.getOrchestrationAdoptionPreview(task.id);
-            this.db.updateOrchestrationTask(task.id, {
-              adoptionStatus: preview.conflicts.length || preview.unsupportedPaths.length ? "conflict" : "proposed",
-            });
+            const adoptionStatus = preview.conflicts.length || preview.unsupportedPaths.length ? "conflict" : "proposed";
+            this.db.updateOrchestrationTask(task.id, { adoptionStatus });
             this.db.upsertOrchestrationAdoption({
               orchestrationId: orchestration.id,
               taskId: task.id,
-              status: preview.conflicts.length || preview.unsupportedPaths.length ? "conflict" : "proposed",
+              status: adoptionStatus,
               manifest: { ...this.db.getOrchestrationAdoption(task.id)?.manifest,
                 changedFiles: preview.changedFiles, conflicts: preview.conflicts, unsupportedPaths: preview.unsupportedPaths },
             });
@@ -544,7 +543,8 @@ export class OrchestrationToolService extends AppService<
               content: `${preview.changedFiles.length} changed file${preview.changedFiles.length === 1 ? "" : "s"}.`,
             });
             this.services.orchestration.emitOrchestrationChanged(orchestration.id, task.id);
-            return preview;
+            // The preview was read before the proposal was recorded; report the status the task has now.
+            return { ...preview, status: adoptionStatus };
           }
           case "buildwarden_orchestration_finish":
             await this.services.orchestration.finishOrchestration(coordinatorRunId);
