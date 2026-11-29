@@ -30,6 +30,15 @@ describe("run workspace layout defaults", () => {
     expect(resolveRunWorkspacePanelVisibility(visibility, { platform: "web", embeddedTerminal: true, chatMutations: true }).processes).toBe(false);
   });
 
+  it("offers Browser and Notes to web clients that may drive the browser and change runs", () => {
+    const visibility = { ...DEFAULT_RUN_WORKSPACE_LAYOUT_PREFERENCE.visiblePanels, browser: true, notes: true };
+    const web = { platform: "web" as const, embeddedTerminal: true, chatMutations: true };
+    expect(resolveRunWorkspacePanelVisibility(visibility, { platform: "electron", embeddedTerminal: true, chatMutations: true })).toMatchObject({ browser: true, notes: true });
+    expect(resolveRunWorkspacePanelVisibility(visibility, { ...web, browserControl: true, runMutations: true })).toMatchObject({ browser: true, notes: true });
+    expect(resolveRunWorkspacePanelVisibility(visibility, { ...web, browserControl: false, runMutations: false })).toMatchObject({ browser: false, notes: false });
+    expect(resolveRunWorkspacePanelVisibility(visibility, web)).toMatchObject({ browser: false, notes: false });
+  });
+
   it("excludes unavailable panels and falls back to activity", () => {
     expect(resolveRunWorkspacePanelVisibility({
       activity: false,
