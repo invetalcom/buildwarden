@@ -31,6 +31,11 @@ const isPassThroughSwitch = (arg: string): boolean => PASS_THROUGH_SWITCHES.has(
 /** The Chromium switches of this launch, to repeat them when the host is started another way. */
 export const passThroughSwitches = (argv: readonly string[]): string[] => argv.slice(1).filter(isPassThroughSwitch);
 
+export const DATA_DIR_SWITCH = "--user-data-dir=";
+
+/** Whether this launch chose its data directory; without the switch it uses the default one. */
+export const namesDataDir = (argv: readonly string[]): boolean => argv.slice(1).some((arg) => arg.startsWith(DATA_DIR_SWITCH));
+
 const parsePort = (raw: string | undefined): number | null => {
   if (raw === undefined) return null;
   const port = Number(raw);

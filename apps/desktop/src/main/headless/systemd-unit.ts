@@ -1,14 +1,69 @@
+import { createHash } from "node:crypto";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { basename, join, resolve } from "node:path";
+import { DATA_DIR_SWITCH } from "./launch";
 
 /** The host exits with this status when it wants the service manager to start it again. */
 export const RESTART_EXIT_CODE = 75;
 /** Set by the generated unit, so the host leaves restarts to systemd instead of relaunching itself. */
 export const SUPERVISED_ENV = "BUILDWARDEN_SUPERVISED";
-export const SYSTEMD_UNIT_NAME = "buildwarden.service";
+/** The unit of the default data directory. Before units had names of their own, every data directory used it. */
+export const DEFAULT_SYSTEMD_UNIT_NAME = "buildwarden.service";
 
-export const systemdUserUnitPath = (env: NodeJS.ProcessEnv = process.env): string =>
-  join(env.XDG_CONFIG_HOME || join(homedir(), ".config"), "systemd", "user", SYSTEMD_UNIT_NAME);
+/**
+ * Each data directory runs its own host, so each one gets its own unit. `dataDir` is null for the
+ * default data directory, which keeps the plain name.
+ */
+export const systemdUnitName = (dataDir: string | null): string => {
+  if (dataDir === null) return DEFAULT_SYSTEMD_UNIT_NAME;
+  const slug = basename(dataDir).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 32);
+  const hash = createHash("sha256").update(dataDir).digest("hex").slice(0, 8);
+  return `buildwarden-${slug ? `${slug}-` : ""}${hash}.service`;
+};
+
+export const systemdUserUnitPath = (unitName: string, env: NodeJS.ProcessEnv = process.env): string =>
+  join(env.XDG_CONFIG_HOME || join(homedir(), ".config"), "systemd", "user", unitName);
+
+const unquoteUnitValue = (value: string): string => value.replace(/\$\$/g, "$").replace(/%%/g, "%").replace(/\\(.)/g, "$1");
+
+/**
+ * The data directory of a unit's host, null for the default one. Older units kept the switch as it was
+ * typed, and systemd starts user services in the home directory, which a relative path is read against.
+ */
+export const unitDataDir = (unit: string, home: string = homedir()): string | null => {
+  const execStart = unit.split(/\r?\n/).find((line) => line.startsWith("ExecStart="));
+  let dataDir: string | null = null;
+  // Chromium takes the last switch.
+  for (const match of execStart?.matchAll(/"((?:[^"\\]|\\.)*)"/g) ?? []) {
+    const argument = unquoteUnitValue(match[1]);
+    if (argument.startsWith(DATA_DIR_SWITCH)) dataDir = resolve(home, argument.slice(DATA_DIR_SWITCH.length));
+  }
+  return dataDir;
+};
+
+/** Reads a unit file by name, null when it does not exist. */
+export type ReadUnit = (unitName: string) => string | null;
+
+/** The installed unit that runs the host of a data directory: its own, or the shared one of older installs. */
+export const findInstalledUnit = (dataDir: string | null, readUnit: ReadUnit, home?: string): string | null => {
+  const candidates = [systemdUnitName(dataDir), ...(dataDir === null ? [] : [DEFAULT_SYSTEMD_UNIT_NAME])];
+  return candidates.find((name) => {
+    const unit = readUnit(name);
+    return unit !== null && unitDataDir(unit, home) === dataDir;
+  }) ?? null;
+};
+
+/** Why installing the unit of a data directory would take over another directory's service, or null. */
+export const unitConflict = (dataDir: string | null, readUnit: ReadUnit, home?: string): string | null => {
+  const name = systemdUnitName(dataDir);
+  const unit = readUnit(name);
+  if (unit === null) return null;
+  const owner = unitDataDir(unit, home);
+  if (owner === dataDir) return null;
+  return owner === null
+    ? `${name} already runs the host of the default data directory.`
+    : `${name} runs the host of ${owner}. Give that one a service of its own first: buildwarden ${DATA_DIR_SWITCH}${owner} service install`;
+};
 
 const assertSingleLine = (value: string): string => {
   if (/[\r\n]/.test(value)) throw new Error("Paths in a systemd unit cannot contain line breaks.");
