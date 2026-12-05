@@ -33,6 +33,8 @@ pnpm check:size
 
 compares the built bundles with the limits in `scripts/bundle-size-limits.json`: the main and preload bundles, the JavaScript the renderer loads before its first page, the renderer CSS and, when the app is packaged, `app.asar` (its limit is per target platform, since the archive holds that platform's native modules; the platform comes from the output folder electron-builder wrote, such as `win-unpacked`, so a Windows package built on Linux is checked against the Windows limit). CI runs it after the build. When a change grows the app on purpose, run `node scripts/check-bundle-size.mjs --update` to reset the limits to the current sizes plus 5%, and commit the file.
 
+`--update` only changes the limits of what is built locally, so it leaves the `app.asar` limit of every other platform as it was. CI packages for Linux, so a change that grows the archive also needs a new `appAsar-linux` limit: package for Linux (for example in WSL) and run `--update` there, or take the value from CI, whose failing size check prints the limit to set for each archive that grew. Do the same for any other platform you package.
+
 ## Slow first launch on Windows
 
 The first start of a newly built `BuildWarden.exe` can take several seconds (about 8 s was observed) before any app code runs, while later starts take well under a second. The time is spent before the main process starts, so the app cannot shorten it.

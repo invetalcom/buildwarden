@@ -66,21 +66,23 @@ for (const { platform, file } of packagedArchives()) {
 const format = (bytes) => `${(bytes / 1024 / 1024).toFixed(2)} MB`;
 const limits = existsSync(limitsFile) ? JSON.parse(readFileSync(limitsFile, "utf8")) : {};
 
+const withHeadroom = (bytes) => Math.ceil(bytes * HEADROOM / 1024) * 1024;
+
 if (process.argv.includes("--update")) {
-  const next = Object.fromEntries(Object.entries(measured).map(([key, bytes]) => [key, Math.ceil(bytes * HEADROOM / 1024) * 1024]));
+  const next = Object.fromEntries(Object.entries(measured).map(([key, bytes]) => [key, withHeadroom(bytes)]));
   writeFileSync(limitsFile, `${JSON.stringify({ ...limits, ...next }, null, 2)}\n`);
   console.log(`Updated ${relative(root, limitsFile)}.`);
 }
 
 const current = existsSync(limitsFile) ? JSON.parse(readFileSync(limitsFile, "utf8")) : {};
-let failed = false;
+const over = {};
 for (const [key, bytes] of Object.entries(measured)) {
   const limit = current[key];
-  const over = typeof limit === "number" && bytes > limit;
-  failed ||= over;
-  console.log(`${over ? "OVER " : "ok   "} ${key.padEnd(18)} ${format(bytes).padStart(9)}${typeof limit === "number" ? ` of ${format(limit)}` : " (no limit)"}`);
+  if (typeof limit === "number" && bytes > limit) over[key] = withHeadroom(bytes);
+  console.log(`${key in over ? "OVER " : "ok   "} ${key.padEnd(18)} ${format(bytes).padStart(9)}${typeof limit === "number" ? ` of ${format(limit)}` : " (no limit)"}`);
 }
-if (failed) {
-  console.error("\nThe app grew past its size limit. Find what grew, or run `node scripts/check-bundle-size.mjs --update` if the growth is intended.");
+if (Object.keys(over).length) {
+  // Spelled out, so a limit of a platform that cannot be packaged locally can be copied from the CI log.
+  console.error(`\nThe app grew past its size limit. Find what grew, or, if the growth is intended, run \`node scripts/check-bundle-size.mjs --update\` or set these limits in ${relative(root, limitsFile)}:\n${JSON.stringify(over, null, 2)}`);
   process.exit(1);
 }
