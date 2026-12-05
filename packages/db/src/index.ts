@@ -4870,8 +4870,10 @@ export class BuildWardenDatabase {
       `,
       [
         status,
-        fields?.summary ?? existing.summary,
-        fields?.errorMessage ?? existing.errorMessage,
+        // Null clears the text: a turn that starts or completes must not keep the previous turn's error.
+        fields?.summary !== undefined ? fields.summary : existing.summary,
+        fields?.errorMessage !== undefined ? fields.errorMessage : existing.errorMessage,
+        // A turn without a response id keeps the last one, which the next turn may continue from.
         fields?.lastProviderResponseId ?? existing.lastProviderResponseId,
         fields?.inputTokens ?? existing.inputTokens,
         fields?.outputTokens ?? existing.outputTokens,

@@ -85,6 +85,22 @@ describe("run-scoped chats", () => {
       expect(db.getRun(run.id).textIsPreview).toBeUndefined();
     } finally { raw.close(); }
   });
+  it("clears a run's error and summary with null and keeps them when a status update leaves them out", async () => {
+    const db = await makeDb();
+    const { run } = addRunFixture(db);
+    db.updateRunStatus(run.id, "cancelled", { errorMessage: "Run cancelled by user.", summary: "First answer", lastProviderResponseId: "response-1" });
+
+    // A status change that names neither field keeps both.
+    expect(db.updateRunStatus(run.id, "running")).toMatchObject({ errorMessage: "Run cancelled by user.", summary: "First answer" });
+
+    // The next turn starts without the previous turn's error and completes without one.
+    expect(db.updateRunStatus(run.id, "preparing", { errorMessage: null }).errorMessage).toBeNull();
+    db.updateRunStatus(run.id, "failed", { errorMessage: "Provider failed" });
+    const completed = db.updateRunStatus(run.id, "completed", { errorMessage: null, summary: null, lastProviderResponseId: null });
+    expect(completed).toMatchObject({ status: "completed", errorMessage: null, summary: null });
+    // A turn that reports no response id keeps the last one.
+    expect(completed.lastProviderResponseId).toBe("response-1");
+  });
   it("does not rewrite summaries for ordinary logs and backfills within existing transactions", async () => {
     const db = await makeDb();
     const { run } = addRunFixture(db);
