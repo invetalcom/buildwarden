@@ -6,7 +6,7 @@ import { CouncilPanel } from "./CouncilPanel";
 import { attachCouncilFindings, councilFindingsAttachmentInfo } from "../../lib/council-findings-attachment";
 import { hasCouncilSurface, useCouncilPanelRequest } from "./use-council";
 import { RunWorkspaceSetupCard } from "./RunWorkspaceSetupCard";
-import { Component, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { useBuildWardenClient } from "../../lib/buildwarden-client";
 import { useComposerDraft } from "../../lib/use-composer-draft";
 import { ComposerDraftStatus } from "./ComposerDraftStatus";
@@ -104,6 +104,7 @@ import { buildRunReasoningInput } from "./app-model";
 import { RunForgeRequestPanel } from "./RunForgeRequestPanel";
 import { RunPrWatchControl } from "./RunPrWatchControl";
 import { writeClipboardText } from "../../lib/clipboard";
+import { LazyPanelErrorBoundary } from "./lazy-panel-error-boundary";
 
 const RunFilePanel = lazy(() => import("./RunFilePanel").then((module) => ({ default: module.RunFilePanel })));
 const RunTerminalWorkspace = lazy(() =>
@@ -116,32 +117,6 @@ const LazyPanelFallback = ({ label }: { label: string }) => (
     {label}
   </div>
 );
-
-class LazyPanelErrorBoundary extends Component<{
-  children: ReactNode;
-  fallback?: ReactNode;
-  label: string;
-}, { failed: boolean }> {
-  state = { failed: false };
-
-  static getDerivedStateFromError() {
-    return { failed: true };
-  }
-
-  render() {
-    if (!this.state.failed) return this.props.children;
-    if (this.props.fallback !== undefined) return this.props.fallback;
-    return (
-      <div role="alert" className="flex h-full min-h-24 flex-col items-center justify-center gap-2 px-4 text-center text-xs text-[var(--ec-muted)]">
-        <span>The {this.props.label} could not be loaded.</span>
-        <Button type="button" variant="outline" size="sm" className="h-7 gap-1.5" onClick={() => window.location.reload()}>
-          <RotateCcw className="h-3.5 w-3.5" aria-hidden />
-          Reload BuildWarden
-        </Button>
-      </div>
-    );
-  }
-}
 
 type ReviewPanelState = DiffReviewPanelState;
 

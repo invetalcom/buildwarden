@@ -1,5 +1,6 @@
 import { forwardRef, lazy, Suspense, useState, type ComponentPropsWithoutRef } from "react";
 import type { GitDiffPreview as LoadedGitDiffPreviewComponent, GitDiffPreviewHandle } from "./git-diff-preview";
+import { LazyPanelErrorBoundary } from "./lazy-panel-error-boundary";
 
 type LoadedGitDiffPreview = typeof LoadedGitDiffPreviewComponent;
 type GitDiffPreviewProps = ComponentPropsWithoutRef<LoadedGitDiffPreview>;
@@ -33,8 +34,10 @@ export const GitDiffPreview = forwardRef<GitDiffPreviewHandle, GitDiffPreviewPro
     return <Loaded ref={ref} {...props} />;
   }
   return (
-    <Suspense fallback={null}>
-      <LazyGitDiffPreview ref={ref} {...props} />
-    </Suspense>
+    <LazyPanelErrorBoundary label="diff viewer">
+      <Suspense fallback={null}>
+        <LazyGitDiffPreview ref={ref} {...props} />
+      </Suspense>
+    </LazyPanelErrorBoundary>
   );
 });
