@@ -570,8 +570,7 @@ const bootstrap = async (): Promise<void> => {
       mainWindow.webContents.send(IPC_CHANNELS.runBrowserEvent, event);
     }
   });
-  const startupReconciliation = reconcileStartupState(controller, logError);
-  void startupReconciliation.completed
+  const startupReconciliation = reconcileStartupState(controller, logError)
     .finally(() => {
       controller.startAutomationScheduler();
       if (currentLaunch.kind === "serve") {
@@ -587,8 +586,7 @@ const bootstrap = async (): Promise<void> => {
         },
       });
       app.once("will-quit", stopAttachmentMaintenance);
-    })
-    .catch((error: unknown) => logError("Could not start background services after startup.", { error }));
+    });
 
   const applySelectedDesignScheme = async (schemeId: string) => {
     if (schemeId === currentDesignScheme.id) return;
@@ -655,16 +653,14 @@ const bootstrap = async (): Promise<void> => {
       setTimeout(resolve, FIRST_CONTENT_SETTLE_MS);
     };
   });
-  // The first snapshot waits only until interrupted runs are marked, not for orchestrations,
-  // council rounds and loops to resume; their changes reach the window as events.
   remoteOperations.register("getSnapshot", async () => {
-    await startupReconciliation.snapshotReady;
+    await startupReconciliation;
     const snapshot = await controller.getSnapshot();
     markFirstSnapshotServed();
     return snapshot;
   }, validateNoRemoteArgs);
   remoteOperations.register("refreshSnapshot", async () => {
-    await startupReconciliation.snapshotReady;
+    await startupReconciliation;
     const snapshot = await controller.refreshSnapshot();
     markFirstSnapshotServed();
     return snapshot;
