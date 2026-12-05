@@ -70,7 +70,16 @@ async function measure(profile, disabled) {
   delete env.NODE_COMPILE_CACHE;
   if (disabled) env.NODE_DISABLE_COMPILE_CACHE = "1";
   else delete env.NODE_DISABLE_COMPILE_CACHE;
-  const child = spawn(executable, ["--inspect-brk=127.0.0.1:0"], { env, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+  let child;
+  try {
+    child = spawn(executable, ["--inspect-brk=127.0.0.1:0"], { env, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+  } catch (error) {
+    if (process.platform === "win32" && error?.code === "UNKNOWN") {
+      throw new Error("Windows refused to start the executable. Smart App Control blocks new unsigned builds; "
+        + "see docs/startup-performance.md for how to benchmark the package with Electron's own executable.", { cause: error });
+    }
+    throw error;
+  }
   let socket;
   let output = "";
   let connecting = false;

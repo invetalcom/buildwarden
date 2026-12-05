@@ -1,0 +1,45 @@
+# Startup performance
+
+How to measure how fast the desktop app starts and how large it is, and what is known about slow first launches.
+
+## Measure startup
+
+Package the app (`pnpm --filter @buildwarden/desktop exec electron-builder --win --dir` after `electron-vite build` and `pnpm build:web`), then run:
+
+```bash
+pnpm benchmark:startup apps/desktop/release/win-unpacked/BuildWarden.exe --runs=5
+```
+
+Each run starts the packaged archive with a fresh profile and prints, in milliseconds from the main process's first module:
+
+| Field | Moment |
+| --- | --- |
+| `readyMs` | Electron's `ready` event |
+| `windowMs` | the main window's first paint (`ready-to-show`) |
+| `contentMs` | the app shell with its first page, after the first snapshot |
+| `interactiveMs` | the page answers within 50 ms, so typing is not held up by startup work |
+
+The scenarios are a fresh profile without the compile cache (`disabled`), the same profile again (`disabled-warm-profile`), and a fresh profile that fills the compile cache (`cold`) before a second start reuses it (`warm`). With `--runs=N` each line is the median of N runs.
+
+The window stays hidden during the benchmark. Process creation and the time before the main process runs its first module are not included; see [Slow first launch on Windows](#slow-first-launch-on-windows) for why that matters.
+
+Figures on a Windows 11 development machine (December 2026, medians of 5 runs): ready about 55–105 ms, window painted 255–410 ms, content and typing 360–485 ms.
+
+## Check bundle sizes
+
+```bash
+pnpm check:size
+```
+
+compares the built bundles with the limits in `scripts/bundle-size-limits.json`: the main and preload bundles, the JavaScript the renderer loads before its first page, the renderer CSS and, when the app is packaged, `app.asar` (its limit is per platform, since the archive holds that platform's native modules). CI runs it after the build. When a change grows the app on purpose, run `node scripts/check-bundle-size.mjs --update` to reset the limits to the current sizes plus 5%, and commit the file.
+
+## Slow first launch on Windows
+
+The first start of a newly built `BuildWarden.exe` can take several seconds (about 8 s was observed) before any app code runs, while later starts take well under a second. The time is spent before the main process starts, so the app cannot shorten it.
+
+The cause is Windows Smart App Control (and Defender's reputation check in general). The release builds are not signed (`win.signExecutable` is `false`), and electron-builder writes the version resource and the asar integrity hash into the executable, so every build is a new, unknown, unsigned file. With Smart App Control on, Windows asks the cloud about the file on its first start, which costs the delay, and can block it instead: `Start-Process` then reports that "an application control policy has blocked this file", and Node's `spawn` fails with `UNKNOWN`. The `Microsoft-Windows-CodeIntegrity/Operational` event log shows the block (events 3033 and 3077). Whether Smart App Control is on is in `HKLM\SYSTEM\CurrentControlSet\Control\CI\Policy`, value `VerifiedAndReputablePolicyState` (0 off, 1 on, 2 evaluation).
+
+What helps:
+
+- Users: signing the Windows executable (and the unsigned native modules it loads, such as node-pty's) with a trusted code-signing certificate removes the reputation lookup. This is the only fix for released builds.
+- Benchmarks on a machine that blocks the build: copy `release/win-unpacked` elsewhere and replace `BuildWarden.exe` with `node_modules/electron/dist/electron.exe` of the same Electron version, renamed. It starts the same `resources/app.asar`, still counts as packaged, and Windows already knows the file. The figures above were measured this way.
