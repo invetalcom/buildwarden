@@ -199,8 +199,9 @@ export class OrchestrationRecoveryService extends AppService<
     for (const job of this.db.listPendingOrchestrationCleanupJobs()) {
       await reconcileCleanupJob(job);
     }
+    await this.removeOrchestrationsWithoutCoordinator();
 
-    const active = this.db.listOrchestrationsWithStatuses(["active", "waiting", "paused", "attention"]);
+    const active =this.db.listOrchestrationsWithStatuses(["active", "waiting", "paused", "attention"]);
     // A workspace a failed launch could not remove stays recorded until it is gone, even after its
     // orchestration ended. Active orchestrations resume their effects below.
     const activeIds = new Set(active.map((orchestration) => orchestration.id));
@@ -433,7 +434,39 @@ export class OrchestrationRecoveryService extends AppService<
       this.services.orchestration.emitOrchestrationChanged(orchestration.id);
     };
     for (const orchestration of active) {
-      await reconcileActiveOrchestration(orchestration);
+      // One orchestration that cannot be recovered must not keep the ones after it from resuming.
+      try {
+        await reconcileActiveOrchestration(orchestration);
+      } catch (error) {
+        this.logControllerWarn("Could not reconcile an orchestration after startup.", {
+          orchestrationId: orchestration.id,
+          coordinatorRunId: orchestration.coordinatorRunId,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
+  }
+
+  /**
+   * An orchestration whose coordinator run is gone can never continue, and no page shows it any
+   * more. Its host runs are stopped first; while a host cannot confirm, it stays for the next start.
+   */
+  private async removeOrchestrationsWithoutCoordinator(): Promise<void> {
+    // A pending cleanup job still owns the files and rows of its orchestration.
+    const inCleanup = new Set(this.db.listPendingOrchestrationCleanupJobs().map((job) => job.orchestrationId));
+    for (const id of this.db.listOrchestrationIdsWithoutCoordinator()) {
+      if (inCleanup.has(id)) continue;
+      try {
+        await this.stopLinkedHostRuns([id], "run");
+        await this.removeOrchestrationArtifacts([id]);
+        this.db.deleteOrchestrationData(id);
+        await this.db.flushDurable();
+      } catch (error) {
+        this.logControllerWarn("Could not remove an orchestration whose coordinator run no longer exists.", {
+          orchestrationId: id,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
     }
   }
 

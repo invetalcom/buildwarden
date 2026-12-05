@@ -6891,6 +6891,13 @@ export class BuildWardenDatabase {
     return this.all<{ id: string }>("select id from orchestrations where project_id = ? order by created_at asc", [projectId]).map(({ id }) => id);
   }
 
+  /** Orchestrations left behind by a coordinator run that was removed without them. */
+  listOrchestrationIdsWithoutCoordinator(): string[] {
+    return this.all<{ id: string }>(
+      "select id from orchestrations where not exists (select 1 from runs where runs.id = orchestrations.coordinator_run_id) order by created_at asc",
+    ).map(({ id }) => id);
+  }
+
   deleteOrchestrationData(orchestrationId: string): void {
     this.transaction(() => {
       this.run("delete from orchestration_adoptions where orchestration_id = ?", [orchestrationId]);
