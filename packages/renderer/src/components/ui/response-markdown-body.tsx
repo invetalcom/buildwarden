@@ -35,7 +35,8 @@ export const loadMathRendering = (): Promise<RehypeKatex> =>
     throw error;
   }));
 // Prepared Markdown writes all math as `$$…$$` or as a `math` code fence (see `response-math.ts`).
-const MATH_SYNTAX = /\$\$|(?:```|~~~)\s*math\b/;
+// Raw HTML can also carry the classes rehype-katex reads, which the sanitizer keeps on `code`.
+const MATH_SYNTAX = /\$\$|(?:```|~~~)\s*math\b|\bmath-(?:inline|display)\b|\blanguage-math\b/;
 
 /** The math plugin once it is loaded, or null while the content has no math or it is still loading. */
 const useMathRendering = (markdown: string): RehypeKatex | null => {

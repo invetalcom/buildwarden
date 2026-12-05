@@ -93,6 +93,10 @@ describe("rich responses", () => {
     const html = render("- ~~~\n  a\n\n\\(x\\)");
     expect(html).toContain('class="katex"');
   });
+  it("renders math written as raw HTML with the classes KaTeX reads", () => {
+    const html = render('Area <code class="math-inline">x^2</code>');
+    expect(html).toContain('class="katex"');
+  });
   it("leaves prices, code and untrusted KaTeX commands harmless", () => {
     const html = render("From $5 to $10. `$x$`\n\n```\n$y$\n```\n\n$$\\href{javascript:alert(1)}{x}$$");
     expect(html).toContain("From $5 to $10.");
