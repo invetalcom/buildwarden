@@ -131,6 +131,47 @@ describe("deleting a project with orchestrations", () => {
     expect(rowCounts(db)).toMatchObject({ orchestrations: 1, orchestration_waves: 1, orchestration_tasks: 1, orchestration_task_messages: 1, orchestration_effects: 1 });
   });
 
+  /** A project with one task running on a linked host and one that waits to be started there. */
+  const remoteFixture = async () => {
+    const base = await fixture();
+    const { db, controller } = base;
+    const seeded = base.addOrchestratedProject("Project", base.repoPath);
+    const addRemoteTask = (clientTaskId: string, runId: string | null) => db.createOrchestrationTask({
+      orchestrationId: seeded.orchestration.id, waveId: seeded.wave.id, clientTaskId, title: clientTaskId, prompt: "Inspect on the host",
+      roleId: "researcher", modelId: base.model.id, intent: "inspect",
+      remote: { hostId: "host-1", hostLabel: "Build server", projectId: "host-project", modelId: null, runId },
+    });
+    const running = db.updateOrchestrationTask(addRemoteTask("running", "host-run-1").id, { status: "running" });
+    const pending = addRemoteTask("pending", null);
+    vi.spyOn(serviceOf(controller, "orchestrationCoordinator"), "maybeWakeOrchestrationCoordinator").mockResolvedValue(undefined);
+    return { ...base, ...seeded, running, pending, remote: serviceOf(controller, "orchestrationRemote"), hosts: serviceOf(controller, "linkedHosts") };
+  };
+
+  it("starts no task on a linked host while the project is being deleted", async () => {
+    const { db, controller, project, pending, remote, hosts } = await remoteFixture();
+    const callHostTool = vi.spyOn(hosts, "callHostTool").mockImplementation(async (_hostId, name) => {
+      // The poll reaches the waiting task while the deletion waits for the host's answer.
+      if (name === "cancel_run") await remote.startRemoteTask(pending.id);
+      return { run: { id: "host-run-2" } };
+    });
+
+    await controller.deleteProject(project.id);
+
+    expect(callHostTool.mock.calls.map(([, name]) => name)).toEqual(["cancel_run"]);
+    expect(db.listProjects()).toEqual([]);
+  });
+
+  it("lets tasks start on a linked host again after a deletion that failed", async () => {
+    const { db, controller, project, pending, remote, hosts } = await remoteFixture();
+    const callHostTool = vi.spyOn(hosts, "callHostTool").mockRejectedValue(new Error("Build server is not reachable."));
+    await expect(controller.deleteProject(project.id)).rejects.toThrow("Build server is not reachable.");
+    expect(db.getOrchestrationTask(pending.id).status).toBe("pending");
+
+    await remote.startRemoteTask(pending.id);
+
+    expect(callHostTool.mock.calls.map(([, name]) => name)).toEqual(["cancel_run", "start_run"]);
+  });
+
   it("keeps the project while a linked host cannot confirm that its run stopped", async () => {
     const { db, repoPath, controller, addOrchestratedProject } = await fixture();
     const { project, coordinator, orchestration, wave, model } = { ...addOrchestratedProject("Project", repoPath), model: db.listModels()[0] };

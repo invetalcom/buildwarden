@@ -62,7 +62,7 @@ const readLegacyProjectRunBaseBranches = (
 
 /** Adds and removes projects and manages their Git branches. */
 export class ProjectService extends AppService<
-  "chats" | "orchestrationRecovery" | "projectLoops" | "runDeletion" | "settings" | "turnState" | "workspaceGuard"
+  "chats" | "orchestrationRecovery" | "orchestrationRemote" | "projectLoops" | "runDeletion" | "settings" | "turnState" | "workspaceGuard"
 > {
   /** Consolidates the former per-run base setting into the single editable project base branch. */
   async migrateProjectBaseBranches(): Promise<void> {
@@ -475,6 +475,18 @@ export class ProjectService extends AppService<
 
   async deleteProject(projectId: string): Promise<void> {
     const project = this.db.getProject(projectId);
+    // A task that started on a linked host after its orchestration was checked would keep running
+    // there once the rows are gone. A deletion that fails releases the tasks again.
+    const allowHostStarts = this.services.orchestrationRemote.blockStartsForProject(projectId);
+    try {
+      await this.deleteProjectWithHostStartsBlocked(project);
+    } finally {
+      allowHostStarts();
+    }
+  }
+
+  private async deleteProjectWithHostStartsBlocked(project: ProjectRecord): Promise<void> {
+    const projectId = project.id;
     // Before anything is removed: while a linked host cannot confirm the stop, the project stays as it is.
     const orchestrationIds = this.db.listOrchestrationIdsForProject(projectId);
     await this.services.orchestrationRecovery.stopLinkedHostRuns(orchestrationIds, "project");

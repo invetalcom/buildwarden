@@ -43,7 +43,28 @@ export class OrchestrationRemoteService extends AppService<"linkedHosts" | "orch
    */
   private readonly unsavedStops = new Map<string, { task: OrchestrationTaskRecord; save: () => Promise<boolean> }>();
 
-  /** Whether the orchestration, or one above it in a nested tree, is being deleted. */
+  /** Projects that are being deleted right now, each with the number of deletions that hold it. */
+  private readonly projectsBeingDeleted = new Map<string, number>();
+
+  /**
+   * Keeps every task of the project from starting on a host until the returned function is called.
+   * A project deletion holds this from before it stops the host runs until the rows are gone: a
+   * run started in between would outlive its row. It is not stored, unlike the `deleting` status,
+   * because no cleanup job would release a project's orchestrations after a crash.
+   */
+  blockStartsForProject(projectId: string): () => void {
+    this.projectsBeingDeleted.set(projectId, (this.projectsBeingDeleted.get(projectId) ?? 0) + 1);
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      const holders = (this.projectsBeingDeleted.get(projectId) ?? 1) - 1;
+      if (holders > 0) this.projectsBeingDeleted.set(projectId, holders);
+      else this.projectsBeingDeleted.delete(projectId);
+    };
+  }
+
+  /** Whether the orchestration, one above it in a nested tree, or its project is being deleted. */
   private treeBeingDeleted(orchestrationId: string): boolean {
     let id: string | null = orchestrationId;
     for (let depth = 0; id && depth < 16; depth += 1) {
@@ -54,6 +75,7 @@ export class OrchestrationRemoteService extends AppService<"linkedHosts" | "orch
         return true; // Already gone.
       }
       if (orchestration.status === "deleting" || orchestration.status === "deletion-failed") return true;
+      if (this.projectsBeingDeleted.has(orchestration.projectId)) return true;
       id = this.db.getOrchestrationTaskByChildRunId(orchestration.coordinatorRunId)?.orchestrationId ?? null;
     }
     return false;
