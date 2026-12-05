@@ -150,7 +150,9 @@ async function measure(profile, disabled) {
 
 const median = (values) => {
   const sorted = values.filter((value) => typeof value === "number").sort((left, right) => left - right);
-  return sorted.length ? sorted[Math.floor((sorted.length - 1) / 2)] : undefined;
+  if (!sorted.length) return undefined;
+  const middle = Math.floor(sorted.length / 2);
+  return sorted.length % 2 ? sorted[middle] : Math.round((sorted[middle - 1] + sorted[middle]) / 2);
 };
 
 // Each scenario starts from its own profile: the first run of "cold" fills the compile cache that "warm" reuses.
