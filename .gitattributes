@@ -1,0 +1,2 @@
+# pnpm applies these to LF package files and hashes them into the lockfile.
+patches/*.patch text eol=lf
