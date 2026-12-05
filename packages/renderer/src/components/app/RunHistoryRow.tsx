@@ -8,6 +8,7 @@ import { resolveRunDisplayStatus, RUN_DISPLAY_STATUS_LABELS, runDisplayStatusTon
 import { runHierarchyLabel, type RunHierarchyRow } from "./run-hierarchy";
 import { RunHierarchyIndent, RunHierarchyToggle } from "./RunHierarchy";
 import { InstanceBadge, useInstanceContext } from "../../lib/instance-context";
+import { formatDate, formatDateTime, formatNumber, LIST_DATE, LIST_TIME } from "../../lib/locale-format";
 
 interface RunHistoryRowProps {
   row: RunHierarchyRow;
@@ -85,9 +86,9 @@ export const RunHistoryRow = ({
                 <WorkspaceIcon className="size-3 shrink-0" aria-hidden />
                 <span className="truncate">{workspaceLabel}</span>
               </span>
-              <time dateTime={run.createdAt} title={createdAt.toLocaleString()} className="shrink-0 tabular-nums">
-                {createdAt.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}
-                {" · "}{createdAt.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}
+              <time dateTime={run.createdAt} title={formatDateTime(createdAt)} className="shrink-0 tabular-nums">
+                {formatDate(createdAt, LIST_DATE)}
+                {" · "}{formatDate(createdAt, LIST_TIME)}
               </time>
               {category ? (
                 <Badge tone="neutral" className="max-w-40 gap-1 px-1.5 py-0.5 text-[10px]" title={`Category: ${category.name}`}>
@@ -109,7 +110,7 @@ export const RunHistoryRow = ({
           ) : null}
           <div className="flex min-w-20 flex-col items-end gap-1">
             <Badge dot tone={runDisplayStatusTone(displayStatus)}>{RUN_DISPLAY_STATUS_LABELS[displayStatus]}</Badge>
-            <span className="text-[10px] tabular-nums text-[var(--ec-muted)]" title={`${tokenCount.toLocaleString()} tokens`}>
+            <span className="text-[10px] tabular-nums text-[var(--ec-muted)]" title={`${formatNumber(tokenCount)} tokens`}>
               {formatCompactTokens(tokenCount)} tokens
             </span>
           </div>

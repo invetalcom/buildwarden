@@ -183,6 +183,7 @@ export class AppController
   // Reads and changes app settings.
   getNetworkProxySettings() { return this.services.settings.getNetworkProxySettings(); }
   saveNetworkProxySettings(input: NetworkProxySettingsInput) { return this.services.settings.saveNetworkProxySettings(input); }
+  getAppSettings(keys: string[]) { return this.services.settings.getAppSettings(keys); }
   setAppSetting(key: string, value: string) { return this.services.settings.setAppSetting(key, value); }
   getTerminalSettings() { return this.services.settings.getTerminalSettings(); }
 

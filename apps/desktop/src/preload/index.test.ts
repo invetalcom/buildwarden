@@ -104,4 +104,47 @@ describe("preload DesktopApi bridge", () => {
     await api.queryProjectActivity(activityQuery);
     expect(electronMocks.invoke).toHaveBeenLastCalledWith(IPC_CHANNELS.queryProjectActivity, activityQuery);
   });
+
+  it("waits for main to register its handlers instead of polling, then retries once", async () => {
+    const api = electronMocks.exposedApi!;
+    let handlersRegistered = false;
+    let releaseHandlers: () => void = () => undefined;
+    const invoke = electronMocks.invoke as unknown as ReturnType<typeof vi.fn<(channel: string) => Promise<unknown>>>;
+    invoke.mockImplementation((channel: string) => {
+      if (channel === IPC_CHANNELS.handlersReady) {
+        return new Promise((resolve) => {
+          releaseHandlers = () => {
+            handlersRegistered = true;
+            resolve(undefined);
+          };
+        });
+      }
+      if (channel === IPC_CHANNELS.getSnapshot && !handlersRegistered) {
+        return Promise.reject(new Error(`No handler registered for '${channel}'`));
+      }
+      return Promise.resolve({ ok: true });
+    });
+    try {
+      const snapshot = api.getSnapshot();
+      await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith(IPC_CHANNELS.handlersReady));
+      releaseHandlers();
+
+      await expect(snapshot).resolves.toEqual({ ok: true });
+      expect(invoke.mock.calls.map(([channel]) => channel)).toEqual([
+        IPC_CHANNELS.getSnapshot,
+        IPC_CHANNELS.handlersReady,
+        IPC_CHANNELS.getSnapshot,
+      ]);
+
+      // With every handler registered, a channel that is still missing fails after one retry.
+      invoke.mockClear();
+      invoke.mockImplementation((channel: string) =>
+        channel === IPC_CHANNELS.deleteRun ? Promise.reject(new Error(`No handler registered for '${channel}'`)) : Promise.resolve(undefined),
+      );
+      await expect(api.deleteRun("run-1")).rejects.toThrow("No handler registered");
+      expect(invoke.mock.calls.map(([channel]) => channel)).toEqual([IPC_CHANNELS.deleteRun, IPC_CHANNELS.deleteRun]);
+    } finally {
+      invoke.mockImplementation(() => Promise.resolve({ ok: true }));
+    }
+  });
 });

@@ -8,7 +8,8 @@ import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { DiffReviewPanel, type DiffReviewPanelState } from "./diff-review-panel";
 import { DiffLineCounts, DiffStatBar } from "./git-diff-file-meta";
-import { GitDiffPreview, type GitDiffPreviewHandle } from "./git-diff-preview";
+import type { GitDiffPreviewHandle } from "./git-diff-preview";
+import { GitDiffPreview } from "./lazy-git-diff-preview";
 import { RunDiffLoadError } from "./RunDiffLoadError";
 import { ComposerSelect, type ComposerSelectOption } from "./RunComposer";
 

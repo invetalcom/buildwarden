@@ -4,6 +4,7 @@ import { Button } from "../ui/button";
 import { Card } from "../ui/card";
 import { ProviderBrandIcon } from "./provider-brand-icons";
 import { subscriptionResetCountdown as relativeTime, subscriptionUsageColor as usageColor } from "./subscription-limit-format";
+import { formatDate, formatDateTime } from "../../lib/locale-format";
 
 function CapacityRing({ window }: { window?: SubscriptionLimitWindow }) {
   const remaining = window ? 100 - window.usedPercent : 0;
@@ -33,7 +34,7 @@ function LimitWindow({ window, now }: { window: SubscriptionLimitWindow; now: nu
     <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[11px] text-[var(--ec-muted)]">
       {window.resetsAt ? <>
         <span className="inline-flex items-center gap-1"><Clock3 className="size-3" />{Date.parse(window.resetsAt) > now ? `Resets ${relativeTime(window.resetsAt, now)}` : "Reset due · refresh to check"}</span>
-        <time dateTime={window.resetsAt} title={new Date(window.resetsAt).toLocaleString()}>{new Date(window.resetsAt).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}</time>
+        <time dateTime={window.resetsAt} title={formatDateTime(window.resetsAt)}>{formatDate(window.resetsAt, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}</time>
       </> : <span>Reset time not reported</span>}
     </div>
   </div>;
@@ -85,7 +86,7 @@ export function SubscriptionLimitCard({ account, now, busy, canManage, resetAvai
           <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-[var(--ec-accent-soft)] text-[var(--ec-accent)]"><RotateCcw className="size-4" /></span>
           <div className="text-xs">
             <div className="font-medium text-[var(--ec-text)]"><span className="text-base font-semibold tabular-nums">{credits.availableCount}</span> reset {credits.availableCount === 1 ? "credit" : "credits"}</div>
-            {credits.nextExpiresAt ? <div className="mt-0.5 text-[10px] text-[var(--ec-muted)]" title={new Date(credits.nextExpiresAt).toLocaleString()}>
+            {credits.nextExpiresAt ? <div className="mt-0.5 text-[10px] text-[var(--ec-muted)]" title={formatDateTime(credits.nextExpiresAt)}>
               {Date.parse(credits.nextExpiresAt) > now ? `Next expires ${relativeTime(credits.nextExpiresAt, now)}` : "Credit expired · refresh to check"}
             </div> : null}
           </div>
@@ -101,7 +102,7 @@ export function SubscriptionLimitCard({ account, now, busy, canManage, resetAvai
     </div>
     <div className="flex items-center justify-between border-t border-[var(--ec-border)] bg-[var(--ec-control)] px-4 py-2 text-[10px] text-[var(--ec-muted)]">
       <span>{stale ? "Last reading · cached" : account.status === "fresh" ? "Latest reading" : "Last checked"}</span>
-      <time dateTime={account.checkedAt} title={new Date(account.checkedAt).toLocaleString()}>{new Date(account.checkedAt).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}</time>
+      <time dateTime={account.checkedAt} title={formatDateTime(account.checkedAt)}>{formatDate(account.checkedAt, { hour: "2-digit", minute: "2-digit" })}</time>
     </div>
   </Card>;
 }

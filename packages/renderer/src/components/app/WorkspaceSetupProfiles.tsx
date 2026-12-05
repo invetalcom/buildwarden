@@ -17,9 +17,9 @@ export const WorkspaceSetupProfiles = ({ projectId, client }: { projectId: strin
     let alive = true;
     setLoaded(false);
     if (!canEdit) return;
-    void client.getSnapshot().then((snapshot) => {
+    void client.getAppSettings([APP_SETTING_KEYS.workspaceSetupProfiles]).then((settings) => {
       if (!alive) return;
-      const config = parseWorkspaceSetupSettings(snapshot.settings[APP_SETTING_KEYS.workspaceSetupProfiles])[projectId] ?? { activeProfileId: "", profiles: [] };
+      const config = parseWorkspaceSetupSettings(settings[APP_SETTING_KEYS.workspaceSetupProfiles])[projectId] ?? { activeProfileId: "", profiles: [] };
       setValue(config); setSelected(config.activeProfileId || config.profiles[0]?.id || ""); setLoaded(true);
     }).catch((error: unknown) => { if (alive) setMessage(String(error)); });
     return () => { alive = false; };
@@ -30,8 +30,8 @@ export const WorkspaceSetupProfiles = ({ projectId, client }: { projectId: strin
     if (!canEdit) return;
     setBusy(true); setMessage("");
     try {
-      const snapshot = await client.getSnapshot();
-      const all = parseWorkspaceSetupSettings(snapshot.settings[APP_SETTING_KEYS.workspaceSetupProfiles]);
+      const settings = await client.getAppSettings([APP_SETTING_KEYS.workspaceSetupProfiles]);
+      const all = parseWorkspaceSetupSettings(settings[APP_SETTING_KEYS.workspaceSetupProfiles]);
       const normalized = parseWorkspaceSetupSettings(JSON.stringify({ ...all, [projectId]: value }));
       await client.setAppSetting(APP_SETTING_KEYS.workspaceSetupProfiles, JSON.stringify(normalized));
       const saved = normalized[projectId];

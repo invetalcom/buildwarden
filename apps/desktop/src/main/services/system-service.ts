@@ -1,4 +1,5 @@
-import { type Dirent, existsSync, lstatSync, mkdirSync, readdirSync, statSync } from "node:fs";
+import { type Dirent, existsSync, statSync } from "node:fs";
+import { lstat, mkdir, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import {
   APP_SETTING_KEYS,
@@ -14,7 +15,7 @@ import {
 } from "@buildwarden/shared";
 import { AppService } from "./app-service";
 
-const measureDirectoryEntry = (currentDir: string, entry: Dirent, pendingDirs: string[]): { bytes: number; files: number; unreadable: number } => {
+const measureDirectoryEntry = async (currentDir: string, entry: Dirent, pendingDirs: string[]): Promise<{ bytes: number; files: number; unreadable: number }> => {
   if (entry.isSymbolicLink()) return { bytes: 0, files: 0, unreadable: 0 };
   const entryPath = join(currentDir, entry.name);
   if (entry.isDirectory()) {
@@ -23,7 +24,7 @@ const measureDirectoryEntry = (currentDir: string, entry: Dirent, pendingDirs: s
   }
   if (!entry.isFile()) return { bytes: 0, files: 0, unreadable: 0 };
   try {
-    return { bytes: lstatSync(entryPath).size, files: 1, unreadable: 0 };
+    return { bytes: (await lstat(entryPath)).size, files: 1, unreadable: 0 };
   } catch {
     return { bytes: 0, files: 0, unreadable: 1 };
   }
@@ -68,15 +69,16 @@ export class SystemService extends AppService<"activeWorkers"> {
     return this.desktop.openPathInFileManager(dirPath);
   }
 
+  /** Measures the log folder without blocking the main process; only Settings asks for it. */
   async getAppPaths(): Promise<AppPathsInfo> {
-    mkdirSync(this.logDirPath, { recursive: true });
+    await mkdir(this.logDirPath, { recursive: true });
     return {
       logDirPath: this.logDirPath,
-      logDirectorySize: this.calculateDirectorySize(this.logDirPath),
+      logDirectorySize: await this.calculateDirectorySize(this.logDirPath),
     };
   }
 
-  private calculateDirectorySize(dirPath: string): AppLogDirectorySizeInfo {
+  private async calculateDirectorySize(dirPath: string): Promise<AppLogDirectorySizeInfo> {
     let totalBytes = 0;
     let fileCount = 0;
     let unreadableEntryCount = 0;
@@ -90,14 +92,14 @@ export class SystemService extends AppService<"activeWorkers"> {
 
       let entries: Dirent[];
       try {
-        entries = readdirSync(currentDir, { withFileTypes: true });
+        entries = await readdir(currentDir, { withFileTypes: true });
       } catch {
         unreadableEntryCount += 1;
         continue;
       }
 
       for (const entry of entries) {
-        const measured = measureDirectoryEntry(currentDir, entry, pendingDirs);
+        const measured = await measureDirectoryEntry(currentDir, entry, pendingDirs);
         totalBytes += measured.bytes;
         fileCount += measured.files;
         unreadableEntryCount += measured.unreadable;

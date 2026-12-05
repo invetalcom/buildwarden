@@ -119,6 +119,12 @@ export class SettingsService extends AppService<"providerRuntime" | "runForge" |
     return this.getNetworkProxySettings();
   }
 
+  /** The same values as the snapshot's settings, for the given keys only. */
+  async getAppSettings(keys: string[]): Promise<Record<string, string>> {
+    const settings = this.db.getSettings();
+    return Object.fromEntries(keys.filter((key) => Object.hasOwn(settings, key)).map((key) => [key, settings[key]!]));
+  }
+
   async setAppSetting(key: string, value: string): Promise<void> {
     if (key === APP_SETTING_KEYS.designScheme) {
       // The user chose this design themselves, so no agent change is left to undo.

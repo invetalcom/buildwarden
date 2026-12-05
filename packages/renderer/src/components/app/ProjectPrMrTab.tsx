@@ -1,3 +1,4 @@
+import { formatDate } from "../../lib/locale-format";
 import type {
   ProjectForgeActivityItem,
   ProjectForgeAuthStatus,
@@ -58,13 +59,13 @@ import { ForgeChecksView } from "./ForgeChecksView";
 import type { ForgeRequestActionTarget } from "./forge-request-actions";
 import { AnchorDropdownPortal } from "./anchor-dropdown-portal";
 import { CodeMapView } from "./CodeMapView";
-import {
-  GitDiffPreview,
-  type DiffLineCommentTarget,
-  type DiffPreviewFileSummary,
-  type DiffPreviewManualComment,
-  type GitDiffPreviewHandle,
+import type {
+  DiffLineCommentTarget,
+  DiffPreviewFileSummary,
+  DiffPreviewManualComment,
+  GitDiffPreviewHandle,
 } from "./git-diff-preview";
+import { GitDiffPreview } from "./lazy-git-diff-preview";
 import { countChangedFilesInDiff } from "./git-diff-utils";
 import { clampRequestListWidth, readStoredRequestListWidth, writeStoredRequestListWidth } from "./project-forge-list-width";
 import {
@@ -132,7 +133,7 @@ const formatShortDate = (value: string | null) => {
   if (Number.isNaN(date.getTime())) {
     return "";
   }
-  return date.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  return formatDate(date, { month: "short", day: "numeric" });
 };
 
 const formatActivityDate = (value: string | null) => {
@@ -143,7 +144,7 @@ const formatActivityDate = (value: string | null) => {
   if (Number.isNaN(date.getTime())) {
     return "";
   }
-  return date.toLocaleString(undefined, {
+  return formatDate(date, {
     month: "short",
     day: "numeric",
     hour: "2-digit",

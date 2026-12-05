@@ -23,7 +23,7 @@ import { cn } from "../../lib/cn";
 import { Button } from "../ui/button";
 import { TabList, TabPanel } from "../ui/tabs";
 import { Textarea } from "../ui/textarea";
-import { GitDiffPreview } from "./git-diff-preview";
+import { GitDiffPreview } from "./lazy-git-diff-preview";
 import { ForgeRequestActionBar } from "./ForgeRequestActionBar";
 import { ForgeChecksView } from "./ForgeChecksView";
 import {
@@ -34,11 +34,12 @@ import {
   type RunForgeAgentAction,
 } from "./run-forge-ui";
 import { writeClipboardText } from "../../lib/clipboard";
+import { formatDate } from "../../lib/locale-format";
 
 type PanelTab = "summary" | "checks" | "feedback" | "changes";
 
 const formatTimestamp = (value: string | null) => value
-  ? new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(new Date(value))
+  ? formatDate(value, { dateStyle: "medium", timeStyle: "short" })
   : "Unknown";
 
 const RunForgeStatusGlyph = ({ summary, className }: { summary: RunForgeRequestSummary; className?: string }) => (

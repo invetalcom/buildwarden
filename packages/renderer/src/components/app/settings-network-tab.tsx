@@ -173,8 +173,8 @@ const RemoteAccessSettings = ({
     void Promise.all([
       refreshSessions(),
       refreshRemoteStatus(),
-      buildwarden.getSnapshot().then((snapshot) => {
-        const origins = parseRemoteAccessWebOriginsSetting(snapshot.settings[APP_SETTING_KEYS.remoteAccessWebOrigins]);
+      buildwarden.getAppSettings([APP_SETTING_KEYS.remoteAccessWebOrigins]).then((settings) => {
+        const origins = parseRemoteAccessWebOriginsSetting(settings[APP_SETTING_KEYS.remoteAccessWebOrigins]);
         setWebOrigins(origins);
         setWebOriginDraft((current) => current || origins[0] || "");
       }),
