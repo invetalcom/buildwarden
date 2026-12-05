@@ -210,13 +210,14 @@ import {
 import { replaceEqualDeep } from "./lib/structural-sharing";
 import { useWelcomeFlow } from "./components/app/use-welcome-flow";
 import { buildProviderAccountConfig } from "./lib/provider-account-config";
-import { RunActionDialogs } from "./components/app/RunActionDialogs";
+// Dialogs that are closed at launch load with their first use, outside the startup bundle.
+const RunActionDialogs = lazy(() => import("./components/app/RunActionDialogs").then((m) => ({ default: m.RunActionDialogs })));
 import { RunDetailHeader, RunPaneDropPreviewOverlay, type RunPanelToggleItem } from "./components/app/RunDetailHeader";
 const RunDetailPage = lazy(() => import("./components/app/RunDetailPage").then((m) => ({ default: m.RunDetailPage })));
 const SettingsPage = lazy(() => import("./components/app/SettingsPage").then((m) => ({ default: m.SettingsPage })));
 import { Sidebar } from "./components/app/Sidebar";
 import { DEFAULT_SIDEBAR_WIDTH, clampSidebarWidth, parseSidebarWidthSetting } from "./components/app/sidebar-width";
-import { WelcomeDialog } from "./components/app/WelcomeDialog";
+const WelcomeDialog = lazy(() => import("./components/app/WelcomeDialog").then((m) => ({ default: m.WelcomeDialog })));
 import { Button } from "./components/ui/button";
 import { Card } from "./components/ui/card";
 import { cn } from "./lib/cn";
@@ -5409,6 +5410,7 @@ export const App = () => {
       {sidebarFullHeight ? null : statusBar}
 
       {welcomeOpen ? (
+        <Suspense fallback={null}>
         <WelcomeDialog
           stepKey={welcomeStepKey}
           stepIndex={Math.min(welcomeStepIndex, welcomeStepKeys.length - 1)}
@@ -5496,6 +5498,7 @@ export const App = () => {
             onProjectPathChange: setProjectPath,
           }}
         />
+        </Suspense>
       ) : null}
 
       <AppNotifications
@@ -5532,6 +5535,8 @@ export const App = () => {
         onDismissProviderCliUpdateToast={providerCliUpdateToasts.dismiss}
       />
 
+      {commitDialogRun || publishDialogRun || branchPublishDialogRun || continueDialogRun || confirmDialog ? (
+      <Suspense fallback={null}>
       <RunActionDialogs
         busy={busy}
         commitDialogRun={commitDialogRun}
@@ -5583,6 +5588,8 @@ export const App = () => {
         confirmDialog={confirmDialog}
         onResolveConfirmation={resolveConfirmation}
       />
+      </Suspense>
+      ) : null}
 
     </div>
     </TitleBarSlotContext.Provider>
