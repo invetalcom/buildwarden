@@ -1,0 +1,54 @@
+diff --git a/rimraf.js b/rimraf.js
+index e80dd10693f8f6f9608eb9125d9cf41bdbb4bbd6..7389766d718e8d2483ee1f92ca152c806c6207d2 100644
+--- a/rimraf.js
++++ b/rimraf.js
+@@ -9,7 +9,13 @@ var _0666 = parseInt('666', 8)
+ 
+ var defaultGlobOpts = {
+   nosort: true,
+-  silent: true
++  silent: true,
++  windowsPathsNoEscape: true
++}
++
++// glob 7 counted brace patterns as magic; glob 14 only does with magicalBraces
++function hasMagic (p, options) {
++  return glob.hasMagic(p, Object.assign({ magicalBraces: true }, options.glob))
+ }
+ 
+ // for EMFILE handling
+@@ -59,14 +65,15 @@ function rimraf (p, options, cb) {
+   var errState = null
+   var n = 0
+ 
+-  if (options.disableGlob || !glob.hasMagic(p))
++  if (options.disableGlob || !hasMagic(p, options))
+     return afterGlob(null, [p])
+ 
+   options.lstat(p, function (er, stat) {
+     if (!er)
+       return afterGlob(null, [p])
+ 
+-    glob(p, options.glob, afterGlob)
++    // glob 14 has no callback API
++    glob.glob(p, options.glob).then(function (results) { afterGlob(null, results) }, afterGlob)
+   })
+ 
+   function next (er) {
+@@ -270,14 +277,14 @@ function rimrafSync (p, options) {
+ 
+   var results
+ 
+-  if (options.disableGlob || !glob.hasMagic(p)) {
++  if (options.disableGlob || !hasMagic(p, options)) {
+     results = [p]
+   } else {
+     try {
+       options.lstatSync(p)
+       results = [p]
+     } catch (er) {
+-      results = glob.sync(p, options.glob)
++      results = glob.globSync(p, options.glob)
+     }
+   }
+ 
