@@ -1,4 +1,4 @@
-import { forwardRef, lazy, Suspense, type ComponentPropsWithoutRef } from "react";
+import { forwardRef, lazy, Suspense, useState, type ComponentPropsWithoutRef } from "react";
 import type { GitDiffPreview as LoadedGitDiffPreviewComponent, GitDiffPreviewHandle } from "./git-diff-preview";
 
 type LoadedGitDiffPreview = typeof LoadedGitDiffPreviewComponent;
@@ -26,8 +26,10 @@ const LazyGitDiffPreview = lazy(() => preloadGitDiffPreview().then((component) =
  * renders directly.
  */
 export const GitDiffPreview = forwardRef<GitDiffPreviewHandle, GitDiffPreviewProps>(function GitDiffPreview(props, ref) {
-  if (loaded) {
-    const Loaded = loaded;
+  // Chosen once per mount: switching from the lazy tree to the direct one after the first load
+  // would remount the viewer and reset its state, such as which files are collapsed.
+  const [Loaded] = useState(() => loaded);
+  if (Loaded) {
     return <Loaded ref={ref} {...props} />;
   }
   return (
