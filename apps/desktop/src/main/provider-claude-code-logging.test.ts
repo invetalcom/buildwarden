@@ -56,6 +56,10 @@ describe("Claude dev logging", () => {
     await setup(true).run();
     await setup(false).run();
     expect(sdk.query.mock.calls.map(([request]) => request.options.permissionMode)).toEqual(["default", "plan"]);
+    // An allow rule in the user's Claude settings must not let a chat edit files.
+    expect(sdk.query.mock.calls.map(([request]) => request.options.disallowedTools)).toEqual([
+      ["Edit", "Write", "MultiEdit", "NotebookEdit"], undefined,
+    ]);
   });
 
   it.each([false, true])("logs SDK events and appends follow-ups (chat=%s)", async (isChat) => {

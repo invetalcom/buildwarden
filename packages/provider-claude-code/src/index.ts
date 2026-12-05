@@ -1596,6 +1596,9 @@ const normalizeClaudeCodeToolName = (name: string): string => {
 const isClaudeReadOnlyTool = (toolName: string): boolean =>
   new Set(["read_file", "list_files", "search_repo", "glob", "ls", "grep"]).has(normalizeClaudeCodeToolName(toolName));
 
+/** Claude Code's tools that write files, as its permission rules name them. */
+const CLAUDE_FILE_CHANGE_TOOLS = ["Edit", "Write", "MultiEdit", "NotebookEdit"] as const;
+
 const isClaudeFileChangeTool = (toolName: string): boolean =>
   new Set(["write_file", "edit_file", "write", "edit", "multiedit", "notebookedit"]).has(
     normalizeClaudeCodeToolName(toolName),
@@ -2536,10 +2539,12 @@ const buildClaudeTurnSdkOptions = (
 ): ClaudeAgentOptions => {
   const { binaryPath, launchArgs, autoCompactWindow } = resolveClaudeCodeConfig(options.config);
   // Plan mode makes Claude ask to leave it before any change, which a chat cannot approve. A chat
-  // still cannot edit files: canUseTool allows that only in code mode.
+  // still cannot edit files. In default mode an allow rule from the user's Claude settings would
+  // approve an edit before canUseTool sees it, so the edit tools are removed outright.
   let permissionMode: ClaudeAgentOptions["permissionMode"] = options.isChat ? "default" : "plan";
   if (options.inputMode === "code") permissionMode = "acceptEdits";
   if (options.yoloMode === true) permissionMode = "bypassPermissions";
+  const disallowedTools = permissionMode === "default" ? [...CLAUDE_FILE_CHANGE_TOOLS] : undefined;
   const effort = resolveClaudeCodeEffort(options.providerOptions);
   const settings = resolveClaudeCodeSettings(options.providerOptions, autoCompactWindow);
   const systemPromptAppend = buildClaudeSystemPromptAppend(options);
@@ -2551,6 +2556,7 @@ const buildClaudeTurnSdkOptions = (
     ...(settings ? { settings } : {}),
     permissionMode,
     ...(permissionMode === "bypassPermissions" ? { allowDangerouslySkipPermissions: true } : {}),
+    ...(disallowedTools ? { disallowedTools } : {}),
     ...(options.previousSessionId ? { resume: options.previousSessionId } : {}),
     ...(options.previousSessionId
       ? {
