@@ -1351,7 +1351,6 @@ export const App = () => {
     void loadDetectedClaudeInstallation();
     void loadDetectedCursorInstallation();
     void loadNetworkProxySettings();
-    void loadAppPaths();
 
     const unsubscribe = buildwarden.onRunEvent((event) => {
       if (event.metadata?.conversationRewound === true) {
@@ -1474,7 +1473,7 @@ export const App = () => {
       unsubscribeOrchestrationChanged();
       unsubscribeForgeChanged();
     };
-  }, [buildwarden, loadAppPaths, loadDetectedClaudeInstallation, loadDetectedCodexInstallation, loadDetectedCursorInstallation, loadNetworkProxySettings, loadRunDetailForRun, loadSnapshot, mergeRunDetailForRun, enqueueShellApproval, refreshRunDetailForActiveRunEvent, removeShellApprovalByRequestId, removeShellApprovalsByRunId, purgeDeletedRunState, scheduleSnapshotRefresh, runDetailsByIdRef, openRunPanesRef, selectedRunIdRef]);
+  }, [buildwarden, loadDetectedClaudeInstallation, loadDetectedCodexInstallation, loadDetectedCursorInstallation, loadNetworkProxySettings, loadRunDetailForRun, loadSnapshot, mergeRunDetailForRun, enqueueShellApproval, refreshRunDetailForActiveRunEvent, removeShellApprovalByRequestId, removeShellApprovalsByRunId, purgeDeletedRunState, scheduleSnapshotRefresh, runDetailsByIdRef, openRunPanesRef, selectedRunIdRef]);
 
   useEffect(() => {
     const oldest = automationStartedToasts.at(-1);
