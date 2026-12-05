@@ -55,7 +55,9 @@ function instrument(executablePath, profilePath) {
           if (delay < 50 && performance.now() - sent < 50) interactiveMs = since();
           else await wait(10);
         }
-        report({ windowMs, contentMs, interactiveMs });
+        if (contentMs === undefined) report({ windowMs, error: "The first page did not show within 15 s." });
+        else if (interactiveMs === undefined) report({ windowMs, contentMs, error: "The page did not answer within 50 ms for 15 s." });
+        else report({ windowMs, contentMs, interactiveMs });
       } catch (error) {
         report({ windowMs, error: String(error) });
       }
