@@ -7,34 +7,51 @@ import type { ProviderCliInstallMethod, ProviderCliReleaseChannel, ProviderCliUp
  * falls back to the CLI's own updater, which detects its installer itself.
  */
 
+/** A web feed that names the newest release, and how its body is read. */
+export interface ProviderCliReleaseFeed {
+  url: string;
+  format: "npm-dist-tag" | "claude-native" | "codex-native" | "cursor-installer";
+}
+
+/**
+ * Where a check reads the newest version. It must be the source the install's updater
+ * installs from: a newer version published anywhere else is one the updater cannot deliver yet.
+ */
+export type ProviderCliVersionSource =
+  | { kind: "feed"; feed: ProviderCliReleaseFeed }
+  /** `npm outdated`, which honors npm's `min-release-age` and `before` the way `npm install` does. */
+  | { kind: "npm-outdated"; npm: string; prefix: string; npmPackage: string };
+
 export interface ProviderCliDefinition {
   /** npm package that publishes the CLI; null when it is not distributed through npm. */
   npmPackage: string | null;
   /** Arguments for the CLI's built-in self-updater. */
   selfUpdateArgs: string[];
-  /** Release feed that reports the newest version on a channel. */
-  latestVersionUrl(channel: ProviderCliReleaseChannel): string;
+  /** Feed of the release the CLI's native updater installs on a channel. */
+  nativeFeed(channel: ProviderCliReleaseChannel): ProviderCliReleaseFeed;
 }
 
-const npmDistTagUrl = (npmPackage: string) => (channel: ProviderCliReleaseChannel) =>
-  `https://registry.npmjs.org/${npmPackage}/${channel}`;
+export const npmDistTagFeed = (npmPackage: string, channel: ProviderCliReleaseChannel): ProviderCliReleaseFeed =>
+  ({ url: `https://registry.npmjs.org/${npmPackage}/${channel}`, format: "npm-dist-tag" });
 
 export const PROVIDER_CLI_DEFINITIONS: Record<ProviderCliUpdateProviderType, ProviderCliDefinition> = {
   "claude-code": {
     npmPackage: "@anthropic-ai/claude-code",
     selfUpdateArgs: ["update"],
-    latestVersionUrl: npmDistTagUrl("@anthropic-ai/claude-code"),
+    // `claude update` downloads from this channel, which can trail the npm release by hours.
+    nativeFeed: (channel) => ({ url: `https://downloads.claude.ai/claude-code-releases/${channel}`, format: "claude-native" }),
   },
   "codex-cli": {
     npmPackage: "@openai/codex",
     selfUpdateArgs: ["update"],
-    latestVersionUrl: npmDistTagUrl("@openai/codex"),
+    // `codex update` installs this channel's release, which can trail the npm release.
+    nativeFeed: () => ({ url: "https://releases.openai.com/codex/channels/latest", format: "codex-native" }),
   },
   "cursor-agent": {
     npmPackage: null,
     selfUpdateArgs: ["update"],
     // Cursor publishes no version API or channels; its installer script pins the current build.
-    latestVersionUrl: () => "https://cursor.com/install",
+    nativeFeed: () => ({ url: "https://cursor.com/install", format: "cursor-installer" }),
   },
 };
 
@@ -70,7 +87,11 @@ export interface ProviderCliInstallPlan {
   manualReason: string | null;
   /** Install identity; an update is refused when it changed since the check. */
   lockKey: string;
+  versionSource: ProviderCliVersionSource;
 }
+
+/** A plan before its version source is settled; a branch that knows better sets it itself. */
+type DraftInstallPlan = Omit<ProviderCliInstallPlan, "versionSource"> & { versionSource?: ProviderCliVersionSource };
 
 const pathFor = (platform: NodeJS.Platform) => (platform === "win32" ? win32 : posix);
 const slashed = (value: string): string => value.replace(/\\/g, "/");
@@ -100,11 +121,11 @@ const manualPlan = (
   lockKey: string,
   manualReason: string,
   displayCommand: string | null,
-): ProviderCliInstallPlan => ({ method, command: null, displayCommand, manualReason, lockKey });
+): DraftInstallPlan => ({ method, command: null, displayCommand, manualReason, lockKey });
 
-type FinishInstallPlan = (method: ProviderCliInstallMethod, command: ProviderCliCommand, writableDir: string, sudoHint: boolean) => ProviderCliInstallPlan;
+type FinishInstallPlan = (method: ProviderCliInstallMethod, command: ProviderCliCommand, writableDir: string, sudoHint: boolean) => DraftInstallPlan;
 
-const resolveNodePackageInstallPlan = (input: ProviderCliInstallInput, finish: FinishInstallPlan): ProviderCliInstallPlan | null => {
+const resolveNodePackageInstallPlan = (input: ProviderCliInstallInput, finish: FinishInstallPlan): DraftInstallPlan | null => {
   const { platform, probe } = input;
   const paths = pathFor(platform);
   const real = slashed(input.realPath);
@@ -154,19 +175,37 @@ const resolveNodePackageInstallPlan = (input: ProviderCliInstallInput, finish: F
       probe,
     ) ?? "npm";
     const modulesDir = platform === "win32" ? `${prefix}/node_modules` : `${prefix}/lib/node_modules`;
-    return finish(
+    const npmPlan = finish(
       "npm",
       { file: npm, args: ["install", "--global", spec, "--prefix", nativePath(prefix, platform), "--no-fund", "--no-audit"] },
       modulesDir,
       true,
     );
+    // `npm outdated` only knows the `latest` tag; a `stable` install keeps reading its dist-tag.
+    return (input.releaseChannel ?? "latest") === "latest"
+      ? { ...npmPlan, versionSource: { kind: "npm-outdated", npm, prefix: nativePath(prefix, platform), npmPackage } }
+      : npmPlan;
   }
 
   return null;
 };
 
-/** Decides how the CLI at `realPath` must be updated. */
+/** Decides how the CLI at `realPath` must be updated, and where its newest version is read. */
 export const resolveProviderCliInstallPlan = (input: ProviderCliInstallInput): ProviderCliInstallPlan => {
+  const draft = resolveDraftInstallPlan(input);
+  if (draft.versionSource) return { ...draft, versionSource: draft.versionSource };
+  const definition = PROVIDER_CLI_DEFINITIONS[input.providerType];
+  const channel = input.releaseChannel ?? "latest";
+  // Claude's old `~/.claude/local` install is an npm project that `claude update` updates through npm.
+  const npmManagedClaude = input.providerType === "claude-code"
+    && [input.realPath, input.commandPath].some((path) => /\/\.claude\/local\//i.test(slashed(path)));
+  const feed = (draft.method === "native" && !npmManagedClaude) || !definition.npmPackage
+    ? definition.nativeFeed(channel)
+    : npmDistTagFeed(definition.npmPackage, channel);
+  return { ...draft, versionSource: { kind: "feed", feed } };
+};
+
+const resolveDraftInstallPlan = (input: ProviderCliInstallInput): DraftInstallPlan => {
   const { platform, probe } = input;
   const paths = pathFor(platform);
   const definition = PROVIDER_CLI_DEFINITIONS[input.providerType];
@@ -175,7 +214,7 @@ export const resolveProviderCliInstallPlan = (input: ProviderCliInstallInput): P
   const lockKey = (method: ProviderCliInstallMethod) => `${method}:${input.realPath}`;
   const matches = (pattern: RegExp) => pattern.test(real) || pattern.test(command);
 
-  const finish = (method: ProviderCliInstallMethod, planCommand: ProviderCliCommand, writableDir: string, sudoHint: boolean): ProviderCliInstallPlan => {
+  const finish = (method: ProviderCliInstallMethod, planCommand: ProviderCliCommand, writableDir: string, sudoHint: boolean): DraftInstallPlan => {
     const displayCommand = formatProviderCliCommand(planCommand, platform);
     const dir = nativePath(writableDir, platform);
     if (probe.isWritable(dir)) {
@@ -234,17 +273,53 @@ export const parseProviderCliVersion = (providerType: ProviderCliUpdateProviderT
   return /(\d{1,10}\.\d{1,10}\.\d{1,10}(?:-[0-9A-Za-z.]+)?)/.exec(output)?.[1] ?? null;
 };
 
-/** Reads the newest version from the release feed in {@link PROVIDER_CLI_DEFINITIONS}. */
-export const parseLatestProviderCliVersion = (providerType: ProviderCliUpdateProviderType, body: string): string | null => {
-  if (providerType === "cursor-agent") {
-    return /downloads\.cursor\.com\/lab\/(\d{4}\.\d{1,2}\.\d{1,2}-[0-9a-f]+)\//i.exec(body)?.[1] ?? null;
-  }
+const SEMVER = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?$/;
+
+const parseJsonObject = (text: string): Record<string, unknown> | null => {
   try {
-    const version = (JSON.parse(body) as { version?: unknown }).version;
-    return typeof version === "string" && /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?$/.test(version) ? version : null;
+    const parsed: unknown = JSON.parse(text);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed as Record<string, unknown> : null;
   } catch {
     return null;
   }
+};
+
+/** Reads the newest version from a {@link ProviderCliReleaseFeed} body. */
+export const parseLatestProviderCliVersion = (format: ProviderCliReleaseFeed["format"], body: string): string | null => {
+  switch (format) {
+    case "cursor-installer":
+      return /downloads\.cursor\.com\/lab\/(\d{4}\.\d{1,2}\.\d{1,2}-[0-9a-f]+)\//i.exec(body)?.[1] ?? null;
+    case "claude-native": {
+      const version = body.trim();
+      return SEMVER.test(version) ? version : null;
+    }
+    case "codex-native": {
+      const tag = parseJsonObject(body)?.tag_name;
+      return typeof tag === "string" ? /^rust-v(\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?)$/.exec(tag)?.[1] ?? null : null;
+    }
+    case "npm-dist-tag": {
+      const version = parseJsonObject(body)?.version;
+      return typeof version === "string" && SEMVER.test(version) ? version : null;
+    }
+  }
+};
+
+/** What `npm outdated --json` says about one package: its newest installable version, that the install is current, or a failure. */
+export type NpmOutdatedResult = { latest: string } | { upToDate: true } | { error: string };
+
+export const parseNpmOutdated = (npmPackage: string, stdout: string): NpmOutdatedResult => {
+  const report = parseJsonObject(stdout.trim() || "{}");
+  if (!report) return { error: "npm outdated printed no readable result." };
+  const entry = report[npmPackage];
+  if (entry === undefined) {
+    // A registry failure is printed as `{"error": {"summary": ...}}`.
+    const summary = (report.error as { summary?: unknown } | undefined)?.summary;
+    if (report.error !== undefined) return { error: typeof summary === "string" ? summary : "npm outdated failed." };
+    // npm lists only packages that are behind their newest installable version.
+    return { upToDate: true };
+  }
+  const latest = (entry as { latest?: unknown } | null)?.latest;
+  return typeof latest === "string" && SEMVER.test(latest) ? { latest } : { error: "npm outdated reported no latest version." };
 };
 
 const pathKey = (env: NodeJS.ProcessEnv): string => Object.keys(env).find((key) => key.toLowerCase() === "path") ?? "PATH";

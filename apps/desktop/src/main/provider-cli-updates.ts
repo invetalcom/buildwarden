@@ -15,8 +15,8 @@ import {
   type ProviderCliUpdateStatus,
 } from "@buildwarden/shared";
 import {
-  PROVIDER_CLI_DEFINITIONS,
   parseLatestProviderCliVersion,
+  parseNpmOutdated,
   parseProviderCliVersion,
   resolveProviderCliCommandPath,
   resolveProviderCliInstallPlan,
@@ -24,12 +24,16 @@ import {
   type ProviderCliCommand,
   type ProviderCliFileProbe,
   type ProviderCliInstallPlan,
+  type ProviderCliReleaseFeed,
+  type ProviderCliVersionSource,
 } from "./provider-cli-install";
 
 const FIRST_CHECK_DELAY_MS = 30_000;
 const ENABLE_CHECK_DELAY_MS = 1_000;
 const CHECK_INTERVAL_MS = 6 * 60 * 60 * 1_000;
 const LATEST_VERSION_TIMEOUT_MS = 8_000;
+// npm retries the registry itself; a killed `npm outdated` leaves a partial download in its cache.
+const NPM_OUTDATED_TIMEOUT_MS = 60_000;
 const VERSION_PROBE_TIMEOUT_MS = 10_000;
 const UPDATE_TIMEOUT_MS = 10 * 60 * 1_000;
 const REMEMBERED_VERSION_LIMIT = 50;
@@ -47,9 +51,15 @@ export interface ProviderCliTarget {
 
 export interface ProviderCliProcessResult {
   code: number | null;
+  /** stdout and stderr, interleaved. */
   output: string;
+  /** stdout alone, for commands that print a machine-readable result there. */
+  stdout?: string;
   timedOut: boolean;
 }
+
+/** The newest version the install's updater would deliver, or word that the installed one is it. */
+type LatestVersionLookup = { version: string | null } | { upToDate: true };
 
 export interface ProviderCliUpdateServiceDeps {
   readSettings(): ProviderCliUpdateSettings;
@@ -361,9 +371,12 @@ export class ProviderCliUpdateService {
       manualReason: plan.manualReason,
       checkedAt,
     };
-    const [installed, latest] = await Promise.allSettled([this.probeVersion(resolved), this.fetchLatestVersion(target, signal)]);
+    const [installed, latest] = await Promise.allSettled([
+      this.probeVersion(resolved),
+      this.lookupLatestVersion(target, plan.versionSource, signal),
+    ]);
     const installedVersion = installed.status === "fulfilled" ? installed.value : null;
-    const latestVersion = latest.status === "fulfilled" ? latest.value : null;
+    const latestVersion = latest.status !== "fulfilled" ? null : "upToDate" in latest.value ? installedVersion : latest.value.version;
     if (installed.status === "rejected" || latest.status === "rejected") {
       const failure = installed.status === "rejected" ? installed.reason : latest.status === "rejected" ? latest.reason : null;
       return { ...withPlan, installedVersion, latestVersion, state: "error", message: errorMessage(failure) };
@@ -429,17 +442,51 @@ export class ProviderCliUpdateService {
     return parseProviderCliVersion(resolved.target.providerType, result.output);
   }
 
-  private async fetchLatestVersion(target: ProviderCliTarget, signal: AbortSignal): Promise<string | null> {
-    const { providerType } = target;
+  private async lookupLatestVersion(
+    target: ProviderCliTarget,
+    source: ProviderCliVersionSource,
+    signal: AbortSignal,
+  ): Promise<LatestVersionLookup> {
+    if (source.kind === "feed") return { version: await this.fetchFeedVersion(source.feed, signal) };
+    return this.readNpmOutdated(target, source);
+  }
+
+  private async fetchFeedVersion(feed: ProviderCliReleaseFeed, signal: AbortSignal): Promise<string | null> {
     const timeout = AbortSignal.timeout(LATEST_VERSION_TIMEOUT_MS);
     const combined = AbortSignal.any([signal, timeout]);
     try {
-      const body = await this.deps.fetchText(PROVIDER_CLI_DEFINITIONS[providerType].latestVersionUrl(target.releaseChannel ?? "latest"), combined);
-      return parseLatestProviderCliVersion(providerType, body);
+      return parseLatestProviderCliVersion(feed.format, await this.deps.fetchText(feed.url, combined));
     } catch (error) {
       if (timeout.aborted) throw new Error("The release feed did not respond in time.", { cause: error });
       throw new Error(`Could not reach the release feed: ${errorMessage(error)}`, { cause: error });
     }
+  }
+
+  /**
+   * Asks the npm that owns the install, with the updater's environment. Unlike the registry's
+   * `latest` tag, its answer honors `min-release-age` and `before`, which hold `npm install` back.
+   */
+  private async readNpmOutdated(
+    target: ProviderCliTarget,
+    source: Extract<ProviderCliVersionSource, { kind: "npm-outdated" }>,
+  ): Promise<LatestVersionLookup> {
+    const command = this.resolveExecutable({
+      file: source.npm,
+      args: ["outdated", "--global", "--prefix", source.prefix, "--json", source.npmPackage],
+    });
+    const baseEnv = { ...(await this.deps.resolveUpdateEnv()), ...target.env };
+    const result = await this.deps.runProcess(command, {
+      env: withExecutableDirOnPath(baseEnv, command.file, this.deps.platform),
+      timeoutMs: NPM_OUTDATED_TIMEOUT_MS,
+    });
+    if (result.timedOut) throw new Error("npm did not answer in time.");
+    // Exit code 1 means "outdated" as well as "failed"; a failure prints an error object.
+    if (result.code !== 0 && result.code !== 1) {
+      throw new Error(lastOutputLine(result.output) || `npm outdated exited with code ${String(result.code)}.`);
+    }
+    const outdated = parseNpmOutdated(source.npmPackage, result.stdout ?? result.output);
+    if ("error" in outdated) throw new Error(`npm could not check for updates: ${outdated.error}`);
+    return "upToDate" in outdated ? outdated : { version: outdated.latest };
   }
 
   /**
@@ -601,11 +648,16 @@ export const spawnProviderCliProcess = (
       ...(launch.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
     });
     let output = "";
+    let stdout = "";
     let timedOut = false;
     let settled = false;
     let forceTimer: ReturnType<typeof setTimeout> | undefined;
     const append = (chunk: unknown) => {
       output = `${output}${String(chunk)}`.slice(-MAX_PROCESS_OUTPUT_CHARS);
+    };
+    const appendStdout = (chunk: unknown) => {
+      stdout = `${stdout}${String(chunk)}`.slice(-MAX_PROCESS_OUTPUT_CHARS);
+      append(chunk);
     };
     const finish = (settle: () => void) => {
       if (settled) return;
@@ -631,16 +683,16 @@ export const spawnProviderCliProcess = (
       forceTimer = setTimeout(() => {
         child.stdout.destroy();
         child.stderr.destroy();
-        finish(() => resolve({ code: null, output, timedOut }));
+        finish(() => resolve({ code: null, output, stdout, timedOut }));
       }, PROCESS_CLOSE_GRACE_MS);
     }, options.timeoutMs);
-    child.stdout.on("data", append);
+    child.stdout.on("data", appendStdout);
     child.stderr.on("data", append);
     child.on("error", (error) => {
       finish(() => reject(new Error(`Could not start ${command.file} (${error.message}).`, { cause: error })));
     });
     child.on("close", (code) => {
-      finish(() => resolve({ code, output, timedOut }));
+      finish(() => resolve({ code, output, stdout, timedOut }));
     });
   });
 
