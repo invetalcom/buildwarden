@@ -61,7 +61,9 @@ const readLegacyProjectRunBaseBranches = (
 };
 
 /** Adds and removes projects and manages their Git branches. */
-export class ProjectService extends AppService<"chats" | "projectLoops" | "runDeletion" | "settings" | "turnState" | "workspaceGuard"> {
+export class ProjectService extends AppService<
+  "chats" | "orchestrationRecovery" | "projectLoops" | "runDeletion" | "settings" | "turnState" | "workspaceGuard"
+> {
   /** Consolidates the former per-run base setting into the single editable project base branch. */
   async migrateProjectBaseBranches(): Promise<void> {
     const settings = this.db.getSettings();
@@ -473,6 +475,9 @@ export class ProjectService extends AppService<"chats" | "projectLoops" | "runDe
 
   async deleteProject(projectId: string): Promise<void> {
     const project = this.db.getProject(projectId);
+    // Before anything is removed: while a linked host cannot confirm the stop, the project stays as it is.
+    const orchestrationIds = this.db.listOrchestrationIdsForProject(projectId);
+    await this.services.orchestrationRecovery.stopLinkedHostRuns(orchestrationIds, "project");
 
     // Loops first: this cancels their timers/runs and removes loop rows, runs, and stored screenshots.
     for (const loop of this.db.listProjectLoops(projectId)) {
@@ -496,6 +501,12 @@ export class ProjectService extends AppService<"chats" | "projectLoops" | "runDe
       await this.services.runDeletion.deleteRunResources(project.repoPath, run, "project");
     }
 
+    try {
+      await this.services.orchestrationRecovery.removeOrchestrationArtifacts(orchestrationIds);
+    } catch (artifactError) {
+      // The rows still go: a leftover folder is only disk space, a leftover row breaks the next start.
+      this.logControllerWarn("Could not remove orchestration files while deleting the project.", { projectId, error: artifactError });
+    }
     await this.secrets.deleteSecret(projectForgeTokenSecretKey(projectId));
     this.services.settings.setProjectForgePrMonitorInterval(projectId, 0);
     this.db.deleteProject(projectId);

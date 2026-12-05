@@ -3455,12 +3455,41 @@ export class BuildWardenDatabase {
     this.transaction(() => this.deleteProjectRows(projectId));
   }
 
+  /**
+   * The orchestrations of a project's runs. Without this, their rows outlive the project and the
+   * recovery at the next start fails on a coordinator run that no longer exists.
+   */
+  private deleteOrchestrationRowsForProject(projectId: string): void {
+    const orchestrations = "select id from orchestrations where project_id = ?";
+    for (const table of [
+      "orchestration_adoptions",
+      "orchestration_operations",
+      "orchestration_effects",
+      "orchestration_task_messages",
+      "orchestration_events",
+      "orchestration_tasks",
+      "orchestration_waves",
+    ]) {
+      this.run(`delete from ${table} where orchestration_id in (${orchestrations})`, [projectId]);
+    }
+    this.run(
+      `
+      delete from orchestration_cleanup_jobs
+      where orchestration_id in (${orchestrations})
+        or coordinator_run_id in (select id from runs where project_id = ?)
+      `,
+      [projectId, projectId],
+    );
+    this.run("delete from orchestrations where project_id = ?", [projectId]);
+  }
+
   private deleteProjectRows(projectId: string): void {
     const runIds = this.all<{ id: string }>("select id from runs where project_id = ?", [projectId]).map(({ id }) => id);
     for (const runId of runIds) {
       this.derivedRunStateCache.delete(runId);
     }
 
+    this.deleteOrchestrationRowsForProject(projectId);
     this.run("delete from automation_workflow_runs where project_id = ?", [projectId]);
     this.run("delete from project_automations where project_id = ?", [projectId]);
     this.run("delete from run_forge_links where run_id in (select id from runs where project_id = ?)", [projectId]);
@@ -6856,6 +6885,10 @@ export class BuildWardenDatabase {
 
   completeOrchestrationCleanupJob(id: string): void {
     this.run("delete from orchestration_cleanup_jobs where id = ?", [id]);
+  }
+
+  listOrchestrationIdsForProject(projectId: string): string[] {
+    return this.all<{ id: string }>("select id from orchestrations where project_id = ? order by created_at asc", [projectId]).map(({ id }) => id);
   }
 
   deleteOrchestrationData(orchestrationId: string): void {
