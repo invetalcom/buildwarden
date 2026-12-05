@@ -206,7 +206,7 @@ describe("startup recovery", () => {
     controller.reconcileOrchestrationsAfterRestart.mockRejectedValue(new Error("orchestration row"));
     const log = vi.fn();
 
-    await reconcileStartupState(controller, log);
+    await reconcileStartupState(controller, log).completed;
 
     expect(controller.reconcileOrphanedActiveSessions).toHaveBeenCalled();
     expect(controller.startHistorySearchBackfill).toHaveBeenCalled();
@@ -220,12 +220,37 @@ describe("startup recovery", () => {
     controller.reconcileOrphanedActiveSessions.mockRejectedValue(new Error("database locked"));
     const log = vi.fn();
 
-    await reconcileStartupState(controller, log);
+    await reconcileStartupState(controller, log).completed;
 
     expect(controller.startHistorySearchBackfill).toHaveBeenCalled();
     expect(controller.reconcileOrchestrationsAfterRestart).not.toHaveBeenCalled();
     expect(controller.reconcileCouncilAfterRestart).not.toHaveBeenCalled();
     expect(controller.resumeActiveProjectLoops).not.toHaveBeenCalled();
     expect(log).toHaveBeenCalledOnce();
+  });
+
+  it("lets the first snapshot through once interrupted runs are marked, before resumed work finishes", async () => {
+    const controller = startupController();
+    let finishOrchestrations: () => void = () => undefined;
+    controller.reconcileOrchestrationsAfterRestart.mockImplementation(() => new Promise<undefined>((resolve) => {
+      finishOrchestrations = () => resolve(undefined);
+    }));
+    const reconciliation = reconcileStartupState(controller, vi.fn());
+    let completed = false;
+    void reconciliation.completed.then(() => {
+      completed = true;
+    });
+
+    await reconciliation.snapshotReady;
+
+    expect(controller.migrateProjectBaseBranches).toHaveBeenCalled();
+    expect(controller.reconcileOrphanedActiveSessions).toHaveBeenCalled();
+    await vi.waitFor(() => expect(controller.reconcileOrchestrationsAfterRestart).toHaveBeenCalled());
+    expect(completed).toBe(false);
+    expect(controller.resumeActiveProjectLoops).not.toHaveBeenCalled();
+
+    finishOrchestrations();
+    await reconciliation.completed;
+    expect(controller.resumeActiveProjectLoops).toHaveBeenCalled();
   });
 });
