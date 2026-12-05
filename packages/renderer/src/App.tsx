@@ -94,6 +94,7 @@ import {
 import { applyDesignBackgroundImage, applyDesignSchemeToDocument } from "./lib/design-scheme";
 import { hasCouncilSurface } from "./components/app/use-council";
 import { gateRunValidationPanel } from "./components/app/run-workspace-layout";
+import { LazyPanelErrorBoundary } from "./components/app/lazy-panel-error-boundary";
 import { loadRunDiff } from "./lib/run-diff-loading";
 import { resolveBookmarkOriginal } from "./lib/bookmark-original";
 import {
@@ -5424,6 +5425,7 @@ export const App = () => {
       {sidebarFullHeight ? null : statusBar}
 
       {welcomeOpen ? (
+        <LazyPanelErrorBoundary floating label="welcome dialog">
         <Suspense fallback={null}>
         <WelcomeDialog
           stepKey={welcomeStepKey}
@@ -5513,6 +5515,7 @@ export const App = () => {
           }}
         />
         </Suspense>
+        </LazyPanelErrorBoundary>
       ) : null}
 
       <AppNotifications
@@ -5550,6 +5553,7 @@ export const App = () => {
       />
 
       {commitDialogRun || publishDialogRun || branchPublishDialogRun || continueDialogRun || confirmDialog ? (
+      <LazyPanelErrorBoundary floating label="dialog">
       <Suspense fallback={null}>
       <RunActionDialogs
         busy={busy}
@@ -5603,6 +5607,7 @@ export const App = () => {
         onResolveConfirmation={resolveConfirmation}
       />
       </Suspense>
+      </LazyPanelErrorBoundary>
       ) : null}
 
     </div>
