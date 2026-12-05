@@ -507,6 +507,7 @@ const api: DesktopApi = {
   respondToChatUserInput: (chatId: string, requestId: string, answers: RunUserInputAnswers) =>
     invoke(IPC_CHANNELS.respondToChatUserInput, chatId, requestId, answers),
   refreshSnapshot: () => invoke(IPC_CHANNELS.refreshSnapshot),
+  getAppSettings: (keys: string[]) => invoke(IPC_CHANNELS.getAppSettings, keys),
   setAppSetting: (key: string, value: string) => invoke(IPC_CHANNELS.setAppSetting, key, value),
   setProjectRevisionVerificationPolicy: (projectId: string, enabled: boolean) => invoke(IPC_CHANNELS.setProjectRevisionVerificationPolicy, projectId, enabled),
   saveNetworkProxySettings: (input: NetworkProxySettingsInput) => invoke(IPC_CHANNELS.saveNetworkProxySettings, input),

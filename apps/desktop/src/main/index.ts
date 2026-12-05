@@ -2105,6 +2105,8 @@ const bootstrap = async (): Promise<void> => {
     controller.respondToChatUserInput(chatId, requestId, answers),
   );
   ipcMain.handle(IPC_CHANNELS.setProjectRevisionVerificationPolicy, (_, projectId: string, enabled: boolean) => controller.setProjectRevisionVerificationPolicy(projectId, enabled));
+  ipcMain.handle(IPC_CHANNELS.getAppSettings, (_, keys: unknown) =>
+    controller.getAppSettings(Array.isArray(keys) ? keys.filter((key): key is string => typeof key === "string") : []));
   ipcMain.handle(IPC_CHANNELS.setAppSetting, async (_, key: string, value: string) => {
     await controller.setAppSetting(key, value);
     refreshAppMenu();

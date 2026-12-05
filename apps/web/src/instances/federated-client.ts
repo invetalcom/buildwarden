@@ -230,6 +230,10 @@ export class FederatedWorkspace {
       if (Date.now() - this.lastRefresh > 5_000) { this.lastRefresh = Date.now(); this.manager.getSnapshot().instances.forEach((entry) => { void this.manager.refresh(entry.connection.id); }); }
       return this.snapshot(defaultId);
     }
+    if (method === "getAppSettings") {
+      const { settings } = this.snapshot(defaultId);
+      return Object.fromEntries((args[0] as string[]).filter((key) => Object.hasOwn(settings, key)).map((key) => [key, settings[key]]));
+    }
     if (AGGREGATE_READS.has(method)) return this.aggregate(method, args);
     if (method === "setAppSetting" && isRemoteBrowserSetting(args[0] as string)) {
       const client = this.manager.getSnapshot().instances.find((entry) => entry.client)?.client;

@@ -5830,6 +5830,8 @@ export interface DesktopApi {
   getRunPublishOptions(runId: string): Promise<RunPublishOptions>;
   activateRun(runId: string): Promise<void>;
   releaseRun(runId: string): Promise<void>;
+  /** Reads the given app settings without loading the whole snapshot; keys that are not set are left out. */
+  getAppSettings(keys: string[]): Promise<Record<string, string>>;
   setAppSetting(key: string, value: string): Promise<void>;
   setProjectRevisionVerificationPolicy(projectId: string, enabled: boolean): Promise<void>;
   saveNetworkProxySettings(input: NetworkProxySettingsInput): Promise<NetworkProxySettingsSnapshot>;
@@ -6906,6 +6908,7 @@ export const IPC_CHANNELS = {
   respondToChatUserInput: "buildwarden:respond-to-chat-user-input",
   refreshSnapshot: "buildwarden:refresh-snapshot",
   runEvent: "buildwarden:run-event",
+  getAppSettings: "buildwarden:get-app-settings",
   setAppSetting: "buildwarden:set-app-setting",
   setProjectRevisionVerificationPolicy: "buildwarden:set-project-revision-verification-policy",
   saveNetworkProxySettings: "buildwarden:save-network-proxy-settings",

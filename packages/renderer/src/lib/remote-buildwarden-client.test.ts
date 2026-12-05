@@ -262,6 +262,14 @@ describe("remote BuildWarden client", () => {
     expect((await reopened.refreshSnapshot()).settings[APP_SETTING_KEYS.sidebarUncategorizedSection]).toBe("false");
   });
 
+  it("reads only the asked settings, including browser preferences", async () => {
+    const fetcher = vi.fn(async () => rpcResponse(snapshot));
+    const client = createRemoteBuildWardenClient({ fetch: fetcher as typeof fetch });
+    await client.setAppSetting(APP_SETTING_KEYS.sidebarHideActiveRuns, "true");
+
+    expect(await client.getAppSettings([APP_SETTING_KEYS.sidebarHideActiveRuns, "not-set"])).toEqual({ [APP_SETTING_KEYS.sidebarHideActiveRuns]: "true" });
+  });
+
   it("omits trailing undefined optional arguments from RPC requests", async () => {
     const fetcher = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
       const request = JSON.parse(String(init?.body)) as { requestId: string };
