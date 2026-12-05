@@ -6,7 +6,7 @@ import { cn } from "../../lib/cn";
 import { useOptionalBuildWardenClient } from "../../lib/buildwarden-client";
 import { Button } from "../ui/button";
 import { ActivityMarkdownOrGitDiff } from "./activity-message-body";
-import { GitDiffPreview } from "./git-diff-preview";
+import { GitDiffPreview } from "./lazy-git-diff-preview";
 import { looksLikeGitDiff } from "./git-diff-utils";
 import {
   canCancelToolBatchShell,

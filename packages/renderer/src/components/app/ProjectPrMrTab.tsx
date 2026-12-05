@@ -58,13 +58,13 @@ import { ForgeChecksView } from "./ForgeChecksView";
 import type { ForgeRequestActionTarget } from "./forge-request-actions";
 import { AnchorDropdownPortal } from "./anchor-dropdown-portal";
 import { CodeMapView } from "./CodeMapView";
-import {
-  GitDiffPreview,
-  type DiffLineCommentTarget,
-  type DiffPreviewFileSummary,
-  type DiffPreviewManualComment,
-  type GitDiffPreviewHandle,
+import type {
+  DiffLineCommentTarget,
+  DiffPreviewFileSummary,
+  DiffPreviewManualComment,
+  GitDiffPreviewHandle,
 } from "./git-diff-preview";
+import { GitDiffPreview } from "./lazy-git-diff-preview";
 import { countChangedFilesInDiff } from "./git-diff-utils";
 import { clampRequestListWidth, readStoredRequestListWidth, writeStoredRequestListWidth } from "./project-forge-list-width";
 import {

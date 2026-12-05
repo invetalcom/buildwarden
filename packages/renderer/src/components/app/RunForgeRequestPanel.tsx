@@ -23,7 +23,7 @@ import { cn } from "../../lib/cn";
 import { Button } from "../ui/button";
 import { TabList, TabPanel } from "../ui/tabs";
 import { Textarea } from "../ui/textarea";
-import { GitDiffPreview } from "./git-diff-preview";
+import { GitDiffPreview } from "./lazy-git-diff-preview";
 import { ForgeRequestActionBar } from "./ForgeRequestActionBar";
 import { ForgeChecksView } from "./ForgeChecksView";
 import {

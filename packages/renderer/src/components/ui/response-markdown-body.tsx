@@ -1,4 +1,4 @@
-import { Fragment, memo, useMemo, type ComponentProps } from "react";
+import { Fragment, memo, useEffect, useMemo, useState, type ComponentProps } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import rehypeRaw from "rehype-raw";
 import rehypeSanitize from "rehype-sanitize";
@@ -6,8 +6,6 @@ import rehypeSlug from "rehype-slug";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import remarkGemoji from "remark-gemoji";
-import rehypeKatex from "rehype-katex";
-import "katex/dist/katex.min.css";
 import { splitResponseMarkdownBlocks } from "./response-markdown-blocks";
 import { prepareResponseMarkdown } from "./response-markdown-preparation";
 import { responseAlerts } from "./response-alerts";
@@ -21,6 +19,41 @@ const remarkPlugins: NonNullable<ComponentProps<typeof ReactMarkdown>["remarkPlu
 // \url, \includegraphics and \html*; the limits stop formulas from blowing up layout or CPU.
 const katexOptions = { throwOnError: false, strict: "ignore", trust: false, maxSize: 20, maxExpand: 300, output: "htmlAndMathml" } as const;
 
+type RehypePlugins = NonNullable<ComponentProps<typeof ReactMarkdown>["rehypePlugins"]>;
+type RehypeKatex = typeof import("rehype-katex").default;
+// KaTeX (about 0.25 MB plus its stylesheet) loads the first time a response contains math.
+let rehypeKatex: RehypeKatex | null = null;
+let rehypeKatexLoad: Promise<RehypeKatex> | null = null;
+/** Loads the math renderer; responses that contain math render it once this settles. */
+// eslint-disable-next-line react-refresh/only-export-components
+export const loadMathRendering = (): Promise<RehypeKatex> =>
+  (rehypeKatexLoad ??= Promise.all([import("rehype-katex"), import("katex/dist/katex.min.css")]).then(([module]) => {
+    rehypeKatex = module.default;
+    return module.default;
+  }).catch((error: unknown) => {
+    rehypeKatexLoad = null;
+    throw error;
+  }));
+// Prepared Markdown writes all math as `$$…$$` or as a `math` code fence (see `response-math.ts`).
+const MATH_SYNTAX = /\$\$|(?:```|~~~)\s*math\b/;
+
+/** The math plugin once it is loaded, or null while the content has no math or it is still loading. */
+const useMathRendering = (markdown: string): RehypeKatex | null => {
+  const needsMath = MATH_SYNTAX.test(markdown);
+  const [loaded, setLoaded] = useState<RehypeKatex | null>(() => rehypeKatex);
+  useEffect(() => {
+    if (!needsMath || loaded) return;
+    let active = true;
+    void loadMathRendering().then((plugin) => {
+      if (active) setLoaded(() => plugin);
+    }, () => undefined);
+    return () => {
+      active = false;
+    };
+  }, [loaded, needsMath]);
+  return needsMath ? loaded : null;
+};
+
 type MarkdownProps = {
   content: string;
   components: Components;
@@ -29,10 +62,14 @@ type MarkdownProps = {
 /** Renders the content as one Markdown document. */
 export const ResponseMarkdownBlock = memo(function ResponseMarkdownBlock({ content, components }: MarkdownProps) {
   const prepared = useMemo(() => prepareResponseMarkdown(content), [content]);
-  const rehypePlugins = useMemo<NonNullable<ComponentProps<typeof ReactMarkdown>["rehypePlugins"]>>(() => [
+  const mathPlugin = useMathRendering(prepared.markdown);
+  const rehypePlugins = useMemo<RehypePlugins>(() => {
     // Slugs before sanitizing: it prefixes them with `user-content-`, which `response-anchors.ts` expects.
-    rehypeRaw, prepared.rehypeRestoreImages, rehypeSlug, [rehypeSanitize, markdownSanitizeSchema], [rehypeKatex, katexOptions], responseAlerts, responseMediaLayout,
-  ], [prepared]);
+    const plugins: RehypePlugins = [rehypeRaw, prepared.rehypeRestoreImages, rehypeSlug, [rehypeSanitize, markdownSanitizeSchema]];
+    if (mathPlugin) plugins.push([mathPlugin, katexOptions]);
+    plugins.push(responseAlerts, responseMediaLayout);
+    return plugins;
+  }, [mathPlugin, prepared]);
   return <ReactMarkdown remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins}
     urlTransform={responseUrlTransform} components={components}>{prepared.markdown}</ReactMarkdown>;
 });
