@@ -136,7 +136,7 @@ describe("startup recovery", () => {
     secrets.readSecret.mockResolvedValue("key");
     const { run } = addRun("retired-provider" as ProviderType, "Unknown provider");
     db.updateRunStatus(run.id, "cancelled");
-    db.setSetting(`runCheckpoint:${run.id}`, JSON.stringify({ round: 3, memo: "Resume the earlier task" }));
+    db.setRunCheckpointJson(run.id, JSON.stringify({ round: 3, memo: "Resume the earlier task" }));
     const stepsBefore = db.getRunSteps(run.id).length;
 
     await expect(controller.resumeRunFromCheckpoint(run.id)).rejects.toThrow("does not support (retired-provider)");

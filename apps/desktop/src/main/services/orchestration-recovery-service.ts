@@ -52,20 +52,7 @@ export class OrchestrationRecoveryService extends AppService<
       // A task on a linked host has no run here to delete. Its host run is stopped first; while the
       // host cannot confirm, the deletion fails and stays retryable, so the host run is not orphaned.
       const nestedOrchestrationIds = Array.isArray(impact.nestedOrchestrationIds) ? impact.nestedOrchestrationIds : [];
-      for (const id of [orchestration.id, ...nestedOrchestrationIds]) {
-        for (const task of this.db.listOrchestrationTasks(id)) {
-          // A host that is still answering start_run may be creating a run this deletion could not stop.
-          if (task.remote && this.services.orchestrationRemote.isStarting(task.id)) {
-            throw new Error(`A task is being started on ${task.remote.hostLabel}. Delete the run again in a moment.`);
-          }
-          // A host run whose pending stop could not be saved is known only in memory; once the row
-          // is deleted, nothing could save that stop any more.
-          if (task.remote) await this.services.orchestrationRemote.stopUnsavedHostRun(task.id);
-          if (task.remote?.runId && (!ORCHESTRATION_TERMINAL_TASK_STATUSES.has(task.status) || task.remote.stopPending)) {
-            await this.services.orchestrationRemote.cancelRemoteRun(task);
-          }
-        }
-      }
+      await this.stopLinkedHostRuns([orchestration.id, ...nestedOrchestrationIds], "run");
       for (const id of orderedRunIds) {
         await this.services.processes.stopRunOwnedProcesses(id);
       }
@@ -92,17 +79,8 @@ export class OrchestrationRecoveryService extends AppService<
         }
       }
 
-      const artifactRoot = this.services.orchestration.getOrchestrationArtifactRoot();
       const nestedIds = Array.isArray(impact.nestedOrchestrationIds) ? impact.nestedOrchestrationIds : [];
-      for (const id of [...nestedIds, orchestration.id]) {
-        const orchestrationArtifactPath = join(artifactRoot, id);
-        if (existsSync(orchestrationArtifactPath)) {
-          await removeOwnedOrchestrationArtifact(artifactRoot, orchestrationArtifactPath);
-        }
-        if (existsSync(orchestrationArtifactPath)) {
-          throw new Error(`An app-owned orchestration artifact directory remains: ${orchestrationArtifactPath}`);
-        }
-      }
+      await this.removeOrchestrationArtifacts([...nestedIds, orchestration.id]);
 
       this.db.deleteBookmarksForRunIds(runIds);
       this.db.deleteChatBookmarksForRunIds(runIds);
@@ -146,6 +124,68 @@ export class OrchestrationRecoveryService extends AppService<
     }
   }
 
+  /**
+   * Stops the runs these orchestrations started on linked hosts. Such a task has no run here to
+   * delete, so this comes before its row is removed. It throws while a host cannot confirm, which
+   * keeps the deletion of `subject` retryable instead of leaving a host run without an owner.
+   */
+  async stopLinkedHostRuns(orchestrationIds: readonly string[], subject: "run" | "project"): Promise<void> {
+    for (const id of orchestrationIds) {
+      for (const task of this.db.listOrchestrationTasks(id)) {
+        // A host that is still answering start_run may be creating a run this deletion could not stop.
+        if (task.remote && this.services.orchestrationRemote.isStarting(task.id)) {
+          throw new Error(`A task is being started on ${task.remote.hostLabel}. Delete the ${subject} again in a moment.`);
+        }
+        // A host run whose pending stop could not be saved is known only in memory; once the row
+        // is deleted, nothing could save that stop any more.
+        if (task.remote) await this.services.orchestrationRemote.stopUnsavedHostRun(task.id);
+        if (task.remote?.runId && (!ORCHESTRATION_TERMINAL_TASK_STATUSES.has(task.status) || task.remote.stopPending)) {
+          await this.services.orchestrationRemote.cancelRemoteRun(task);
+        }
+      }
+    }
+  }
+
+  /**
+   * A pending child launch is the only record of a workspace that no run owns. It is removed before
+   * the orchestrations' rows go; while one cannot be removed, this throws so the record stays.
+   */
+  async discardPendingChildWorkspaces(orchestrationIds: readonly string[]): Promise<void> {
+    for (const orchestrationId of orchestrationIds) {
+      const pending = this.db.listPendingOrchestrationEffects({ orchestrationId, kind: "launch-child" });
+      if (pending.length === 0) continue;
+      const projectId = this.db.getOrchestration(orchestrationId).projectId;
+      if (!this.db.listProjects().some((project) => project.id === projectId)) {
+        // Without the project there is no repository to remove a workspace from, now or later.
+        this.logControllerWarn("Workspaces of unfinished task launches stay on disk: their project no longer exists.", {
+          orchestrationId,
+          worktreePaths: pending.map((effect) => (effect.payload.workspace as { worktreePath?: string } | undefined)?.worktreePath ?? null),
+        });
+        continue;
+      }
+      for (const effect of pending) {
+        await this.services.orchestrationResults.resumeChildLaunch(effect);
+      }
+      if (this.db.listPendingOrchestrationEffects({ orchestrationId, kind: "launch-child" }).length > 0) {
+        throw new Error("The workspace of an unfinished task launch could not be removed.");
+      }
+    }
+  }
+
+  /** Removes the folders these orchestrations keep baselines and adoption backups in. */
+  async removeOrchestrationArtifacts(orchestrationIds: readonly string[]): Promise<void> {
+    const artifactRoot = this.services.orchestration.getOrchestrationArtifactRoot();
+    for (const id of orchestrationIds) {
+      const orchestrationArtifactPath = join(artifactRoot, id);
+      if (existsSync(orchestrationArtifactPath)) {
+        await removeOwnedOrchestrationArtifact(artifactRoot, orchestrationArtifactPath);
+      }
+      if (existsSync(orchestrationArtifactPath)) {
+        throw new Error(`An app-owned orchestration artifact directory remains: ${orchestrationArtifactPath}`);
+      }
+    }
+  }
+
   async reconcileOrchestrationsAfterRestart(): Promise<void> {
     this.services.orchestrationRemote.resumeRemoteTasks();
     // Keep interrupted receipts: a provider side effect may already have happened.
@@ -185,8 +225,9 @@ export class OrchestrationRecoveryService extends AppService<
     for (const job of this.db.listPendingOrchestrationCleanupJobs()) {
       await reconcileCleanupJob(job);
     }
+    await this.removeOrchestrationsWithoutCoordinator();
 
-    const active = this.db.listOrchestrationsWithStatuses(["active", "waiting", "paused", "attention"]);
+    const active =this.db.listOrchestrationsWithStatuses(["active", "waiting", "paused", "attention"]);
     // A workspace a failed launch could not remove stays recorded until it is gone, even after its
     // orchestration ended. Active orchestrations resume their effects below.
     const activeIds = new Set(active.map((orchestration) => orchestration.id));
@@ -419,7 +460,40 @@ export class OrchestrationRecoveryService extends AppService<
       this.services.orchestration.emitOrchestrationChanged(orchestration.id);
     };
     for (const orchestration of active) {
-      await reconcileActiveOrchestration(orchestration);
+      // One orchestration that cannot be recovered must not keep the ones after it from resuming.
+      try {
+        await reconcileActiveOrchestration(orchestration);
+      } catch (error) {
+        this.logControllerWarn("Could not reconcile an orchestration after startup.", {
+          orchestrationId: orchestration.id,
+          coordinatorRunId: orchestration.coordinatorRunId,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
+  }
+
+  /**
+   * An orchestration whose coordinator run is gone can never continue, and no page shows it any
+   * more. Its host runs are stopped first; while a host cannot confirm, it stays for the next start.
+   */
+  private async removeOrchestrationsWithoutCoordinator(): Promise<void> {
+    // A pending cleanup job still owns the files and rows of its orchestration.
+    const inCleanup = new Set(this.db.listPendingOrchestrationCleanupJobs().map((job) => job.orchestrationId));
+    for (const id of this.db.listOrchestrationIdsWithoutCoordinator()) {
+      if (inCleanup.has(id)) continue;
+      try {
+        await this.stopLinkedHostRuns([id], "run");
+        await this.discardPendingChildWorkspaces([id]);
+        await this.removeOrchestrationArtifacts([id]);
+        this.db.deleteOrchestrationData(id);
+        await this.db.flushDurable();
+      } catch (error) {
+        this.logControllerWarn("Could not remove an orchestration whose coordinator run no longer exists.", {
+          orchestrationId: id,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
     }
   }
 

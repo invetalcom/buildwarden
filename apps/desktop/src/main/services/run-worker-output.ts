@@ -19,6 +19,13 @@ import { AppService } from "./app-service";
 import { runChunkEventType } from "./run-step-content";
 import { resetUsageBaselineForFreshSession, type RunWorkerPayload } from "./worker-payloads";
 
+const withoutResumeCheckpoint = (metadata: Record<string, unknown> | undefined): Record<string, unknown> | undefined => {
+  if (!metadata || !("resumeCheckpoint" in metadata)) return metadata;
+  const published = { ...metadata };
+  delete published.resumeCheckpoint;
+  return published;
+};
+
 /** Records what a run worker reports while its turn is active. */
 export class RunWorkerOutput extends AppService<
   | "activeWorkers"
@@ -178,14 +185,17 @@ export class RunWorkerOutput extends AppService<
     if (checkpoint) {
       this.services.turnState.setRunCheckpoint(run.id, checkpoint);
     }
+    // The checkpoint is saved above. It can hold the whole model conversation, so neither a
+    // stored step nor an event sent to clients carries it.
+    const metadata = withoutResumeCheckpoint(payload.chunk.metadata);
 
-    if (payload.chunk.metadata?.silent === true) {
+    if (metadata?.silent === true) {
       this.services.runEvents.emitEvent({
         runId: run.id,
         type: eventType,
         title: payload.chunk.title ?? this.services.runEvents.defaultRunEventTitle(eventType),
         content: payload.chunk.value,
-        metadata: payload.chunk.metadata,
+        metadata,
         createdAt: new Date().toISOString(),
       });
       return;
@@ -204,7 +214,7 @@ export class RunWorkerOutput extends AppService<
           eventType,
           title: payload.chunk.title ?? this.services.runEvents.defaultRunEventTitle(eventType),
           content: payload.chunk.value,
-          metadataJson: JSON.stringify(payload.chunk.metadata ?? {}),
+          metadataJson: JSON.stringify(metadata ?? {}),
         });
       } else {
         persistedStep = await this.services.runEvents.appendRunEvent(
@@ -212,11 +222,11 @@ export class RunWorkerOutput extends AppService<
           eventType,
           payload.chunk.title ?? this.services.runEvents.defaultRunEventTitle(eventType),
           payload.chunk.value,
-          payload.chunk.metadata,
+          metadata,
         );
         streamingStepIds.set(streamId, persistedStep.id);
         let streamingStepKind: "tool-result" | "tool-progress" | "assistant" | "reasoning" =
-          payload.chunk.metadata?.assistantKind === "reasoning" ? "reasoning" : "assistant";
+          metadata?.assistantKind === "reasoning" ? "reasoning" : "assistant";
         if (payload.chunk.type === "tool-result" || payload.chunk.type === "tool-progress") {
           streamingStepKind = payload.chunk.type;
         }
@@ -228,7 +238,7 @@ export class RunWorkerOutput extends AppService<
         eventType,
         payload.chunk.title ?? this.services.runEvents.defaultRunEventTitle(eventType),
         payload.chunk.value,
-        payload.chunk.metadata,
+        metadata,
       );
     }
     this.services.runEvents.emitEvent({
@@ -236,7 +246,7 @@ export class RunWorkerOutput extends AppService<
       type: eventType,
       title: payload.chunk.title ?? this.services.runEvents.defaultRunEventTitle(eventType),
       content: payload.chunk.value,
-      metadata: payload.chunk.metadata,
+      metadata,
       createdAt: new Date().toISOString(),
       step: persistedStep,
     });
