@@ -1,3 +1,4 @@
+import { formatDate } from "../../lib/locale-format";
 import type {
   ProjectForgeActivityItem,
   ProjectForgeAuthStatus,
@@ -132,7 +133,7 @@ const formatShortDate = (value: string | null) => {
   if (Number.isNaN(date.getTime())) {
     return "";
   }
-  return date.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  return formatDate(date, { month: "short", day: "numeric" });
 };
 
 const formatActivityDate = (value: string | null) => {
@@ -143,7 +144,7 @@ const formatActivityDate = (value: string | null) => {
   if (Number.isNaN(date.getTime())) {
     return "";
   }
-  return date.toLocaleString(undefined, {
+  return formatDate(date, {
     month: "short",
     day: "numeric",
     hour: "2-digit",

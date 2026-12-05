@@ -13,6 +13,7 @@ import {
 } from "./ProjectActivityAdvancedSections";
 import { ProjectActivityExplorer } from "./ProjectActivityExplorer";
 import { getProjectInsight, parseProjectInsightData } from "./project-insight-utils";
+import { formatDate } from "../../lib/locale-format";
 
 interface ProjectActivityTabProps {
   project: ProjectSnapshot;
@@ -27,7 +28,7 @@ const formatCompactNumber = (value: number): string => compactNumberFormatter.fo
 
 const formatShortDate = (value: string | null | undefined): string => {
   if (!value) return "—";
-  return new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", year: "numeric" }).format(new Date(value));
+  return formatDate(value, { month: "short", day: "numeric", year: "numeric" });
 };
 
 const initialsForName = (name: string): string =>

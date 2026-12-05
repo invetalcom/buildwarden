@@ -34,11 +34,12 @@ import {
   type RunForgeAgentAction,
 } from "./run-forge-ui";
 import { writeClipboardText } from "../../lib/clipboard";
+import { formatDate } from "../../lib/locale-format";
 
 type PanelTab = "summary" | "checks" | "feedback" | "changes";
 
 const formatTimestamp = (value: string | null) => value
-  ? new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(new Date(value))
+  ? formatDate(value, { dateStyle: "medium", timeStyle: "short" })
   : "Unknown";
 
 const RunForgeStatusGlyph = ({ summary, className }: { summary: RunForgeRequestSummary; className?: string }) => (

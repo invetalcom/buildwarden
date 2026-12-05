@@ -16,6 +16,7 @@ import {
   ProjectActivityRepositoryHealth,
   ProjectActivityRiskSections,
 } from "./ProjectActivityAdvancedSections";
+import { formatDate } from "../../lib/locale-format";
 
 interface ProjectActivityExplorerProps {
   projectId: string;
@@ -33,7 +34,7 @@ const formatCompactNumber = (value: number): string => compactNumberFormatter.fo
 
 const formatShortDate = (value: string | null | undefined): string => {
   if (!value) return "—";
-  return new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", year: "numeric" }).format(new Date(value));
+  return formatDate(value, { month: "short", day: "numeric", year: "numeric" });
 };
 
 const dateKeyDaysAgo = (days: number): string => {

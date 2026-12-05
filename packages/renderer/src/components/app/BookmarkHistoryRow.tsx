@@ -4,6 +4,7 @@ import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { RUN_DISPLAY_STATUS_LABELS } from "./run-display-status";
 import { InstanceBadge } from "../../lib/instance-context";
+import { formatDate, formatDateTime, LIST_DATE, LIST_TIME } from "../../lib/locale-format";
 
 interface BookmarkHistoryRowProps {
   bookmark: BookmarkListEntry;
@@ -39,9 +40,9 @@ export const BookmarkHistoryRow = ({ bookmark, canRemove, onSelect, onRemove }: 
                 <span className="truncate">{bookmark.branchName}</span>
               </span> : null}
             </> : null}
-            <time dateTime={bookmark.bookmarkedAt} title={`Saved ${savedAt.toLocaleString()}`} className="tabular-nums">
-              {savedAt.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}
-              {" · "}{savedAt.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}
+            <time dateTime={bookmark.bookmarkedAt} title={`Saved ${formatDateTime(savedAt)}`} className="tabular-nums">
+              {formatDate(savedAt, LIST_DATE)}
+              {" · "}{formatDate(savedAt, LIST_TIME)}
             </time>
           </span>
         </span>
