@@ -103,6 +103,19 @@ describe("deleting a project with orchestrations", () => {
     await expect(controller.reconcileOrchestrationsAfterRestart()).resolves.toBeUndefined();
   });
 
+  it("removes the workspace of a task launch that never got a run", async () => {
+    const { dir, db, repoPath, controller, addOrchestratedProject } = await fixture();
+    const { project, orchestration, task } = addOrchestratedProject("Project", repoPath);
+    const workspace = { workspaceType: "copy", workspaceVcs: "folder", branchName: "folder", worktreePath: join(dir, "prepared-child") };
+    db.createOrchestrationEffect({ orchestrationId: orchestration.id, taskId: task.id, kind: "launch-child", payload: { workspace, phase: "cleanup" } });
+    const discard = vi.spyOn(serviceOf(controller, "runDeletion"), "discardPreparedRunWorkspace").mockResolvedValue(true);
+
+    await controller.deleteProject(project.id);
+
+    expect(discard).toHaveBeenCalledExactlyOnceWith(repoPath, workspace);
+    expect(db.listProjects()).toEqual([]);
+  });
+
   it("keeps the orchestrations of other projects", async () => {
     const { dir, db, repoPath, controller, addOrchestratedProject } = await fixture();
     const otherPath = join(dir, "other");

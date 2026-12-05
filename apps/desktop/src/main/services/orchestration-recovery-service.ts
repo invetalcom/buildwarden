@@ -146,6 +146,32 @@ export class OrchestrationRecoveryService extends AppService<
     }
   }
 
+  /**
+   * A pending child launch is the only record of a workspace that no run owns. It is removed before
+   * the orchestrations' rows go; while one cannot be removed, this throws so the record stays.
+   */
+  async discardPendingChildWorkspaces(orchestrationIds: readonly string[]): Promise<void> {
+    for (const orchestrationId of orchestrationIds) {
+      const pending = this.db.listPendingOrchestrationEffects({ orchestrationId, kind: "launch-child" });
+      if (pending.length === 0) continue;
+      const projectId = this.db.getOrchestration(orchestrationId).projectId;
+      if (!this.db.listProjects().some((project) => project.id === projectId)) {
+        // Without the project there is no repository to remove a workspace from, now or later.
+        this.logControllerWarn("Workspaces of unfinished task launches stay on disk: their project no longer exists.", {
+          orchestrationId,
+          worktreePaths: pending.map((effect) => (effect.payload.workspace as { worktreePath?: string } | undefined)?.worktreePath ?? null),
+        });
+        continue;
+      }
+      for (const effect of pending) {
+        await this.services.orchestrationResults.resumeChildLaunch(effect);
+      }
+      if (this.db.listPendingOrchestrationEffects({ orchestrationId, kind: "launch-child" }).length > 0) {
+        throw new Error("The workspace of an unfinished task launch could not be removed.");
+      }
+    }
+  }
+
   /** Removes the folders these orchestrations keep baselines and adoption backups in. */
   async removeOrchestrationArtifacts(orchestrationIds: readonly string[]): Promise<void> {
     const artifactRoot = this.services.orchestration.getOrchestrationArtifactRoot();
@@ -458,6 +484,7 @@ export class OrchestrationRecoveryService extends AppService<
       if (inCleanup.has(id)) continue;
       try {
         await this.stopLinkedHostRuns([id], "run");
+        await this.discardPendingChildWorkspaces([id]);
         await this.removeOrchestrationArtifacts([id]);
         this.db.deleteOrchestrationData(id);
         await this.db.flushDurable();

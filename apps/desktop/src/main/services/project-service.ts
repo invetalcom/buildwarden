@@ -501,11 +501,15 @@ export class ProjectService extends AppService<
       await this.services.runDeletion.deleteRunResources(project.repoPath, run, "project");
     }
 
-    try {
-      await this.services.orchestrationRecovery.removeOrchestrationArtifacts(orchestrationIds);
-    } catch (artifactError) {
-      // The rows still go: a leftover folder is only disk space, a leftover row breaks the next start.
-      this.logControllerWarn("Could not remove orchestration files while deleting the project.", { projectId, error: artifactError });
+    const recovery = this.services.orchestrationRecovery;
+    // The runs' own workspaces are gone by now; a launch that never got a run left one more.
+    for (const removeFiles of [() => recovery.discardPendingChildWorkspaces(orchestrationIds), () => recovery.removeOrchestrationArtifacts(orchestrationIds)]) {
+      try {
+        await removeFiles();
+      } catch (artifactError) {
+        // The rows still go: a leftover folder is only disk space, a leftover row breaks the next start.
+        this.logControllerWarn("Could not remove orchestration files while deleting the project.", { projectId, error: artifactError });
+      }
     }
     await this.secrets.deleteSecret(projectForgeTokenSecretKey(projectId));
     this.services.settings.setProjectForgePrMonitorInterval(projectId, 0);

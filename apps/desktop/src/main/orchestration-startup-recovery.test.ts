@@ -117,6 +117,30 @@ describe("orchestration recovery at startup", () => {
     expect(db.listPendingOrchestrationCleanupJobs()).toHaveLength(1);
   });
 
+  it("removes the workspace of an unfinished task launch before the orchestration without coordinator goes", async () => {
+    const { dir, db, controller, first } = await fixture();
+    const workspace = { workspaceType: "copy", workspaceVcs: "folder", branchName: "folder", worktreePath: join(dir, "prepared-child") };
+    // The only record of a workspace that was prepared for a child run that never came to exist.
+    const launch = db.createOrchestrationEffect({
+      orchestrationId: first.orchestration.id, taskId: first.task.id, kind: "launch-child", payload: { workspace, phase: "cleanup" },
+    });
+    db.deleteRun(first.coordinator.id);
+    const discard = vi.spyOn(serviceOf(controller, "runDeletion"), "discardPreparedRunWorkspace").mockResolvedValue(false);
+
+    await expect(controller.reconcileOrchestrationsAfterRestart()).resolves.toBeUndefined();
+
+    // While the workspace cannot be removed, its record has to stay for the next start.
+    expect(db.listOrchestrationIdsWithoutCoordinator()).toEqual([first.orchestration.id]);
+    expect(db.listPendingOrchestrationEffects({ kind: "launch-child" }).map((effect) => effect.id)).toEqual([launch.id]);
+
+    discard.mockResolvedValue(true);
+    await controller.reconcileOrchestrationsAfterRestart();
+
+    expect(discard).toHaveBeenLastCalledWith(db.listProjects()[0].repoPath, workspace);
+    expect(db.listOrchestrationIdsWithoutCoordinator()).toEqual([]);
+    expect(db.listPendingOrchestrationEffects({ kind: "launch-child" })).toEqual([]);
+  });
+
   it("keeps an orchestration without coordinator while a linked host cannot confirm the stop", async () => {
     const { db, model, controller, first } = await fixture();
     const remoteTask = db.createOrchestrationTask({
