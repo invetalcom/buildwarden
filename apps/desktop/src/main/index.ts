@@ -200,6 +200,13 @@ app.on("second-instance", (_event, argv) => {
   if (!deepLinks.handleArgv(argv) && mainWindowBootstrapped) focusMainWindow();
 });
 ipcMain.handle(IPC_CHANNELS.consumePendingDeepLink, () => deepLinks.consumePending());
+// The window loads while bootstrap still registers handlers. A preload call that arrives too early
+// waits on this instead of polling; it settles when the last handler is registered.
+let markHandlersReady: () => void = () => undefined;
+const handlersReady = new Promise<void>((resolve) => {
+  markHandlersReady = resolve;
+});
+ipcMain.handle(IPC_CHANNELS.handlersReady, () => handlersReady);
 
 const isStepContentArgs = (args: unknown[]): args is ["run" | "chat", string] =>
   args.length === 2 && (args[0] === "run" || args[0] === "chat") && typeof args[1] === "string" && args[1].length > 0 &&
@@ -2408,6 +2415,7 @@ const bootstrap = async (): Promise<void> => {
     desktopPlatform.showAutomationStartedNotification(payload);
   });
 
+  markHandlersReady();
   logInfo("Startup timing.", {
     windowCreatedAfterMs: windowCreatedAt - bootStartedAt,
     dbReadyAfterMs: dbReadyAt - bootStartedAt,

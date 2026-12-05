@@ -6956,6 +6956,8 @@ export const IPC_CHANNELS = {
   appMenuCommand: "buildwarden:app-menu-command",
   appWarning: "buildwarden:app-warning",
   consumePendingDeepLink: "buildwarden:consume-pending-deep-link",
+  /** Preload only: resolves once the main process has registered every IPC handler. */
+  handlersReady: "buildwarden:handlers-ready",
   deepLinkReceived: "buildwarden:deep-link-received",
   /** Main notifies renderer after settings changed outside the renderer (e.g. theme from the app menu). */
   appSettingsChanged: "buildwarden:app-settings-changed",
