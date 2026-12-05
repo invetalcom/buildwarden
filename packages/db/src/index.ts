@@ -3450,7 +3450,12 @@ export class BuildWardenDatabase {
     );
   }
 
+  /** One transaction, so a failed statement cannot leave a project listed without its history. */
   deleteProject(projectId: string): void {
+    this.transaction(() => this.deleteProjectRows(projectId));
+  }
+
+  private deleteProjectRows(projectId: string): void {
     const runIds = this.all<{ id: string }>("select id from runs where project_id = ?", [projectId]).map(({ id }) => id);
     for (const runId of runIds) {
       this.derivedRunStateCache.delete(runId);
@@ -3494,9 +3499,10 @@ export class BuildWardenDatabase {
     this.run("delete from chats where run_id in (select id from runs where project_id = ?)", [projectId]);
     this.run("delete from run_workspace_setup where run_id in (select id from runs where project_id = ?)", [projectId]);
     this.run("delete from run_organization where run_id in (select id from runs where project_id = ?)", [projectId]);
-    this.run("delete from runs where project_id = ?", [projectId]);
+    // Before the runs: a Lab thread refers to its implementation run, and foreign keys are enforced.
     this.run("delete from project_lab_events where thread_id in (select id from project_lab_threads where project_id = ?)", [projectId]);
     this.run("delete from project_lab_threads where project_id = ?", [projectId]);
+    this.run("delete from runs where project_id = ?", [projectId]);
     // Defense in depth: the app controller deletes loops (with their runs and stored
     // screenshots) before calling this, but the DB-level cascade keeps the tables
     // consistent for any other caller.
@@ -4075,6 +4081,8 @@ export class BuildWardenDatabase {
       this.run("delete from run_organization where run_id = ?", [runId]);
       this.derivedRunStateCache.delete(runId);
       this.run("update project_tasks set run_id = null, updated_at = ? where run_id = ?", [nowIso(), runId]);
+      // A Lab thread outlives its implementation run; the reference would block deleting the run.
+      this.run("update project_lab_threads set implementation_run_id = null, updated_at = ? where implementation_run_id = ?", [nowIso(), runId]);
       this.run("delete from attention_acknowledgements where run_id = ?", [runId]);
       this.run("delete from run_notes where run_id = ?", [runId]);
       this.run("delete from queued_follow_ups where owner_kind = 'run' and owner_id = ?", [runId]);
