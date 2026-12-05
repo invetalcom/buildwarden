@@ -274,6 +274,7 @@ const HISTORY_SEARCH_MAX_STEP_CHARS = 20_000;
 const HISTORY_SEARCH_EVENT_TYPES = "('output', 'log')";
 const SQLITE_VARIABLE_BATCH_SIZE = 900;
 const LEGACY_RUN_PROMPT_RESTORE_POINT_SETTING_PREFIX = "runPromptRestorePoint:";
+const LEGACY_RUN_CHECKPOINT_SETTING_PREFIX = "runCheckpoint:";
 
 const nowIso = () => new Date().toISOString();
 
@@ -5485,7 +5486,7 @@ export class BuildWardenDatabase {
       // Invalidate every account, including providers switched away from. No stale session can return.
       this.deleteProviderSessionRuntime(operation.input.runId, "run");
       this.run("update runs set last_provider_response_id = null where id = ?", [operation.input.runId]);
-      this.deleteSetting("runCheckpoint:" + operation.input.runId);
+      this.deleteRunCheckpoint(operation.input.runId);
     });
   }
 
@@ -5555,6 +5556,28 @@ export class BuildWardenDatabase {
 
   deleteRunPromptRestorePoint(runId: string): void {
     this.run("delete from run_restore_points where run_id = ?", [runId]);
+  }
+
+  /**
+   * The saved state an interrupted turn resumes from, as JSON. It can hold the whole model
+   * conversation, so it has a table of its own and is in neither the settings nor a snapshot.
+   */
+  getRunCheckpointJson(runId: string): string | null {
+    return this.first<{ checkpointJson: string }>(
+      "select checkpoint_json as checkpointJson from run_checkpoints where run_id = ?", [runId],
+    )?.checkpointJson ?? null;
+  }
+
+  setRunCheckpointJson(runId: string, checkpointJson: string): void {
+    this.run(
+      `insert into run_checkpoints (run_id, checkpoint_json, updated_at) values (?, ?, ?)
+       on conflict(run_id) do update set checkpoint_json = excluded.checkpoint_json, updated_at = excluded.updated_at`,
+      [runId, checkpointJson, nowIso()],
+    );
+  }
+
+  deleteRunCheckpoint(runId: string): void {
+    this.run("delete from run_checkpoints where run_id = ?", [runId]);
   }
 
   deleteSetting(key: string): void {
@@ -7083,7 +7106,35 @@ export class BuildWardenDatabase {
       end;
     `);
     this.migrateRunWorkspaceLayoutsFromSettings();
+    // One row per run instead of a settings value: a checkpoint can hold the whole model
+    // conversation, and every settings read and snapshot carried it.
+    this.exec(`
+      create table if not exists run_checkpoints (
+        run_id text primary key,
+        checkpoint_json text not null,
+        updated_at text not null
+      );
+      create trigger if not exists run_checkpoint_run_delete after delete on runs begin
+        delete from run_checkpoints where run_id = old.id;
+      end;
+    `);
+    this.migrateRunCheckpointsFromSettings();
     this.thinRemoteSessionAuthenticationAudit();
+  }
+
+  /** Moves checkpoints of earlier versions out of the settings. One of a deleted run is dropped. */
+  private migrateRunCheckpointsFromSettings(): void {
+    const legacyRows = this.all<{ key: string; value: string }>(
+      "select key, value from app_settings where key like ?",
+      [`${LEGACY_RUN_CHECKPOINT_SETTING_PREFIX}%`],
+    );
+    for (const row of legacyRows) {
+      const runId = row.key.slice(LEGACY_RUN_CHECKPOINT_SETTING_PREFIX.length);
+      if (runId && this.first<{ id: string }>("select id from runs where id = ?", [runId])) {
+        this.setRunCheckpointJson(runId, row.value);
+      }
+      this.run("delete from app_settings where key = ?", [row.key]);
+    }
   }
 
   /**
@@ -7417,6 +7468,7 @@ export const databaseSchemaSignature = (): string => {
       HISTORY_SEARCH_EVENT_TYPES,
       DEFAULT_RUN_SECTION_COLOR,
       LEGACY_RUN_PROMPT_RESTORE_POINT_SETTING_PREFIX,
+      LEGACY_RUN_CHECKPOINT_SETTING_PREFIX,
       APP_SETTING_KEYS,
     }))
     .update(BuildWardenDatabase.toString())
