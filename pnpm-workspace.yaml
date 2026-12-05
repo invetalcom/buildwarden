@@ -26,7 +26,8 @@ overrides:
   "qs@>=6.7.0 <6.16.1": 6.16.1
   "smol-toml@<1.9.1": 1.9.1
   "source-map-js@>=1.0.0 <1.2.2": 1.2.2
-  # electron-builder 26.18 still asks for tar ^7; tar 8 keeps the create/extract API it calls.
+  # electron-builder 26.18 and node-gyp (via @electron/rebuild) still ask for tar ^7. tar 8 keeps the
+  # file form of create/extract; patches/node-gyp@12.4.0.patch moves node-gyp's stream extract to `input`.
   "tar@<8.0.2": 8.1.3
   "zod@>=4.0.0 <4.6.6": ^4.6.6
   # rehype-katex 7 and micromark-extension-math 3 still ask for katex ^0.16 (GHSA-238p-pmpm-9mq7).
@@ -35,6 +36,7 @@ overrides:
   "micromark-extension-math>katex": ^0.19.1
 patchedDependencies:
   "@electron/asar@3.4.1": patches/@electron__asar@3.4.1.patch
+  "node-gyp@12.4.0": patches/node-gyp@12.4.0.patch
   "rimraf@2.6.3": patches/rimraf@2.6.3.patch
 allowBuilds:
   '@swc/core': true
