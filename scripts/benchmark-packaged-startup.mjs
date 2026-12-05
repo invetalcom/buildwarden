@@ -1,16 +1,69 @@
-// Usage: node scripts/benchmark-packaged-startup.mjs path/to/BuildWarden.exe
-// Measures bootstrap-to-ready in the actual packaged archive, with fresh profiles.
+// Usage: node scripts/benchmark-packaged-startup.mjs [path/to/BuildWarden.exe] [--runs=N]
+// Measures startup of the actual packaged archive with fresh profiles, from bootstrap to:
+//   readyMs        Electron's `ready` event
+//   windowMs       the main window's first paint (`ready-to-show`)
+//   contentMs      the app shell with its first page, after the first snapshot
+//   interactiveMs  the page answering within 50 ms, so typing is not held up by startup work
 // Inspector attachment time and OS process creation are excluded. No production files change.
+// --runs=N repeats each scenario and prints the median.
 import { spawn } from "node:child_process";
 import { mkdtempSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
-const executable = resolve(process.argv[2] ?? "apps/desktop/release/win-unpacked/BuildWarden.exe");
+const args = process.argv.slice(2);
+const runs = Math.max(1, Number(args.find((arg) => arg.startsWith("--runs="))?.slice(7) ?? 1));
+const executable = resolve(args.find((arg) => !arg.startsWith("--")) ?? "apps/desktop/release/win-unpacked/BuildWarden.exe");
 const root = mkdtempSync(join(tmpdir(), "bw-benchmark-"));
 console.log(`Isolated profiles retained at ${root}`);
 
-async function measure(label, profile, disabled) {
+/** Runs inside the app's main process, before its bootstrap code. */
+function instrument(executablePath, profilePath) {
+  const require = process.getBuiltinModule("module").createRequire(executablePath);
+  const { app, BrowserWindow } = require("electron");
+  app.setPath("userData", profilePath);
+  BrowserWindow.prototype.show = function () {};
+  const started = performance.now();
+  const since = () => Math.round(performance.now() - started);
+  const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+  let readyMs;
+  let reported = false;
+  app.once("ready", () => { readyMs = since(); });
+  const report = (result) => {
+    if (reported) return;
+    reported = true;
+    console.error(`BW_STARTUP_RESULT ${JSON.stringify({ readyMs, ...result, packaged: app.isPackaged })}`);
+    app.quit();
+  };
+  // A fresh profile also opens a hidden window that migrates old storage; only the app window counts.
+  app.on("browser-window-created", (_event, window) => {
+    window.webContents.setBackgroundThrottling(false);
+    window.once("ready-to-show", async () => {
+      if (!/index\.html(?:$|[?#])/.test(window.webContents.getURL())) return;
+      const windowMs = since();
+      const run = (code) => window.webContents.executeJavaScript(code);
+      try {
+        let contentMs;
+        for (let attempt = 0; attempt < 1500 && contentMs === undefined; attempt += 1) {
+          if (await run("Boolean(document.querySelector('div[data-ui=\"content\"]'))")) contentMs = since();
+          else await wait(10);
+        }
+        let interactiveMs;
+        for (let attempt = 0; contentMs !== undefined && attempt < 1500 && interactiveMs === undefined; attempt += 1) {
+          const sent = performance.now();
+          const delay = await run("new Promise((done) => { const start = performance.now(); setTimeout(() => done(performance.now() - start), 0); })");
+          if (delay < 50 && performance.now() - sent < 50) interactiveMs = since();
+          else await wait(10);
+        }
+        report({ windowMs, contentMs, interactiveMs });
+      } catch (error) {
+        report({ windowMs, error: String(error) });
+      }
+    });
+  });
+}
+
+async function measure(profile, disabled) {
   mkdirSync(profile, { recursive: true });
   const env = { ...process.env, APPDATA: profile, LOCALAPPDATA: profile };
   delete env.ELECTRON_RUN_AS_NODE;
@@ -23,14 +76,15 @@ async function measure(label, profile, disabled) {
   let connecting = false;
   let result;
   let failure;
-  const deadline = setTimeout(() => { failure = new Error(`Startup timed out: ${output.slice(-1500)}`); child.kill(); }, 30000);
+  const deadline = setTimeout(() => { failure = new Error(`Startup timed out: ${output.slice(-1500)}`); child.kill(); }, 60000);
   const exited = new Promise((done) => child.once("close", done));
   child.once("error", (error) => { failure = error; });
   child.stderr.on("data", async (chunk) => {
     output += chunk;
     const measured = output.match(/BW_STARTUP_RESULT (\{[^\r\n]+\})/);
     if (measured) result = JSON.parse(measured[1]);
-    const url = output.match(/ws:\/\/127\.0\.0\.1:\d+\/[\w-]+/)?.[0];
+    // Match the whole id: stderr can arrive in pieces, and a cut-off URL would never connect.
+    const url = output.match(/ws:\/\/127\.0\.0\.1:\d+\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/)?.[0];
     if (!url || connecting) return;
     connecting = true;
     try {
@@ -41,39 +95,36 @@ async function measure(label, profile, disabled) {
         pending.set(++sequence, done);
         socket.send(JSON.stringify({ id: sequence, method, params }));
       });
-      let breakpoint;
+      // Pause before each script runs until the first module of the app's main process starts. V8 does not
+      // pause for the entry module itself, only for the chunks it imports, and a line breakpoint would
+      // depend on the minified layout of the bundle. The pause can also be --inspect-brk's "Break on start",
+      // which then takes the place of the instrumentation pause, so any pause in an app script counts.
+      const appScripts = new Set();
+      let instrumentation;
       socket.onmessage = async ({ data }) => {
         const message = JSON.parse(data);
         if (message.id) { pending.get(message.id)?.(message); pending.delete(message.id); return; }
+        if (message.method === "Debugger.scriptParsed" && /[/\\]out[/\\]main[/\\]/.test(message.params.url)) {
+          appScripts.add(message.params.scriptId);
+          return;
+        }
         if (message.method !== "Debugger.paused") return;
-        if (!message.params.hitBreakpoints?.includes(breakpoint)) { await send("Debugger.resume"); return; }
+        const frame = message.params.callFrames[0];
+        if (!appScripts.has(frame?.location.scriptId)) { await send("Debugger.resume"); return; }
         const setup = await send("Debugger.evaluateOnCallFrame", {
-          callFrameId: message.params.callFrames[0].callFrameId,
-          expression: `(() => {
-            const require = process.getBuiltinModule('module').createRequire(${JSON.stringify(executable)});
-            const { app, BrowserWindow } = require('electron');
-            app.setPath('userData', ${JSON.stringify(profile)});
-            BrowserWindow.prototype.show = function() {};
-            const started = performance.now(); let readyMs;
-            app.once('ready', () => { readyMs = performance.now() - started; });
-            app.once('browser-window-created', (_event, window) => {
-              window.once('ready-to-show', () => {
-                console.error('BW_STARTUP_RESULT ' + JSON.stringify({readyMs, windowMs: performance.now() - started, packaged: app.isPackaged}));
-                app.quit();
-              });
-            });
-          })()`,
+          callFrameId: frame.callFrameId,
+          expression: `(${instrument.toString()})(${JSON.stringify(executable)}, ${JSON.stringify(profile)})`,
         });
         if (setup.error || setup.result?.exceptionDetails) {
           failure = new Error(JSON.stringify(setup)); child.kill(); return;
         }
+        await send("Debugger.removeBreakpoint", { breakpointId: instrumentation });
         await send("Debugger.resume");
         socket.close();
       };
       await new Promise((done, reject) => { socket.onopen = done; socket.onerror = reject; });
       await send("Debugger.enable");
-      const response = await send("Debugger.setBreakpointByUrl", { urlRegex: "[/\\\\]out[/\\\\]main[/\\\\]bootstrap\\.js$", lineNumber: 0 });
-      breakpoint = response.result?.breakpointId;
+      instrumentation = (await send("Debugger.setInstrumentationBreakpoint", { instrumentation: "beforeScriptExecution" })).result?.breakpointId;
       await send("Runtime.runIfWaitingForDebugger");
     } catch (error) { failure = error; child.kill(); }
   });
@@ -82,10 +133,32 @@ async function measure(label, profile, disabled) {
   socket?.close();
   if (failure) throw failure;
   if (code !== 0 || !result) throw new Error(`No startup result (${code}): ${output.slice(-2000)}`);
-  console.log(JSON.stringify({ label, ...result }));
+  if (result.error) throw new Error(`Could not read the page: ${result.error}`);
+  return result;
 }
 
-await measure("disabled", join(root, "disabled"), true);
-await measure("disabled-warm-profile", join(root, "disabled"), true);
-await measure("cold", join(root, "cached"), false);
-await measure("warm", join(root, "cached"), false);
+const median = (values) => {
+  const sorted = values.filter((value) => typeof value === "number").sort((left, right) => left - right);
+  return sorted.length ? sorted[Math.floor((sorted.length - 1) / 2)] : undefined;
+};
+
+// Each scenario starts from its own profile: the first run of "cold" fills the compile cache that "warm" reuses.
+const scenarios = [
+  { label: "disabled", profile: "disabled", disabled: true },
+  { label: "disabled-warm-profile", profile: "disabled", disabled: true },
+  { label: "cold", profile: "cached", disabled: false },
+  { label: "warm", profile: "cached", disabled: false },
+];
+const samples = new Map(scenarios.map(({ label }) => [label, []]));
+for (let index = 0; index < runs; index += 1) {
+  for (const { label, profile, disabled } of scenarios) {
+    const result = await measure(join(root, `${profile}-${index}`), disabled);
+    samples.get(label).push(result);
+    if (runs > 1) console.log(JSON.stringify({ label, run: index + 1, ...result }));
+  }
+}
+for (const { label } of scenarios) {
+  const results = samples.get(label);
+  const summary = Object.fromEntries(["readyMs", "windowMs", "contentMs", "interactiveMs"].map((key) => [key, median(results.map((result) => result[key]))]));
+  console.log(JSON.stringify({ label, ...(runs > 1 ? { median: true, runs } : {}), ...summary, packaged: results[0].packaged }));
+}
