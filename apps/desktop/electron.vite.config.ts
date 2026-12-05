@@ -33,6 +33,9 @@ const internalPackages = [
   "simple-git",
   "openai",
   "gpt-tokenizer",
+  // Bundled so its optional Bare runtime packages (bare-fs, bare-url, ... with native builds for
+  // every platform) are not shipped; under Node, tar-stream maps "fs" to Node's own module.
+  "tar-stream",
   // Shipped for the AI SDK's runtime require("undici") in URL downloads; our own imports stay bundled.
   "undici",
 ];
