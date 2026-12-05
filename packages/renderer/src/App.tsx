@@ -1347,9 +1347,6 @@ export const App = () => {
       setError(caught instanceof Error ? caught.message : "Could not load the app snapshot.");
       setSnapshotLoaded(true);
     });
-    void loadDetectedCodexInstallation();
-    void loadDetectedClaudeInstallation();
-    void loadDetectedCursorInstallation();
     void loadNetworkProxySettings();
 
     const unsubscribe = buildwarden.onRunEvent((event) => {
@@ -1473,7 +1470,7 @@ export const App = () => {
       unsubscribeOrchestrationChanged();
       unsubscribeForgeChanged();
     };
-  }, [buildwarden, loadDetectedClaudeInstallation, loadDetectedCodexInstallation, loadDetectedCursorInstallation, loadNetworkProxySettings, loadRunDetailForRun, loadSnapshot, mergeRunDetailForRun, enqueueShellApproval, refreshRunDetailForActiveRunEvent, removeShellApprovalByRequestId, removeShellApprovalsByRunId, purgeDeletedRunState, scheduleSnapshotRefresh, runDetailsByIdRef, openRunPanesRef, selectedRunIdRef]);
+  }, [buildwarden, loadNetworkProxySettings, loadRunDetailForRun, loadSnapshot, mergeRunDetailForRun, enqueueShellApproval, refreshRunDetailForActiveRunEvent, removeShellApprovalByRequestId, removeShellApprovalsByRunId, purgeDeletedRunState, scheduleSnapshotRefresh, runDetailsByIdRef, openRunPanesRef, selectedRunIdRef]);
 
   useEffect(() => {
     const oldest = automationStartedToasts.at(-1);
@@ -1549,20 +1546,25 @@ export const App = () => {
   }, [openRunPanesRef, refreshRunForgeRequestForView, runWorkspaceSelected, selectedRunIdRef, runDetailsByIdRef]);
 
   useEffect(() => {
-    if (!settingsOpen) {
+    if (settingsOpen) void loadAppPaths();
+  }, [loadAppPaths, settingsOpen]);
+
+  // Finding the provider CLIs starts processes and searches the disk. Only the provider forms in
+  // Settings and in the setup wizard show the result, so it runs when one of them opens, not at launch.
+  const providerFormsOpen = settingsOpen || welcomeOpen;
+  useEffect(() => {
+    if (!providerFormsOpen) {
       return;
     }
 
-    void loadAppPaths();
     void loadDetectedCodexInstallation();
     void loadDetectedClaudeInstallation();
     void loadDetectedCursorInstallation();
   }, [
-    loadAppPaths,
     loadDetectedClaudeInstallation,
     loadDetectedCodexInstallation,
     loadDetectedCursorInstallation,
-    settingsOpen,
+    providerFormsOpen,
   ]);
 
   useEffect(() => {
