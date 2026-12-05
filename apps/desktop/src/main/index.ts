@@ -126,6 +126,10 @@ const PROD_DB_FILE_NAME = "buildwarden.sqlite";
 const DEV_DB_FILE_NAME = "buildwarden_dev.sqlite";
 const PROD_SECRETS_FILE_NAME = "secrets.json";
 const DEV_SECRETS_FILE_NAME = "secrets_dev.json";
+/** Time the renderer gets to draw its first snapshot before optional startup work begins. */
+const FIRST_CONTENT_SETTLE_MS = 300;
+/** Starts optional startup work anyway when the renderer never asks for a snapshot. */
+const FIRST_CONTENT_FALLBACK_MS = 5_000;
 let currentDesignScheme: DesignScheme = getDefaultDesignScheme("dark");
 
 /** This process serves remote clients only: it never opens a window, a dialog or a menu. */
@@ -638,13 +642,28 @@ const bootstrap = async (): Promise<void> => {
     }
     logError("Remote operation failed.", { method, requestId, error });
   }, db);
+  // Settles shortly after the first snapshot is served, so the renderer can draw it before optional
+  // startup work (Tailscale CLI, pull request checks) competes for the CPU. Without a window, at once.
+  let markFirstSnapshotServed: () => void = () => undefined;
+  const afterFirstContent = headless ? Promise.resolve() : new Promise<void>((resolve) => {
+    const fallback = setTimeout(resolve, FIRST_CONTENT_FALLBACK_MS);
+    markFirstSnapshotServed = () => {
+      markFirstSnapshotServed = () => undefined;
+      clearTimeout(fallback);
+      setTimeout(resolve, FIRST_CONTENT_SETTLE_MS);
+    };
+  });
   remoteOperations.register("getSnapshot", async () => {
     await startupReconciliation;
-    return controller.getSnapshot();
+    const snapshot = await controller.getSnapshot();
+    markFirstSnapshotServed();
+    return snapshot;
   }, validateNoRemoteArgs);
   remoteOperations.register("refreshSnapshot", async () => {
     await startupReconciliation;
-    return controller.refreshSnapshot();
+    const snapshot = await controller.refreshSnapshot();
+    markFirstSnapshotServed();
+    return snapshot;
   }, validateNoRemoteArgs);
 
   const validateSingleRemoteStringArg = (args: unknown[]): args is [string] =>
@@ -2426,13 +2445,19 @@ const bootstrap = async (): Promise<void> => {
     await syncRemoteAccessServer();
     await controlServer.start();
     logInfo("BuildWarden is ready. Pair a browser or phone with: buildwarden pair", { url: getLoopbackUrl() });
-  } else void syncRemoteAccessServer().catch((error) => {
+  } else void afterFirstContent.then(syncRemoteAccessServer).catch((error) => {
     // Remote access is optional and Tailscale CLI operations can take longer
     // than the renderer's early IPC retry window. Keep desktop startup usable
     // while remote access initializes in the background.
     logWarn("Remote access startup synchronization failed; standalone Electron mode remains available.", { error });
   });
-  await refreshProjectForgePrMonitors(controller);
+  if (headless) {
+    await refreshProjectForgePrMonitors(controller);
+  } else {
+    void afterFirstContent.then(() => refreshProjectForgePrMonitors(controller)).catch((error) => {
+      logWarn("Could not start the pull request monitors at startup.", { error });
+    });
+  }
 };
 
 const createMainWindow = (scheme: DesignScheme, beforeRendererLoad?: () => Promise<void>): void => {
