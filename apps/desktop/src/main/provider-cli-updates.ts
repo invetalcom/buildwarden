@@ -58,6 +58,13 @@ export interface ProviderCliProcessResult {
   timedOut: boolean;
 }
 
+export interface ProviderCliProcessOptions {
+  env: NodeJS.ProcessEnv;
+  timeoutMs: number;
+  /** Ends the process tree and rejects, for a check that was canceled. */
+  signal?: AbortSignal;
+}
+
 /** The newest version the install's updater would deliver, or word that the installed one is it. */
 type LatestVersionLookup = { version: string | null } | { upToDate: true };
 
@@ -71,7 +78,7 @@ export interface ProviderCliUpdateServiceDeps {
   fetchText(url: string, signal: AbortSignal): Promise<string>;
   /** Environment for updater processes, including the app proxy. */
   resolveUpdateEnv(): Promise<NodeJS.ProcessEnv>;
-  runProcess(command: ProviderCliCommand, options: { env: NodeJS.ProcessEnv; timeoutMs: number }): Promise<ProviderCliProcessResult>;
+  runProcess(command: ProviderCliCommand, options: ProviderCliProcessOptions): Promise<ProviderCliProcessResult>;
   realPath(path: string): string;
   probe: ProviderCliFileProbe;
   platform: NodeJS.Platform;
@@ -372,7 +379,7 @@ export class ProviderCliUpdateService {
       checkedAt,
     };
     const [installed, latest] = await Promise.allSettled([
-      this.probeVersion(resolved),
+      this.probeVersion(resolved, signal),
       this.lookupLatestVersion(target, plan.versionSource, signal),
     ]);
     const installedVersion = installed.status === "fulfilled" ? installed.value : null;
@@ -431,12 +438,15 @@ export class ProviderCliUpdateService {
     return { ...command, file };
   }
 
-  private async probeVersion(resolved: ResolvedTarget): Promise<string | null> {
+  private async probeVersion(resolved: ResolvedTarget, signal?: AbortSignal): Promise<string | null> {
     if (!resolved.commandPath) return null;
     // Desktop launches on macOS and Linux get a minimal PATH; npm-style CLIs (`#!/usr/bin/env node`)
     // need the Node that sits beside them, exactly as the updater does.
     const env = withExecutableDirOnPath({ ...this.deps.env, ...resolved.target.env }, resolved.commandPath, this.deps.platform);
-    const result = await this.deps.runProcess({ file: resolved.commandPath, args: ["--version"] }, { env, timeoutMs: VERSION_PROBE_TIMEOUT_MS });
+    const result = await this.deps.runProcess(
+      { file: resolved.commandPath, args: ["--version"] },
+      { env, timeoutMs: VERSION_PROBE_TIMEOUT_MS, ...(signal ? { signal } : {}) },
+    );
     if (result.timedOut) throw new Error("The version check timed out.");
     if (result.code !== 0) throw new Error(lastOutputLine(result.output) || `--version exited with code ${String(result.code)}.`);
     return parseProviderCliVersion(resolved.target.providerType, result.output);
@@ -448,7 +458,7 @@ export class ProviderCliUpdateService {
     signal: AbortSignal,
   ): Promise<LatestVersionLookup> {
     if (source.kind === "feed") return { version: await this.fetchFeedVersion(source.feed, signal) };
-    return this.readNpmOutdated(target, source);
+    return this.readNpmOutdated(target, source, signal);
   }
 
   private async fetchFeedVersion(feed: ProviderCliReleaseFeed, signal: AbortSignal): Promise<string | null> {
@@ -469,15 +479,18 @@ export class ProviderCliUpdateService {
   private async readNpmOutdated(
     target: ProviderCliTarget,
     source: Extract<ProviderCliVersionSource, { kind: "npm-outdated" }>,
+    signal: AbortSignal,
   ): Promise<LatestVersionLookup> {
     const command = this.resolveExecutable({
       file: source.npm,
       args: ["outdated", "--global", "--prefix", source.prefix, "--json", source.npmPackage],
     });
     const baseEnv = { ...(await this.deps.resolveUpdateEnv()), ...target.env };
+    // Turning checks off cancels npm at once, so the canceled check ends before checks can be turned on again.
     const result = await this.deps.runProcess(command, {
       env: withExecutableDirOnPath(baseEnv, command.file, this.deps.platform),
       timeoutMs: NPM_OUTDATED_TIMEOUT_MS,
+      signal,
     });
     if (result.timedOut) throw new Error("npm did not answer in time.");
     const stdout = result.stdout ?? result.output;
@@ -628,11 +641,17 @@ export const resolveProviderCliProcessLaunch = (
   };
 };
 
+/** Runs a command; aborting `signal` ends its process tree and rejects at once. */
 export const spawnProviderCliProcess = (
   command: ProviderCliCommand,
-  options: { env: NodeJS.ProcessEnv; timeoutMs: number },
+  options: ProviderCliProcessOptions,
 ): Promise<ProviderCliProcessResult> =>
   new Promise((resolve, reject) => {
+    const canceled = () => new Error(`${command.file} was canceled.`);
+    if (options.signal?.aborted) {
+      reject(canceled());
+      return;
+    }
     let launch: ReturnType<typeof resolveProviderCliProcessLaunch>;
     try {
       launch = resolveProviderCliProcessLaunch(command, process.platform, process.env.ComSpec || "cmd.exe");
@@ -666,11 +685,14 @@ export const spawnProviderCliProcess = (
       settled = true;
       clearTimeout(timer);
       clearTimeout(forceTimer);
+      options.signal?.removeEventListener("abort", onAbort);
       settle();
     };
-    const timer = setTimeout(() => {
-      timedOut = true;
-      // Package managers spawn helpers; end the whole tree.
+    let stopped = false;
+    // Package managers spawn helpers; end the whole tree.
+    const stop = () => {
+      if (stopped) return;
+      stopped = true;
       if (!posix && child.pid !== undefined) {
         spawnSync("C:\\Windows\\System32\\taskkill.exe", ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
       } else if (child.pid !== undefined) {
@@ -681,6 +703,16 @@ export const spawnProviderCliProcess = (
         }
       }
       child.kill();
+    };
+    // The caller no longer wants the result, so it does not wait for the pipes to close.
+    const onAbort = () => {
+      stop();
+      finish(() => reject(canceled()));
+    };
+    options.signal?.addEventListener("abort", onAbort, { once: true });
+    const timer = setTimeout(() => {
+      timedOut = true;
+      stop();
       // A helper that escaped the tree can keep the pipes, and so `close`, open; stop waiting for it.
       forceTimer = setTimeout(() => {
         child.stdout.destroy();

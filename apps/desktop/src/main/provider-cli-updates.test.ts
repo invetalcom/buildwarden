@@ -39,7 +39,7 @@ const createHarness = (options: {
     if (url.startsWith("https://downloads.claude.ai/claude-code-releases/")) return `${version}\n`;
     return "";
   });
-  const runProcess = vi.fn(async (command: { file: string; args: string[] }): Promise<ProviderCliProcessResult> => {
+  const runProcess = vi.fn<ProviderCliUpdateServiceDeps["runProcess"]>(async (command): Promise<ProviderCliProcessResult> => {
     if (command.args[0] === "--version") return { code: 0, output: `${installed} (Claude Code)`, timedOut: false };
     if (command.args[0] === "outdated") {
       const result = options.npmOutdated?.()
@@ -368,6 +368,35 @@ describe("provider CLI update service", () => {
     expect(harness.service.getSnapshot().providers[0]).toMatchObject({ state: "error", message: expect.stringContaining("'node' is not recognized") });
   });
 
+  it("cancels a slow npm check when checks are turned off, so turning them on again checks afresh", async () => {
+    let hang = true;
+    const harness = createHarness({ install: NPM_CLAUDE });
+    harness.runProcess.mockImplementation((command, options) => {
+      if (command.args[0] === "--version") return Promise.resolve({ code: 0, output: "2.1.302", timedOut: false });
+      if (hang) {
+        // Like a real npm waiting on the registry: it ends only when canceled.
+        return new Promise((_resolve, reject) => options?.signal?.addEventListener("abort", () => reject(new Error("npm was canceled."))));
+      }
+      return Promise.resolve({ code: 1, output: "", stdout: JSON.stringify({ "@anthropic-ai/claude-code": { latest: "2.1.303" } }), timedOut: false });
+    });
+    harness.service.start();
+    harness.setSettings({ enabled: true });
+    harness.service.applySettings();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(harness.runProcess).toHaveBeenCalledWith(
+      expect.objectContaining({ args: expect.arrayContaining(["outdated"]) }),
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
+
+    hang = false;
+    harness.setSettings({ enabled: false });
+    harness.service.applySettings();
+    harness.setSettings({ enabled: true });
+    harness.service.applySettings();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(harness.service.getSnapshot()).toMatchObject({ checking: false, providers: [{ state: "update-available", latestVersion: "2.1.303" }] });
+  });
+
   it("reports an unreachable release feed as a failed check", async () => {
     const harness = createHarness({ enabled: true });
     harness.fetchText.mockRejectedValue(new Error("getaddrinfo ENOTFOUND registry.npmjs.org"));
@@ -388,6 +417,18 @@ describe("provider CLI process launch", () => {
     expect(() => resolveProviderCliProcessLaunch({ file: "C:\\npm.cmd", args: ["a&b"] }, "win32")).toThrow("metacharacters");
     expect(resolveProviderCliProcessLaunch({ file: "C:\\claude.exe", args: ["update"] }, "win32")).toEqual({ file: "C:\\claude.exe", args: ["update"] });
   });
+
+  it("ends the process at once when its check is canceled", async () => {
+    const controller = new AbortController();
+    const command = { file: process.execPath, args: ["-e", "setTimeout(() => {}, 30000)"] };
+    const started = Date.now();
+    const pending = spawnProviderCliProcess(command, { env: process.env, timeoutMs: 20_000, signal: controller.signal });
+    setTimeout(() => controller.abort(), 200);
+    await expect(pending).rejects.toThrow("was canceled");
+    expect(Date.now() - started).toBeLessThan(5_000);
+    // A check canceled before its process starts does not start it.
+    await expect(spawnProviderCliProcess(command, { env: process.env, timeoutMs: 20_000, signal: controller.signal })).rejects.toThrow("was canceled");
+  }, 10_000);
 
   // The shell ignores SIGTERM and a helper keeps the output pipes open, as package-manager scripts can.
   it.skipIf(process.platform === "win32")("ends the whole process group when an update times out", async () => {
