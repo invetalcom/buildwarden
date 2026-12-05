@@ -58,16 +58,27 @@ const bundledUndiciPlugin = (): Plugin => ({
   },
 });
 
+/**
+ * Main, preload and worker code is minified like the renderer, but keeps function and class names
+ * so stack traces in the logs and `constructor.name` checks stay readable.
+ */
+const nodeMinify = {
+  compress: { keepNames: { function: true, class: true } },
+  mangle: { keepNames: true },
+};
+
 export default defineConfig({
   main: {
     plugins: [bundledUndiciPlugin()],
     build: {
       reportCompressedSize: false,
+      minify: true,
       externalizeDeps: {
         exclude: internalPackages,
       },
       rolldownOptions: {
         external: ["node-pty"],
+        output: { minify: nodeMinify },
         input: {
           "session-usage-worker": resolve(__dirname, "src/main/session-usage-worker.ts"),
           bootstrap: resolve(__dirname, "src/main/bootstrap.ts"),
@@ -104,10 +115,12 @@ export default defineConfig({
   preload: {
     build: {
       outDir: "out/preload",
+      minify: true,
       externalizeDeps: {
         exclude: internalPackages,
       },
       rolldownOptions: {
+        output: { minify: nodeMinify },
         input: {
           index: resolve(__dirname, "src/preload/index.ts"),
         },
