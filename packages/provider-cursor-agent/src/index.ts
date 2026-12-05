@@ -157,7 +157,8 @@ const CURSOR_HOST_MCP_SERVER_NAME = "buildwarden-orchestration";
 
 /**
  * Whether a permission request is for a tool of BuildWarden's own MCP server. Cursor titles such a
- * call `<server>-<tool>: <tool>`; a tool of any other server, or a command or edit, never matches.
+ * call `<server>-<tool>: <tool>` (or `<server>-<tool>`); a tool of any other server, or a command
+ * or edit, never matches.
  */
 export const isCursorHostToolPermission = (
   tool: { kind?: string; title?: string } | null | undefined,
@@ -168,7 +169,9 @@ export const isCursorHostToolPermission = (
   const title = tool.title.trim();
   return hostToolNames.some((name) => {
     const prefix = `${CURSOR_HOST_MCP_SERVER_NAME}-${name}`;
-    return title === prefix || title.startsWith(`${prefix}:`);
+    // The whole title must match: a server named `buildwarden` with a tool `orchestration-<name>`
+    // would otherwise pass as `buildwarden-orchestration-<name>: orchestration-<name>`.
+    return title === prefix || title === `${prefix}: ${name}`;
   });
 };
 
