@@ -5,6 +5,7 @@ import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { resolve } from "node:path";
 import { shikiLanguageSubsetPlugin } from "../../packages/renderer/vite/shiki-language-subset";
+import { compressedSkillsCatalogPlugin } from "./vite/compressed-skills-catalog";
 
 const desktopPkgPath = resolve(__dirname, "package.json");
 const desktopPkg = JSON.parse(readFileSync(desktopPkgPath, "utf-8")) as {
@@ -69,7 +70,7 @@ const nodeMinify = {
 
 export default defineConfig({
   main: {
-    plugins: [bundledUndiciPlugin()],
+    plugins: [bundledUndiciPlugin(), compressedSkillsCatalogPlugin()],
     build: {
       reportCompressedSize: false,
       minify: true,
