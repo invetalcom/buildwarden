@@ -6,36 +6,36 @@ settings:
 
 overrides:
   '@ai-sdk/provider-utils>undici@>=7.0.0 <7.30.1': 7.30.1
-  '@electron/asar@3.4.1>glob@<14.0.6': 14.0.7
-  rimraf@2.6.3>glob@<14.0.6: 14.0.7
-  '@electron/get>global-agent@<4.1.3': 4.1.3
-  '@hono/node-server@>=1.19.10 <2.1.6': 2.1.6
   body-parser@>=2.0.0 <2.4.0: 2.4.0
   brace-expansion@<1.1.21: 1.1.21
   brace-expansion@>=2.0.0 <2.1.7: 2.1.7
   brace-expansion@>=5.0.0 <5.0.12: 5.0.12
+  '@electron/asar@3.4.1>glob@<14.0.6': 14.0.7
+  rimraf@2.6.3>glob@<14.0.6: 14.0.7
+  '@electron/get>global-agent@<4.1.3': 4.1.3
+  '@hono/node-server@>=1.19.10 <2.1.6': 2.1.6
   fast-uri@>=3.0.0 <3.1.9: 3.1.9
   hono@>=4.0.0 <4.13.16: 4.13.16
   http-cache-semantics@>=4.0.0 <4.3.0: 4.3.0
   ip-address@>=10.0.0 <10.7.4: 10.7.4
   js-yaml@>=4.0.0 <4.3.2: 4.3.2
-  micromark-extension-math>katex: ^0.19.1
   minimatch@<11.0.10: 11.0.10
   nanoid@>=3.0.0 <3.3.19: 3.3.19
   node-gyp>undici@>=6.0.0 <6.29.1: 6.29.1
   qs@>=6.7.0 <6.16.1: 6.16.1
-  rehype-katex>katex: ^0.19.1
   smol-toml@<1.9.1: 1.9.1
   source-map-js@>=1.0.0 <1.2.2: 1.2.2
   tar@<8.0.2: 8.1.3
   zod@>=4.0.0 <4.6.6: ^4.6.6
+  rehype-katex>katex: ^0.19.1
+  micromark-extension-math>katex: ^0.19.1
 
 patchedDependencies:
   '@electron/asar@3.4.1':
     hash: 2a822e988112fa11f25e084d242ffad68e0cc620fec40fecf25c13cd0290df6f
     path: patches/@electron__asar@3.4.1.patch
   rimraf@2.6.3:
-    hash: d32ebf06b0d6088a87e2050c61ed66fa1789c220a193a5ef8bd854a103f6ae28
+    hash: 979793b81d2de9a9982c0b1a4befd45573c4222c910f890955ef941dfd5493c3
     path: patches/rimraf@2.6.3.patch
 
 importers:
@@ -9760,7 +9760,7 @@ snapshots:
 
   retry@0.12.0: {}
 
-  rimraf@2.6.3(patch_hash=d32ebf06b0d6088a87e2050c61ed66fa1789c220a193a5ef8bd854a103f6ae28):
+  rimraf@2.6.3(patch_hash=979793b81d2de9a9982c0b1a4befd45573c4222c910f890955ef941dfd5493c3):
     dependencies:
       glob: 14.0.7
 
@@ -10068,7 +10068,7 @@ snapshots:
   temp@0.9.4:
     dependencies:
       mkdirp: 0.5.6
-      rimraf: 2.6.3(patch_hash=d32ebf06b0d6088a87e2050c61ed66fa1789c220a193a5ef8bd854a103f6ae28)
+      rimraf: 2.6.3(patch_hash=979793b81d2de9a9982c0b1a4befd45573c4222c910f890955ef941dfd5493c3)
 
   text-decoder@1.2.7:
     dependencies:
