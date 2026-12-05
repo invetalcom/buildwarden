@@ -5,7 +5,7 @@ import { BuildWardenDatabase } from "@buildwarden/db";
 import { APP_SETTING_KEYS, DEFAULT_HOME_LAYOUT, DESIGN_SCHEME_PRESETS, parseDesignScheme, parseDesignSchemeJson, parseHomeLayout, serializeDesignScheme, serializeHomeLayout, type DesignScheme, type HomeLayout, type RunToolResult } from "@buildwarden/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AppController } from "./app-controller";
-import { internalsOf } from "./controller-test-internals";
+import { internalsOf, serviceOf } from "./controller-test-internals";
 import { DesignThemeService, THEME_TOOLS, detectDesignImageMimeType } from "./design-theme-service";
 import { HostEventBus } from "./host-events";
 
@@ -313,6 +313,36 @@ describe("theme tools in an agent run", () => {
       expect(db.getSettings()[APP_SETTING_KEYS.designSchemeBeforeAgent]).toBe("");
       expect(db.getSettings()[APP_SETTING_KEYS.designSchemePrevious]).toBe("");
       expect(parseDesignScheme(db.getSettings()).id).toBe("midnight-blue");
+    } finally {
+      await db.close();
+    }
+  });
+
+  it("runs a chat's theme tool call and refuses every other host tool", async () => {
+    const root = mkdtempSync(join(tmpdir(), "buildwarden-theme-chat-"));
+    roots.push(root);
+    const db = new BuildWardenDatabase(join(root, "state.sqlite"));
+    await db.init();
+    try {
+      const theme = new DesignThemeService({
+        dataDirPath: join(root, "data"),
+        getSettings: () => db.getSettings(),
+        setSetting: (key, value) => db.setSetting(key, value),
+        onDesignChanged: vi.fn(),
+      });
+      const controller = new AppController(db, { readSecret: async () => null, saveSecret: async () => undefined, deleteSecret: async () => undefined }, join(root, "logs"),
+        { pickProjectDirectory: async () => null, pickIdeExecutable: async () => null, openPathInFileManager: async () => ({ ok: true }), openExternalUrl: async () => ({ ok: true }), launchIdeWithFolder: async () => undefined },
+        { killForRunId: () => {} }, new HostEventBus(),
+        { executeThemeTool: (callId, toolName, args) => theme.executeTool(callId, toolName, args) });
+      const host = serviceOf(controller, "chatWorkerHost") as unknown as {
+        executeChatHostTool(payload: { type: "host-tool-request"; callId: string; toolName: string; arguments: Record<string, unknown> }): RunToolResult;
+      };
+
+      expect(host.executeChatHostTool({ type: "host-tool-request", callId: "c1", toolName: "buildwarden_theme_set", arguments: { name: "Warm", colors: { primary: "#e0a458" } } }))
+        .toMatchObject({ name: "buildwarden_theme_set", ok: true });
+      expect(parseDesignScheme(db.getSettings()).colors.primary).toBe("#e0a458");
+      expect(host.executeChatHostTool({ type: "host-tool-request", callId: "c2", toolName: "buildwarden_tasks_create", arguments: {} }))
+        .toMatchObject({ ok: false, content: "Chats cannot use buildwarden_tasks_create." });
     } finally {
       await db.close();
     }

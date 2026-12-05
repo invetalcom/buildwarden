@@ -149,6 +149,27 @@ type CursorRuntimeOptions = {
   mcpServers?: Array<Record<string, unknown>>;
   /** Servers in `mcpServers` the run cannot do without; the others are skipped if the agent cannot take them. */
   requiredMcpServerNames?: readonly string[];
+  /** Tools of BuildWarden's own MCP server. Cursor asks before each call; they are allowed in every mode. */
+  hostToolNames?: readonly string[];
+};
+
+const CURSOR_HOST_MCP_SERVER_NAME = "buildwarden-orchestration";
+
+/**
+ * Whether a permission request is for a tool of BuildWarden's own MCP server. Cursor titles such a
+ * call `<server>-<tool>: <tool>`; a tool of any other server, or a command or edit, never matches.
+ */
+export const isCursorHostToolPermission = (
+  tool: { kind?: string; title?: string } | null | undefined,
+  hostToolNames: readonly string[] | undefined,
+): boolean => {
+  const kind = normalizeToken(tool?.kind);
+  if ((kind && kind !== "other") || !tool?.title || !hostToolNames?.length) return false;
+  const title = tool.title.trim();
+  return hostToolNames.some((name) => {
+    const prefix = `${CURSOR_HOST_MCP_SERVER_NAME}-${name}`;
+    return title === prefix || title.startsWith(`${prefix}:`);
+  });
 };
 
 export class CursorMcpToolNameMatcher {
@@ -194,7 +215,7 @@ export const startCursorOrchestrationMcp = async (toolContext: HarnessToolContex
   const bridge = await startHarnessMcp(toolContext, onToolCall);
   if (!bridge) return null;
   return {
-    config: { type: "http", name: "buildwarden-orchestration", url: bridge.url,
+    config: { type: "http", name: CURSOR_HOST_MCP_SERVER_NAME, url: bridge.url,
       headers: Object.entries(bridge.headers).map(([name, value]) => ({ name, value })) },
     close: bridge.close,
   };
@@ -2556,6 +2577,11 @@ class CursorAcpRuntime {
     if (this.options.yoloMode) {
       return permissionResponse(allowAlways ?? allowOnce);
     }
+    // BuildWarden's own tools (questions, theme, browser, tasks) work in ask and plan mode too,
+    // as they do for the other providers. Each call still asks, so nothing is granted for later.
+    if (isCursorHostToolPermission(tool, this.options.hostToolNames)) {
+      return permissionResponse(allowOnce ?? allowAlways);
+    }
     if (kind === "read" || kind === "fetch" || kind === "search") {
       return permissionResponse(allowOnce ?? allowAlways);
     }
@@ -2853,6 +2879,7 @@ const cursorRuntimeFromRunInput = (
   requestUserInput?: (request: RunUserInputRequest) => Promise<RunUserInputAnswers>,
   mcpServers?: Array<Record<string, unknown>>,
   requiredMcpServerNames?: readonly string[],
+  hostToolNames?: readonly string[],
 ): CursorAcpRuntime => {
   const devLogger = createCursorDevLogger({
     logDirPath: input.devLogging?.logDirPath,
@@ -2881,6 +2908,7 @@ const cursorRuntimeFromRunInput = (
     signal,
     mcpServers,
     requiredMcpServerNames,
+    hostToolNames,
   });
 };
 
@@ -2948,6 +2976,8 @@ export class CursorAgentHarnessAdapter implements HarnessAdapter {
         ...(input.mcpServers ?? []).filter((server) => server.required === true).map((server) => server.name),
         ...(orchestrationMcp ? [String(orchestrationMcp.config.name)] : []),
       ],
+      // The bridge serves only these; see startHarnessMcp.
+      orchestrationMcp ? toolContext.tools.map((tool) => tool.name).filter((name) => name.startsWith("buildwarden_")) : [],
     );
     for (const toolName of pendingMcpToolNames) {
       runtime.recordMcpToolCallName(toolName);

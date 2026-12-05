@@ -1,7 +1,7 @@
 import { createProxyAwareFetch } from "./network-proxy";
 export { createProxyAwareFetch } from "./network-proxy";
 import { Buffer } from "node:buffer";
-import { RESPONSE_PRESENTATION_INSTRUCTIONS, USER_INPUT_TOOL_SCHEMA, parseUserInputQuestions, type RunUserInputRequest, type RunUserInputAnswers } from "@buildwarden/shared";
+import { RESPONSE_PRESENTATION_INSTRUCTIONS, USER_INPUT_TOOL_SCHEMA, isThemeToolName, parseUserInputQuestions, type RunUserInputRequest, type RunUserInputAnswers } from "@buildwarden/shared";
 import { createAnthropic } from "@ai-sdk/anthropic";
 import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
@@ -2101,7 +2101,8 @@ export class AiSdkHarnessAdapter implements HarnessAdapter {
 
     const mutationState = { successfulCalls: 0 };
     const runTools = createAiSdkRunTools(input, toolContext, isChat, onChunk, mutationState);
-    const chatSkillTools = Object.fromEntries(Object.entries(runTools).filter(([name]) => name === "buildwarden_load_skill" || name === "buildwarden_read_skill_resource"));
+    // A chat offers skills and the app's theme tools; its questions go through request_user_input below.
+    const chatSkillTools = Object.fromEntries(Object.entries(runTools).filter(([name]) => name === "buildwarden_load_skill" || name === "buildwarden_read_skill_resource" || isThemeToolName(name)));
     const tools: ToolSet = { ...(!isChat ? runTools : chatToolsSupported ? chatSkillTools : {}), ...(isChat ? openAiChatTools : {}) };
     if (this.requestUserInput && (!isChat || chatToolsSupported)) {
       const requestInput = this.requestUserInput;

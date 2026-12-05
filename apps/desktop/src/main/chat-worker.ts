@@ -5,12 +5,16 @@ import type {
   HarnessAdapter,
   HarnessRunChunk,
   RunExecutionRequest,
+  RunToolCall,
+  RunToolResult,
   RunUserInputAnswers,
   RunUserInputRequest,
 } from "@buildwarden/shared";
 import { randomUUID } from "node:crypto";
-import { isSteerOutcomeUnknownError } from "@buildwarden/shared";
+import { isSteerOutcomeUnknownError, isThemeToolName } from "@buildwarden/shared";
 import { createUserInputToolContext } from "./user-input-tool";
+import { THEME_TOOLS } from "./design-theme-service";
+import { PendingHostToolRequests } from "./pending-host-tool-requests";
 import { createHarnessAdapter } from "./harness-adapters";
 import { logError, logInfo } from "./logger";
 import { createResponseImageEmbedder } from "./response-images";
@@ -41,6 +45,7 @@ const chunks = createResponseChunkStream(createResponseImageEmbedder(request.wor
   if (!acknowledgeChunks) queueMicrotask(() => chunks.acknowledge(deliveryId));
 });
 const pendingInputs = new Map<string, { resolve: (answers: RunUserInputAnswers) => void; reject: (error: Error) => void }>();
+const pendingHostTools = new PendingHostToolRequests<RunToolResult>();
 let activeHarness: HarnessAdapter | null = null;
 
 const steerActiveTurn = (requestId: string, prompt: string, attachments: ChatAttachmentPayload[] | undefined) => {
@@ -63,6 +68,7 @@ type ChatWorkerMessage =
   | { type: "chunk-ack"; deliveryId: number }
   | { type: "cancel" }
   | { type: "user-input-response"; requestId: string; answers: RunUserInputAnswers }
+  | { type: "host-tool-response"; callId: string; result?: RunToolResult; error?: string }
   | { type: "steer"; requestId: string; prompt: string; attachments?: ChatAttachmentPayload[] };
 
 port.on("message", (message: ChatWorkerMessage) => {
@@ -74,6 +80,10 @@ port.on("message", (message: ChatWorkerMessage) => {
     controller.abort();
     for (const pending of pendingInputs.values()) pending.reject(new Error("Chat cancelled."));
     pendingInputs.clear();
+    pendingHostTools.rejectAll(new Error("Chat cancelled."));
+  } else if (message.type === "host-tool-response") {
+    if (message.result) pendingHostTools.resolve(message.callId, message.result);
+    else pendingHostTools.reject(message.callId, new Error(message.error || "The BuildWarden host tool failed."));
   } else {
     const pending = pendingInputs.get(message.requestId);
     pendingInputs.delete(message.requestId);
@@ -95,6 +105,16 @@ const postChunk = (chunk: HarnessRunChunk) => chunks.post(chunk);
 
 const chatToolContext = createUserInputToolContext(requestUserInput);
 
+/** Theme tools change the app itself, so the main process runs them, as it does for runs. */
+const executeHostTool = async (call: RunToolCall): Promise<RunToolResult> => {
+  await chunks.drain();
+  controller.signal.throwIfAborted();
+  const response = pendingHostTools.create(call.id);
+  port.postMessage({ type: "host-tool-request", callId: call.id, toolName: call.name, arguments: call.arguments });
+  return response;
+};
+const hostTools = request.themeToolsEnabled ? THEME_TOOLS : [];
+
 const run = async () => {
   try {
     logInfo("Chat worker started.", {
@@ -115,8 +135,10 @@ const run = async () => {
         repoContext: skills.context || undefined,
       },
       {
-        tools: [...chatToolContext.tools, ...skills.tools.tools],
-        executeTool: (call) => SKILL_TOOL_NAMES.some((name) => name === call.name) ? skills.tools.executeTool(call) : chatToolContext.executeTool(call),
+        tools: [...chatToolContext.tools, ...hostTools, ...skills.tools.tools],
+        executeTool: (call) => SKILL_TOOL_NAMES.some((name) => name === call.name)
+          ? skills.tools.executeTool(call)
+          : request.themeToolsEnabled && isThemeToolName(call.name) ? executeHostTool(call) : chatToolContext.executeTool(call),
       },
       postChunk,
       controller.signal,

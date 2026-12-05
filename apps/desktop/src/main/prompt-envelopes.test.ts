@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { buildClaudePrompt, buildClaudeSystemPromptAppend } from "@buildwarden/provider-claude-code";
+import { buildClaudePrompt, buildClaudeSystemPromptAppend, CLAUDE_CHAT_INSTRUCTIONS } from "@buildwarden/provider-claude-code";
 import { buildCodexDeveloperInstructions, buildCodexToolMigrationPrompt, buildPromptForMode } from "@buildwarden/provider-codex-cli";
 import { RESPONSE_PRESENTATION_INSTRUCTIONS } from "@buildwarden/shared";
 import { buildInitialRepoContext, buildWorkspaceFileMap, capWorkspaceFiles, stripReadFileLineNumbers } from "./initial-repo-context";
@@ -83,7 +83,8 @@ describe("Claude Code prompts", () => {
     expect(run).toContain("You are in ask mode. Do not modify files.");
     expect(run).toContain(RESPONSE_PRESENTATION_INSTRUCTIONS);
     const chat = buildClaudeSystemPromptAppend({ inputMode: "ask", isChat: true, toolContext: { tools: [], executeTool: () => Promise.reject(new Error("unused")) } });
-    expect(chat).toBe(RESPONSE_PRESENTATION_INSTRUCTIONS);
+    expect(chat).toBe(`${CLAUDE_CHAT_INSTRUCTIONS}\n\n${RESPONSE_PRESENTATION_INSTRUCTIONS}`);
+    expect(chat).not.toContain("running inside BuildWarden");
     expect(buildClaudeSystemPromptAppend({ inputMode: "ask", isChat: true })).toBeUndefined();
     expect(buildClaudeSystemPromptAppend({ inputMode: "code", instructions: "Policy" })).toMatch(/Policy$/);
   });

@@ -13,6 +13,7 @@ import {
   assertCursorAgentAvailable,
   buildCursorToolChunkForState,
   cursorSubagentStatusFromToolStatus,
+  isCursorHostToolPermission,
   isCursorSubagentToolState,
   mergeCursorPermissionToolState,
   readCursorTaskRequestInfo,
@@ -156,6 +157,18 @@ describe("CursorAgentProviderAdapter", () => {
       title: permissionParams.toolCall.title,
       toolName: "buildwarden_tasks_delegate",
     });
+  });
+
+  it("recognizes only BuildWarden's own MCP tools in a permission request", () => {
+    const hostTools = ["buildwarden_theme_set", "buildwarden_ask_user"];
+    const own = { kind: "other", title: "buildwarden-orchestration-buildwarden_theme_set: buildwarden_theme_set" };
+    expect(isCursorHostToolPermission(own, hostTools)).toBe(true);
+    expect(isCursorHostToolPermission({ title: "buildwarden-orchestration-buildwarden_ask_user" }, hostTools)).toBe(true);
+    // A tool the bridge does not serve, another server, a command or a missing list never matches.
+    expect(isCursorHostToolPermission({ kind: "other", title: "buildwarden-orchestration-buildwarden_theme_setx: x" }, hostTools)).toBe(false);
+    expect(isCursorHostToolPermission({ kind: "other", title: "other-server-buildwarden_theme_set: buildwarden_theme_set" }, hostTools)).toBe(false);
+    expect(isCursorHostToolPermission({ kind: "execute", title: own.title }, hostTools)).toBe(false);
+    expect(isCursorHostToolPermission(own, [])).toBe(false);
   });
 
   it("does not persist Cursor's generic MCP placeholder as a tool name", () => {

@@ -7,7 +7,7 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock("node:worker_threads", () => ({
   parentPort: { on: mocks.on, postMessage: mocks.postMessage },
-  workerData: { request: { runId: "chat-1", providerType: "codex-cli", worktreePath: "." } },
+  workerData: { request: { runId: "chat-1", providerType: "codex-cli", worktreePath: ".", themeToolsEnabled: true } },
 }));
 vi.mock("./harness-adapters", () => ({ createHarnessAdapter: () => ({ run: mocks.run }) }));
 vi.mock("./logger", () => ({ logInfo: vi.fn(), logError: vi.fn() }));
@@ -36,6 +36,22 @@ describe("chat worker questions", () => {
     listener({ type: "user-input-response", requestId: request.requestId, answers: { goal: "AI" } });
     await vi.waitFor(() => expect(mocks.postMessage).toHaveBeenCalledWith(expect.objectContaining({
       type: "done", result: expect.objectContaining({ summary: JSON.stringify({ answers: { goal: "AI" } }) }),
+    })));
+  });
+  it("offers the theme tools and lets the main process run them", async () => {
+    mocks.run.mockImplementation(async (_request: unknown, context: HarnessToolContext) => {
+      expect(context.tools.map((tool) => tool.name)).toEqual(expect.arrayContaining(["buildwarden_theme_read", "buildwarden_theme_set"]));
+      const result = await context.executeTool({ id: "theme-1", name: "buildwarden_theme_set", arguments: { name: "Warm" } });
+      return { summary: result.content, responseId: null, usage: { inputTokens: 0, outputTokens: 0 } };
+    });
+    await import("./chat-worker");
+    await vi.waitFor(() => expect(mocks.postMessage).toHaveBeenCalledWith({
+      type: "host-tool-request", callId: "theme-1", toolName: "buildwarden_theme_set", arguments: { name: "Warm" },
+    }));
+    const listener = mocks.on.mock.calls.find(([event]) => event === "message")?.[1];
+    listener?.({ type: "host-tool-response", callId: "theme-1", result: { toolCallId: "theme-1", name: "buildwarden_theme_set", ok: true, content: "Theme applied." } });
+    await vi.waitFor(() => expect(mocks.postMessage).toHaveBeenCalledWith(expect.objectContaining({
+      type: "done", result: expect.objectContaining({ summary: "Theme applied." }),
     })));
   });
   it("rejects a waiting question when the chat is cancelled", async () => {
