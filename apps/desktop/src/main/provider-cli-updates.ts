@@ -15,8 +15,8 @@ import {
   type ProviderCliUpdateStatus,
 } from "@buildwarden/shared";
 import {
-  PROVIDER_CLI_DEFINITIONS,
   parseLatestProviderCliVersion,
+  parseNpmOutdated,
   parseProviderCliVersion,
   resolveProviderCliCommandPath,
   resolveProviderCliInstallPlan,
@@ -24,12 +24,16 @@ import {
   type ProviderCliCommand,
   type ProviderCliFileProbe,
   type ProviderCliInstallPlan,
+  type ProviderCliReleaseFeed,
+  type ProviderCliVersionSource,
 } from "./provider-cli-install";
 
 const FIRST_CHECK_DELAY_MS = 30_000;
 const ENABLE_CHECK_DELAY_MS = 1_000;
 const CHECK_INTERVAL_MS = 6 * 60 * 60 * 1_000;
 const LATEST_VERSION_TIMEOUT_MS = 8_000;
+// npm retries the registry itself; a killed `npm outdated` leaves a partial download in its cache.
+const NPM_OUTDATED_TIMEOUT_MS = 60_000;
 const VERSION_PROBE_TIMEOUT_MS = 10_000;
 const UPDATE_TIMEOUT_MS = 10 * 60 * 1_000;
 const REMEMBERED_VERSION_LIMIT = 50;
@@ -47,9 +51,22 @@ export interface ProviderCliTarget {
 
 export interface ProviderCliProcessResult {
   code: number | null;
+  /** stdout and stderr, interleaved. */
   output: string;
+  /** stdout alone, for commands that print a machine-readable result there. */
+  stdout?: string;
   timedOut: boolean;
 }
+
+export interface ProviderCliProcessOptions {
+  env: NodeJS.ProcessEnv;
+  timeoutMs: number;
+  /** Ends the process tree and rejects, for a check that was canceled. */
+  signal?: AbortSignal;
+}
+
+/** The newest version the install's updater would deliver, or word that the installed one is it. */
+type LatestVersionLookup = { version: string | null } | { upToDate: true };
 
 export interface ProviderCliUpdateServiceDeps {
   readSettings(): ProviderCliUpdateSettings;
@@ -61,7 +78,7 @@ export interface ProviderCliUpdateServiceDeps {
   fetchText(url: string, signal: AbortSignal): Promise<string>;
   /** Environment for updater processes, including the app proxy. */
   resolveUpdateEnv(): Promise<NodeJS.ProcessEnv>;
-  runProcess(command: ProviderCliCommand, options: { env: NodeJS.ProcessEnv; timeoutMs: number }): Promise<ProviderCliProcessResult>;
+  runProcess(command: ProviderCliCommand, options: ProviderCliProcessOptions): Promise<ProviderCliProcessResult>;
   realPath(path: string): string;
   probe: ProviderCliFileProbe;
   platform: NodeJS.Platform;
@@ -361,9 +378,12 @@ export class ProviderCliUpdateService {
       manualReason: plan.manualReason,
       checkedAt,
     };
-    const [installed, latest] = await Promise.allSettled([this.probeVersion(resolved), this.fetchLatestVersion(target, signal)]);
+    const [installed, latest] = await Promise.allSettled([
+      this.probeVersion(resolved, signal),
+      this.lookupLatestVersion(target, plan.versionSource, signal),
+    ]);
     const installedVersion = installed.status === "fulfilled" ? installed.value : null;
-    const latestVersion = latest.status === "fulfilled" ? latest.value : null;
+    const latestVersion = latest.status !== "fulfilled" ? null : "upToDate" in latest.value ? installedVersion : latest.value.version;
     if (installed.status === "rejected" || latest.status === "rejected") {
       const failure = installed.status === "rejected" ? installed.reason : latest.status === "rejected" ? latest.reason : null;
       return { ...withPlan, installedVersion, latestVersion, state: "error", message: errorMessage(failure) };
@@ -418,28 +438,70 @@ export class ProviderCliUpdateService {
     return { ...command, file };
   }
 
-  private async probeVersion(resolved: ResolvedTarget): Promise<string | null> {
+  private async probeVersion(resolved: ResolvedTarget, signal?: AbortSignal): Promise<string | null> {
     if (!resolved.commandPath) return null;
     // Desktop launches on macOS and Linux get a minimal PATH; npm-style CLIs (`#!/usr/bin/env node`)
     // need the Node that sits beside them, exactly as the updater does.
     const env = withExecutableDirOnPath({ ...this.deps.env, ...resolved.target.env }, resolved.commandPath, this.deps.platform);
-    const result = await this.deps.runProcess({ file: resolved.commandPath, args: ["--version"] }, { env, timeoutMs: VERSION_PROBE_TIMEOUT_MS });
+    const result = await this.deps.runProcess(
+      { file: resolved.commandPath, args: ["--version"] },
+      { env, timeoutMs: VERSION_PROBE_TIMEOUT_MS, ...(signal ? { signal } : {}) },
+    );
     if (result.timedOut) throw new Error("The version check timed out.");
     if (result.code !== 0) throw new Error(lastOutputLine(result.output) || `--version exited with code ${String(result.code)}.`);
     return parseProviderCliVersion(resolved.target.providerType, result.output);
   }
 
-  private async fetchLatestVersion(target: ProviderCliTarget, signal: AbortSignal): Promise<string | null> {
-    const { providerType } = target;
+  private async lookupLatestVersion(
+    target: ProviderCliTarget,
+    source: ProviderCliVersionSource,
+    signal: AbortSignal,
+  ): Promise<LatestVersionLookup> {
+    if (source.kind === "feed") return { version: await this.fetchFeedVersion(source.feed, signal) };
+    return this.readNpmOutdated(target, source, signal);
+  }
+
+  private async fetchFeedVersion(feed: ProviderCliReleaseFeed, signal: AbortSignal): Promise<string | null> {
     const timeout = AbortSignal.timeout(LATEST_VERSION_TIMEOUT_MS);
     const combined = AbortSignal.any([signal, timeout]);
     try {
-      const body = await this.deps.fetchText(PROVIDER_CLI_DEFINITIONS[providerType].latestVersionUrl(target.releaseChannel ?? "latest"), combined);
-      return parseLatestProviderCliVersion(providerType, body);
+      return parseLatestProviderCliVersion(feed.format, await this.deps.fetchText(feed.url, combined));
     } catch (error) {
       if (timeout.aborted) throw new Error("The release feed did not respond in time.", { cause: error });
       throw new Error(`Could not reach the release feed: ${errorMessage(error)}`, { cause: error });
     }
+  }
+
+  /**
+   * Asks the npm that owns the install, with the updater's environment. Unlike the registry's
+   * `latest` tag, its answer honors `min-release-age` and `before`, which hold `npm install` back.
+   */
+  private async readNpmOutdated(
+    target: ProviderCliTarget,
+    source: Extract<ProviderCliVersionSource, { kind: "npm-outdated" }>,
+    signal: AbortSignal,
+  ): Promise<LatestVersionLookup> {
+    const command = this.resolveExecutable({
+      file: source.npm,
+      args: ["outdated", "--global", "--prefix", source.prefix, "--json", source.npmPackage],
+    });
+    const baseEnv = { ...(await this.deps.resolveUpdateEnv()), ...target.env };
+    // Turning checks off cancels npm at once, so the canceled check ends before checks can be turned on again.
+    const result = await this.deps.runProcess(command, {
+      env: withExecutableDirOnPath(baseEnv, command.file, this.deps.platform),
+      timeoutMs: NPM_OUTDATED_TIMEOUT_MS,
+      signal,
+    });
+    if (result.timedOut) throw new Error("npm did not answer in time.");
+    const stdout = result.stdout ?? result.output;
+    // Exit code 1 means "outdated" as well as "failed": npm prints an object either way, so exit 1
+    // without one is a failure from before npm could report, such as Node not starting.
+    if ((result.code !== 0 && result.code !== 1) || (result.code === 1 && !stdout.trim())) {
+      throw new Error(lastOutputLine(result.output) || `npm outdated exited with code ${String(result.code)}.`);
+    }
+    const outdated = parseNpmOutdated(source.npmPackage, stdout);
+    if ("error" in outdated) throw new Error(`npm could not check for updates: ${outdated.error}`);
+    return "upToDate" in outdated ? outdated : { version: outdated.latest };
   }
 
   /**
@@ -579,11 +641,17 @@ export const resolveProviderCliProcessLaunch = (
   };
 };
 
+/** Runs a command; aborting `signal` ends its process tree and rejects at once. */
 export const spawnProviderCliProcess = (
   command: ProviderCliCommand,
-  options: { env: NodeJS.ProcessEnv; timeoutMs: number },
+  options: ProviderCliProcessOptions,
 ): Promise<ProviderCliProcessResult> =>
   new Promise((resolve, reject) => {
+    const canceled = () => new Error(`${command.file} was canceled.`);
+    if (options.signal?.aborted) {
+      reject(canceled());
+      return;
+    }
     let launch: ReturnType<typeof resolveProviderCliProcessLaunch>;
     try {
       launch = resolveProviderCliProcessLaunch(command, process.platform, process.env.ComSpec || "cmd.exe");
@@ -601,22 +669,30 @@ export const spawnProviderCliProcess = (
       ...(launch.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
     });
     let output = "";
+    let stdout = "";
     let timedOut = false;
     let settled = false;
     let forceTimer: ReturnType<typeof setTimeout> | undefined;
     const append = (chunk: unknown) => {
       output = `${output}${String(chunk)}`.slice(-MAX_PROCESS_OUTPUT_CHARS);
     };
+    const appendStdout = (chunk: unknown) => {
+      stdout = `${stdout}${String(chunk)}`.slice(-MAX_PROCESS_OUTPUT_CHARS);
+      append(chunk);
+    };
     const finish = (settle: () => void) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
       clearTimeout(forceTimer);
+      options.signal?.removeEventListener("abort", onAbort);
       settle();
     };
-    const timer = setTimeout(() => {
-      timedOut = true;
-      // Package managers spawn helpers; end the whole tree.
+    let stopped = false;
+    // Package managers spawn helpers; end the whole tree.
+    const stop = () => {
+      if (stopped) return;
+      stopped = true;
       if (!posix && child.pid !== undefined) {
         spawnSync("C:\\Windows\\System32\\taskkill.exe", ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
       } else if (child.pid !== undefined) {
@@ -627,20 +703,30 @@ export const spawnProviderCliProcess = (
         }
       }
       child.kill();
+    };
+    // The caller no longer wants the result, so it does not wait for the pipes to close.
+    const onAbort = () => {
+      stop();
+      finish(() => reject(canceled()));
+    };
+    options.signal?.addEventListener("abort", onAbort, { once: true });
+    const timer = setTimeout(() => {
+      timedOut = true;
+      stop();
       // A helper that escaped the tree can keep the pipes, and so `close`, open; stop waiting for it.
       forceTimer = setTimeout(() => {
         child.stdout.destroy();
         child.stderr.destroy();
-        finish(() => resolve({ code: null, output, timedOut }));
+        finish(() => resolve({ code: null, output, stdout, timedOut }));
       }, PROCESS_CLOSE_GRACE_MS);
     }, options.timeoutMs);
-    child.stdout.on("data", append);
+    child.stdout.on("data", appendStdout);
     child.stderr.on("data", append);
     child.on("error", (error) => {
       finish(() => reject(new Error(`Could not start ${command.file} (${error.message}).`, { cause: error })));
     });
     child.on("close", (code) => {
-      finish(() => resolve({ code, output, timedOut }));
+      finish(() => resolve({ code, output, stdout, timedOut }));
     });
   });
 

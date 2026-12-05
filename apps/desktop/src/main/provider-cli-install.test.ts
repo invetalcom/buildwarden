@@ -5,9 +5,9 @@ import { readClaudeCodeReleaseChannel } from "@buildwarden/provider-claude-code"
 import { describe, expect, it } from "vitest";
 import { compareProviderCliVersions, parseAttentionInboxSettings, parseProviderCliUpdateSettings, serializeProviderCliUpdateSettings } from "@buildwarden/shared";
 import {
-  PROVIDER_CLI_DEFINITIONS,
   formatProviderCliCommand,
   parseLatestProviderCliVersion,
+  parseNpmOutdated,
   parseProviderCliVersion,
   resolveProviderCliCommandPath,
   resolveProviderCliInstallPlan,
@@ -154,11 +154,25 @@ describe("provider CLI versions", () => {
     expect(parseProviderCliVersion("claude-code", "not installed")).toBeNull();
   });
 
-  it("reads the latest version from npm and the Cursor installer", () => {
-    expect(parseLatestProviderCliVersion("claude-code", '{"name":"@anthropic-ai/claude-code","version":"2.1.303"}')).toBe("2.1.303");
-    expect(parseLatestProviderCliVersion("codex-cli", "<html>rate limited</html>")).toBeNull();
-    expect(parseLatestProviderCliVersion("cursor-agent", 'DOWNLOAD_URL="https://downloads.cursor.com/lab/2026.10.18-ea085cb/${OS}/${ARCH}/agent-cli-package.tar.gz"'))
+  it("reads the latest version from npm, the native channels, and the Cursor installer", () => {
+    expect(parseLatestProviderCliVersion("npm-dist-tag", '{"name":"@anthropic-ai/claude-code","version":"2.1.303"}')).toBe("2.1.303");
+    expect(parseLatestProviderCliVersion("npm-dist-tag", "<html>rate limited</html>")).toBeNull();
+    expect(parseLatestProviderCliVersion("claude-native", "2.1.337\n")).toBe("2.1.337");
+    expect(parseLatestProviderCliVersion("claude-native", "<html>Not found</html>")).toBeNull();
+    expect(parseLatestProviderCliVersion("codex-native", '{"tag_name":"rust-v0.174.0","assets":[]}')).toBe("0.174.0");
+    expect(parseLatestProviderCliVersion("codex-native", '{"tag_name":"nightly"}')).toBeNull();
+    expect(parseLatestProviderCliVersion("cursor-installer", 'DOWNLOAD_URL="https://downloads.cursor.com/lab/2026.10.18-ea085cb/${OS}/${ARCH}/agent-cli-package.tar.gz"'))
       .toBe("2026.10.18-ea085cb");
+  });
+
+  it("reads npm outdated reports, including an up-to-date install and a registry failure", () => {
+    const pkg = "@openai/codex";
+    expect(parseNpmOutdated(pkg, JSON.stringify({ [pkg]: { current: "0.170.0", wanted: "0.173.0", latest: "0.173.0" } }))).toEqual({ latest: "0.173.0" });
+    expect(parseNpmOutdated(pkg, "{}\n")).toEqual({ upToDate: true });
+    expect(parseNpmOutdated(pkg, "")).toEqual({ upToDate: true });
+    expect(parseNpmOutdated(pkg, JSON.stringify({ error: { code: "ECONNREFUSED", summary: "FetchError: request failed" } })))
+      .toEqual({ error: "FetchError: request failed" });
+    expect(parseNpmOutdated(pkg, "npm error something")).toEqual({ error: expect.stringContaining("no readable result") });
   });
 });
 
@@ -242,10 +256,42 @@ describe("provider CLI release channels", () => {
     expect(result.command?.args).toContain("@anthropic-ai/claude-code@stable");
   });
 
-  it("reads the release feed for the channel", () => {
-    expect(PROVIDER_CLI_DEFINITIONS["claude-code"].latestVersionUrl("stable")).toBe("https://registry.npmjs.org/@anthropic-ai/claude-code/stable");
-    expect(PROVIDER_CLI_DEFINITIONS["codex-cli"].latestVersionUrl("latest")).toBe("https://registry.npmjs.org/@openai/codex/latest");
-    expect(PROVIDER_CLI_DEFINITIONS["cursor-agent"].latestVersionUrl("stable")).toBe("https://cursor.com/install");
+  it("reads the version where the install's updater gets it", () => {
+    const nvm = {
+      commandPath: "/home/dev/.nvm/versions/node/v22.1.0/bin/claude",
+      realPath: "/home/dev/.nvm/versions/node/v22.1.0/lib/node_modules/@anthropic-ai/claude-code/cli.js",
+      probe: probe(["/home/dev/.nvm/versions/node/v22.1.0/bin/npm"]),
+    };
+    expect(plan(nvm).versionSource).toEqual({
+      kind: "npm-outdated",
+      npm: "/home/dev/.nvm/versions/node/v22.1.0/bin/npm",
+      prefix: "/home/dev/.nvm/versions/node/v22.1.0",
+      npmPackage: "@anthropic-ai/claude-code",
+    });
+    // A root-owned prefix still asks its npm, so the notice matches what the sudo command installs.
+    expect(plan({ ...nvm, probe: probe([], ["/home/dev/.nvm/versions/node/v22.1.0/lib/node_modules"]) }).versionSource)
+      .toMatchObject({ kind: "npm-outdated", npm: "npm" });
+    expect(plan({ ...nvm, releaseChannel: "stable" }).versionSource)
+      .toEqual({ kind: "feed", feed: { url: "https://registry.npmjs.org/@anthropic-ai/claude-code/stable", format: "npm-dist-tag" } });
+
+    expect(plan({ commandPath: "/home/dev/.local/bin/claude", releaseChannel: "stable" }).versionSource)
+      .toEqual({ kind: "feed", feed: { url: "https://downloads.claude.ai/claude-code-releases/stable", format: "claude-native" } });
+    expect(plan({ commandPath: "/home/dev/.claude/local/claude" }).versionSource)
+      .toEqual({ kind: "feed", feed: { url: "https://registry.npmjs.org/@anthropic-ai/claude-code/latest", format: "npm-dist-tag" } });
+    expect(plan({
+      providerType: "codex-cli",
+      platform: "win32",
+      homeDir: "C:\\Users\\dev",
+      commandPath: "C:\\Users\\dev\\AppData\\Local\\Programs\\OpenAI\\Codex\\bin\\codex.exe",
+      realPath: "C:\\Users\\dev\\.codex\\packages\\standalone\\releases\\0.174.0-x86_64-pc-windows-msvc\\bin\\codex.exe",
+    }).versionSource).toEqual({ kind: "feed", feed: { url: "https://releases.openai.com/codex/channels/latest", format: "codex-native" } });
+
+    expect(plan({ commandPath: "/home/dev/bin/claude", realPath: "/home/dev/.bun/install/global/node_modules/@anthropic-ai/claude-code/cli.js" }).versionSource)
+      .toEqual({ kind: "feed", feed: { url: "https://registry.npmjs.org/@anthropic-ai/claude-code/latest", format: "npm-dist-tag" } });
+    expect(plan({ commandPath: "/opt/tools/claude" }).versionSource)
+      .toEqual({ kind: "feed", feed: { url: "https://registry.npmjs.org/@anthropic-ai/claude-code/latest", format: "npm-dist-tag" } });
+    expect(plan({ providerType: "cursor-agent", commandPath: "/opt/tools/agent" }).versionSource)
+      .toEqual({ kind: "feed", feed: { url: "https://cursor.com/install", format: "cursor-installer" } });
   });
 
   it("follows Claude Code's autoUpdatesChannel setting", () => {
