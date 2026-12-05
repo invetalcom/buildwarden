@@ -9,6 +9,8 @@ import {
 } from "./provider-cli-updates";
 
 const CLAUDE = "/home/dev/.local/bin/claude";
+const NVM = "/home/dev/.nvm/versions/node/v22.1.0";
+const NPM_CLAUDE = { commandPath: `${NVM}/bin/claude`, realPath: `${NVM}/lib/node_modules/@anthropic-ai/claude-code/cli.js` };
 
 const createHarness = (options: {
   state?: string;
@@ -18,6 +20,10 @@ const createHarness = (options: {
   latest?: string;
   stable?: string;
   releaseChannel?: "latest" | "stable";
+  /** Where the CLI is installed; defaults to the native installer's launcher. */
+  install?: { commandPath: string; realPath: string };
+  /** What `npm outdated` prints for an npm install; defaults to the registry's latest version. */
+  npmOutdated?: () => Pick<ProviderCliProcessResult, "code" | "stdout">;
 } = {}) => {
   let settings = { enabled: options.enabled ?? false, notify: options.notify ?? true };
   let state: string | undefined = options.state;
@@ -25,11 +31,21 @@ const createHarness = (options: {
   let latest = options.latest ?? "2.1.303";
   const stable = options.stable ?? "2.1.292";
   const channel = options.releaseChannel ?? "latest";
+  const install = options.install ?? { commandPath: CLAUDE, realPath: CLAUDE };
   let inUse = false;
-  const fetchText = vi.fn(async (url: string) =>
-    url.includes("registry.npmjs.org") ? JSON.stringify({ version: url.endsWith("/stable") ? stable : latest }) : "");
+  const fetchText = vi.fn(async (url: string) => {
+    const version = url.endsWith("/stable") ? stable : latest;
+    if (url.includes("registry.npmjs.org")) return JSON.stringify({ version });
+    if (url.startsWith("https://downloads.claude.ai/claude-code-releases/")) return `${version}\n`;
+    return "";
+  });
   const runProcess = vi.fn(async (command: { file: string; args: string[] }): Promise<ProviderCliProcessResult> => {
     if (command.args[0] === "--version") return { code: 0, output: `${installed} (Claude Code)`, timedOut: false };
+    if (command.args[0] === "outdated") {
+      const result = options.npmOutdated?.()
+        ?? (installed === latest ? { code: 0, stdout: "{}" } : { code: 1, stdout: JSON.stringify({ "@anthropic-ai/claude-code": { current: installed, latest } }) });
+      return { ...result, output: result.stdout ?? "", timedOut: false };
+    }
     // Like `claude update`, the updater installs the newest build on the configured channel.
     installed = channel === "stable" ? stable : latest;
     return { code: 0, output: "Updated", timedOut: false };
@@ -41,13 +57,13 @@ const createHarness = (options: {
     readSettings: () => settings,
     readState: () => state,
     writeState: (value) => { state = value; },
-    listTargets: () => [{ providerType: "claude-code", binaryPath: CLAUDE, ...(options.releaseChannel ? { releaseChannel: options.releaseChannel } : {}) }],
+    listTargets: () => [{ providerType: "claude-code", binaryPath: install.commandPath, ...(options.releaseChannel ? { releaseChannel: options.releaseChannel } : {}) }],
     isProviderInUse: () => inUse,
     fetchText,
-    resolveUpdateEnv: async () => ({ PATH: "/usr/bin" }),
+    resolveUpdateEnv: async () => ({ PATH: "/usr/bin", HTTPS_PROXY: "http://proxy:8080" }),
     runProcess,
-    realPath: (path) => path,
-    probe: { exists: (path) => path === CLAUDE, isWritable: () => true },
+    realPath: (path) => (path === install.commandPath ? install.realPath : path),
+    probe: { exists: (path) => path === install.commandPath || path === `${NVM}/bin/npm`, isWritable: () => true },
     platform: "linux",
     homeDir: "/home/dev",
     env: { PATH: "/usr/bin" },
@@ -92,7 +108,7 @@ describe("provider CLI update service", () => {
 
     const [status] = harness.service.getSnapshot().providers;
     expect(status).toMatchObject({ state: "update-available", installedVersion: "2.1.302", latestVersion: "2.1.303", installMethod: "native", canAutoUpdate: true });
-    expect(harness.fetchText).toHaveBeenCalledWith("https://registry.npmjs.org/@anthropic-ai/claude-code/latest", expect.any(AbortSignal));
+    expect(harness.fetchText).toHaveBeenCalledWith("https://downloads.claude.ai/claude-code-releases/latest", expect.any(AbortSignal));
     expect(harness.onUpdateAvailable).toHaveBeenCalledTimes(1);
     expect(harness.service.attentionItems()).toMatchObject([{
       id: "provider-update:claude-code:2.1.303", kind: "update", projectId: null, runId: null, dismissible: true,
@@ -242,7 +258,7 @@ describe("provider CLI update service", () => {
     const checking = harness.service.check();
     await vi.waitFor(() => expect(harness.service.getSnapshot().providers[0].state).toBe("checking"));
     await expect(harness.service.update("claude-code")).rejects.toThrow("A check for Claude Code is running.");
-    release(JSON.stringify({ version: "2.1.302" }));
+    release("2.1.302");
     await checking;
     await expect(harness.service.update("claude-code")).rejects.toThrow("Claude Code is already up to date.");
   });
@@ -250,7 +266,7 @@ describe("provider CLI update service", () => {
   it("compares stable-channel installs against the stable release and updates to it", async () => {
     const harness = createHarness({ enabled: true, releaseChannel: "stable", installed: "2.1.290" });
     await harness.service.check();
-    expect(harness.fetchText).toHaveBeenCalledWith("https://registry.npmjs.org/@anthropic-ai/claude-code/stable", expect.any(AbortSignal));
+    expect(harness.fetchText).toHaveBeenCalledWith("https://downloads.claude.ai/claude-code-releases/stable", expect.any(AbortSignal));
     expect(harness.service.getSnapshot().providers[0]).toMatchObject({ state: "update-available", latestVersion: "2.1.292", releaseChannel: "stable" });
     const snapshot = await harness.service.update("claude-code");
     expect(snapshot.providers[0]).toMatchObject({ state: "current", installedVersion: "2.1.292", message: "Updated to v2.1.292." });
@@ -305,6 +321,41 @@ describe("provider CLI update service", () => {
         : { code: 1, output: "npm ERR! EACCES: permission denied", timedOut: false });
     await expect(harness.service.update("claude-code")).rejects.toThrow("EACCES");
     expect(harness.service.getSnapshot().providers[0]).toMatchObject({ state: "update-available", message: expect.stringContaining("EACCES") });
+  });
+
+  it("asks the owning npm for npm installs, so a release held back by min-release-age is not offered", async () => {
+    const harness = createHarness({
+      enabled: true,
+      install: NPM_CLAUDE,
+      latest: "2.1.304",
+      // npm's min-release-age holds 2.1.304 back, so `npm install` would deliver 2.1.303.
+      npmOutdated: () => ({ code: 1, stdout: JSON.stringify({ "@anthropic-ai/claude-code": { current: "2.1.302", wanted: "2.1.303", latest: "2.1.303" } }) }),
+    });
+    await harness.service.check();
+    expect(harness.fetchText).not.toHaveBeenCalled();
+    expect(harness.runProcess).toHaveBeenCalledWith(
+      { file: `${NVM}/bin/npm`, args: ["outdated", "--global", "--prefix", NVM, "--json", "@anthropic-ai/claude-code"] },
+      expect.objectContaining({ env: expect.objectContaining({ PATH: `${NVM}/bin:/usr/bin`, HTTPS_PROXY: "http://proxy:8080" }) }),
+    );
+    expect(harness.service.getSnapshot().providers[0]).toMatchObject({ state: "update-available", installMethod: "npm", latestVersion: "2.1.303" });
+  });
+
+  it("treats an npm install that npm outdated does not list as current", async () => {
+    const harness = createHarness({ enabled: true, install: NPM_CLAUDE, npmOutdated: () => ({ code: 0, stdout: "{}" }) });
+    await harness.service.check();
+    expect(harness.service.getSnapshot().providers[0]).toMatchObject({ state: "current", installedVersion: "2.1.302", latestVersion: "2.1.302" });
+    expect(harness.service.attentionItems()).toEqual([]);
+  });
+
+  it("reports an npm registry failure as a failed check", async () => {
+    const harness = createHarness({
+      enabled: true,
+      install: NPM_CLAUDE,
+      npmOutdated: () => ({ code: 1, stdout: JSON.stringify({ error: { code: "ECONNREFUSED", summary: "FetchError: request to registry failed" } }) }),
+    });
+    await harness.service.check();
+    expect(harness.service.getSnapshot().providers[0]).toMatchObject({ state: "error", message: expect.stringContaining("request to registry failed") });
+    expect(harness.service.attentionItems()).toEqual([]);
   });
 
   it("reports an unreachable release feed as a failed check", async () => {

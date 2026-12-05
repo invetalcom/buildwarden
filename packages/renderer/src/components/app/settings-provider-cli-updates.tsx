@@ -171,7 +171,7 @@ export const ProviderCliUpdatesSettings = () => {
     <>
       <SettingsRow
         title="Provider CLI updates"
-        description="Asks the npm registry (and cursor.com for Cursor Agent) every 6 hours for the newest Claude Code, Codex CLI, and Cursor Agent versions. Nothing is requested or installed while this is off."
+        description="Every 6 hours, asks where each CLI updates from (the native release channel, npm, or cursor.com) for the newest Claude Code, Codex CLI, and Cursor Agent versions. Nothing is requested or installed while this is off."
       >
         <div className="flex w-full items-center justify-start gap-2 md:justify-end">
           {working === "settings" ? <Spinner className="size-3.5 text-[var(--ec-muted)]" /> : null}
