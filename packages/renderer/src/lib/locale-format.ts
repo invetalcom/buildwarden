@@ -7,8 +7,27 @@
 const dateTimeFormats = new Map<string, Intl.DateTimeFormat>();
 const numberFormats = new Map<string, Intl.NumberFormat>();
 
+// A formatter keeps the time zone and locale it was created with, while the built-in methods follow
+// a change of the system's. Checking costs one formatter, so it happens at most once a minute.
+const ENVIRONMENT_CHECK_MS = 60_000;
+let environment = "";
+let environmentCheckedAt = Number.NEGATIVE_INFINITY;
+const dropFormattersIfEnvironmentChanged = (): void => {
+  const now = Date.now();
+  // A clock set back also counts as due, so it cannot postpone the next check.
+  if (now >= environmentCheckedAt && now - environmentCheckedAt < ENVIRONMENT_CHECK_MS) return;
+  environmentCheckedAt = now;
+  const { locale, timeZone } = new Intl.DateTimeFormat().resolvedOptions();
+  const current = `${locale}|${timeZone}`;
+  if (current === environment) return;
+  environment = current;
+  dateTimeFormats.clear();
+  numberFormats.clear();
+};
+
 /** The formatter for these options in the user's locale, created once. */
 export const dateTimeFormat = (options: Intl.DateTimeFormatOptions): Intl.DateTimeFormat => {
+  dropFormattersIfEnvironmentChanged();
   const key = JSON.stringify(options);
   let format = dateTimeFormats.get(key);
   if (!format) {
@@ -20,6 +39,7 @@ export const dateTimeFormat = (options: Intl.DateTimeFormatOptions): Intl.DateTi
 
 /** The number formatter for these options in the user's locale, created once. */
 export const numberFormat = (options: Intl.NumberFormatOptions = {}): Intl.NumberFormat => {
+  dropFormattersIfEnvironmentChanged();
   const key = JSON.stringify(options);
   let format = numberFormats.get(key);
   if (!format) {
