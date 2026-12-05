@@ -31,15 +31,19 @@ const startupChunks = (assets) => {
   return [...seen].map((file) => join(assets, file));
 };
 
-const packagedArchive = () => {
+// electron-builder names each output folder after its target: win-unpacked, linux-arm64-unpacked, mac-arm64…
+const TARGET_PLATFORMS = [["win", "win32"], ["linux", "linux"], ["mac", "darwin"]];
+
+/** Every packaged app.asar under release/, with the platform it was packaged for (not the one running this). */
+const packagedArchives = () => {
   const release = join(desktop, "release");
-  if (!existsSync(release)) return null;
-  for (const dir of readdirSync(release)) {
+  if (!existsSync(release)) return [];
+  return readdirSync(release).flatMap((dir) => {
+    const platform = TARGET_PLATFORMS.find(([prefix]) => dir.startsWith(prefix))?.[1];
     const candidates = [join(release, dir, "resources/app.asar"), join(release, dir, "BuildWarden.app/Contents/Resources/app.asar")];
-    const found = candidates.find((file) => existsSync(file));
-    if (found) return found;
-  }
-  return null;
+    const file = candidates.find((candidate) => existsSync(candidate));
+    return platform && file ? [{ platform, file }] : [];
+  });
 };
 
 const out = join(desktop, "out");
@@ -51,9 +55,13 @@ const measured = {
   rendererStartupJs: totalSize(startupChunks(assets)),
   rendererCss: totalSize(readdirSync(assets).filter((file) => file.endsWith(".css")).map((file) => join(assets, file))),
 };
-const archive = packagedArchive();
-// The archive holds the native modules of one platform, so each platform has its own limit.
-if (archive) measured[`appAsar-${process.platform}`] = statSync(archive).size;
+// The archive holds the native modules of one platform, so each target platform has its own limit;
+// a Windows package built on Linux is still checked against the Windows limit. With several
+// architectures of one platform, the largest archive counts.
+for (const { platform, file } of packagedArchives()) {
+  const key = `appAsar-${platform}`;
+  measured[key] = Math.max(measured[key] ?? 0, statSync(file).size);
+}
 
 const format = (bytes) => `${(bytes / 1024 / 1024).toFixed(2)} MB`;
 const limits = existsSync(limitsFile) ? JSON.parse(readFileSync(limitsFile, "utf8")) : {};

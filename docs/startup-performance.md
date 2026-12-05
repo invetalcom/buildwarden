@@ -31,7 +31,7 @@ Figures on a Windows 11 development machine (December 2026, medians of 5 runs): 
 pnpm check:size
 ```
 
-compares the built bundles with the limits in `scripts/bundle-size-limits.json`: the main and preload bundles, the JavaScript the renderer loads before its first page, the renderer CSS and, when the app is packaged, `app.asar` (its limit is per platform, since the archive holds that platform's native modules). CI runs it after the build. When a change grows the app on purpose, run `node scripts/check-bundle-size.mjs --update` to reset the limits to the current sizes plus 5%, and commit the file.
+compares the built bundles with the limits in `scripts/bundle-size-limits.json`: the main and preload bundles, the JavaScript the renderer loads before its first page, the renderer CSS and, when the app is packaged, `app.asar` (its limit is per target platform, since the archive holds that platform's native modules; the platform comes from the output folder electron-builder wrote, such as `win-unpacked`, so a Windows package built on Linux is checked against the Windows limit). CI runs it after the build. When a change grows the app on purpose, run `node scripts/check-bundle-size.mjs --update` to reset the limits to the current sizes plus 5%, and commit the file.
 
 ## Slow first launch on Windows
 
