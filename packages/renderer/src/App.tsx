@@ -2269,6 +2269,17 @@ export const App = () => {
         throw new Error("The Electron desktop bridge is unavailable.");
       }
 
+      // CLI detection starts when the form opens, so a quick submit can come before its answer.
+      // Without a path of its own the provider would then be saved without the installed one.
+      const detectedPath = async (
+        type: ProviderType,
+        ownPath: string,
+        detected: string | null,
+        detect: () => Promise<{ binaryPath: string | null }>,
+      ): Promise<string | null> =>
+        providerType === type && !ownPath.trim() && !detected
+          ? (await detect().catch(() => ({ binaryPath: null }))).binaryPath
+          : detected;
       const config = buildProviderAccountConfig({
         providerType,
         providerFamily,
@@ -2276,14 +2287,17 @@ export const App = () => {
         providerAzureApiVersion,
         codexBinaryPath,
         codexHomePath,
-        detectedCodexBinaryPath,
+        detectedCodexBinaryPath: await detectedPath("codex-cli", codexBinaryPath, detectedCodexBinaryPath,
+          () => buildwarden.getDetectedCodexInstallation()),
         claudeBinaryPath,
         claudeLaunchArgs,
         claudeAutoCompactWindow,
-        detectedClaudeBinaryPath,
+        detectedClaudeBinaryPath: await detectedPath("claude-code", claudeBinaryPath, detectedClaudeBinaryPath,
+          () => buildwarden.getDetectedClaudeInstallation()),
         cursorBinaryPath,
         cursorApiEndpoint,
-        detectedCursorBinaryPath,
+        detectedCursorBinaryPath: await detectedPath("cursor-agent", cursorBinaryPath, detectedCursorBinaryPath,
+          () => buildwarden.getDetectedCursorInstallation()),
         acpCommand,
         acpEnv,
       });
