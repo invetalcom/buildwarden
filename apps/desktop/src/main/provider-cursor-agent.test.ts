@@ -14,6 +14,7 @@ import {
   buildCursorToolChunkForState,
   cursorSubagentStatusFromToolStatus,
   isCursorHostToolPermission,
+  selectCursorAllowOptions,
   isCursorSubagentToolState,
   mergeCursorPermissionToolState,
   readCursorTaskRequestInfo,
@@ -171,6 +172,16 @@ describe("CursorAgentProviderAdapter", () => {
     expect(isCursorHostToolPermission({ kind: "other", title: "buildwarden-orchestration-buildwarden_theme_set: orchestration-buildwarden_theme_set" }, hostTools)).toBe(false);
     expect(isCursorHostToolPermission({ kind: "execute", title: own.title }, hostTools)).toBe(false);
     expect(isCursorHostToolPermission(own, [])).toBe(false);
+  });
+
+  it("answers a permission request only with an allow option it offers", () => {
+    const option = (optionId: string, kind: string) => ({ optionId, name: optionId, kind });
+    expect(selectCursorAllowOptions({ options: [option("once", "allow_once"), option("always", "allow_always")] }))
+      .toEqual({ allowOnce: "once", allowAlways: "always" });
+    expect(selectCursorAllowOptions({ options: [option("always", "allow_always"), option("no", "reject_once")] }))
+      .toEqual({ allowOnce: "always", allowAlways: "always" });
+    expect(selectCursorAllowOptions({ options: [option("once", "allow_once")] })).toEqual({ allowOnce: "once", allowAlways: "once" });
+    expect(selectCursorAllowOptions({})).toEqual({ allowOnce: "allow-once", allowAlways: "allow-always" });
   });
 
   it("does not persist Cursor's generic MCP placeholder as a tool name", () => {

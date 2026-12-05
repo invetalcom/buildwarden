@@ -1871,6 +1871,16 @@ const selectAllowOnceOption = (params: unknown): string | undefined => selectPer
 
 const selectAllowAlwaysOption = (params: unknown): string | undefined => selectPermissionOption(params, ["allow-always", "allow_always"]);
 
+/**
+ * The allow options to answer a permission request with. Each falls back to the other allow
+ * option the request offers, and only to the protocol's default id when it offers neither.
+ */
+export const selectCursorAllowOptions = (params: unknown): { allowOnce: string; allowAlways: string } => {
+  const once = selectAllowOnceOption(params);
+  const always = selectAllowAlwaysOption(params);
+  return { allowOnce: once ?? always ?? "allow-once", allowAlways: always ?? once ?? "allow-always" };
+};
+
 const selectRejectOption = (params: unknown): string | undefined =>
   selectPermissionOption(params, ["reject-once", "reject_once", "deny", "decline"]);
 
@@ -2557,8 +2567,7 @@ class CursorAcpRuntime {
   }
 
   private async handlePermissionRequest(params: unknown): Promise<Record<string, unknown>> {
-    const allowOnce = selectAllowOnceOption(params) ?? "allow-once";
-    const allowAlways = selectAllowAlwaysOption(params) ?? "allow-always";
+    const { allowOnce, allowAlways } = selectCursorAllowOptions(params);
     const reject = selectRejectOption(params) ?? "reject-once";
     const permissionTool = getPermissionTool(params);
     const previousTool = permissionTool ? this.toolStates.get(permissionTool.id) : undefined;
@@ -2578,18 +2587,18 @@ class CursorAcpRuntime {
     const kind = normalizeToken(tool?.kind);
 
     if (this.options.yoloMode) {
-      return permissionResponse(allowAlways ?? allowOnce);
+      return permissionResponse(allowAlways);
     }
     // BuildWarden's own tools (questions, theme, browser, tasks) work in ask and plan mode too,
     // as they do for the other providers. Each call still asks, so nothing is granted for later.
     if (isCursorHostToolPermission(tool, this.options.hostToolNames)) {
-      return permissionResponse(allowOnce ?? allowAlways);
+      return permissionResponse(allowOnce);
     }
     if (kind === "read" || kind === "fetch" || kind === "search") {
-      return permissionResponse(allowOnce ?? allowAlways);
+      return permissionResponse(allowOnce);
     }
     if (kind === "edit" || kind === "delete" || kind === "move") {
-      return permissionResponse(this.options.mode === "code" ? allowOnce ?? allowAlways : reject);
+      return permissionResponse(this.options.mode === "code" ? allowOnce : reject);
     }
     if (kind === "execute") {
       const command = tool?.command;
@@ -2598,14 +2607,14 @@ class CursorAcpRuntime {
       }
       const decision = await this.options.requestShellApproval(command);
       if (decision === "allow-always" || decision === "allow-for-run") {
-        return permissionResponse(allowAlways ?? allowOnce);
+        return permissionResponse(allowAlways);
       }
       if (decision === "allow-once") {
-        return permissionResponse(allowOnce ?? allowAlways);
+        return permissionResponse(allowOnce);
       }
       return permissionResponse(reject);
     }
-    return permissionResponse(this.options.mode === "code" ? allowOnce ?? allowAlways : reject);
+    return permissionResponse(this.options.mode === "code" ? allowOnce : reject);
   }
 
   private mergeUsage(update: RunTokenUsage | null): void {
