@@ -1,3 +1,4 @@
+import { formatDate } from "../../lib/locale-format";
 import type {
   ChatAttachmentPayload,
   ChatSummary,
@@ -106,7 +107,7 @@ export const formatIssueDate = (value: string | null): string => {
   if (!value) return "";
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return "";
-  return date.toLocaleString(undefined, { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
+  return formatDate(date, { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
 };
 
 export const issueStateLabel = (issue: Pick<ProjectForgeIssueSummary, "state" | "stateReason">): string => {

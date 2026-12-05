@@ -1,9 +1,12 @@
 import { readFileSync } from "node:fs";
 import { defineConfig } from "electron-vite";
+import type { Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { resolve } from "node:path";
+import { katexWoff2OnlyPlugin } from "../../packages/renderer/vite/katex-woff2-only";
 import { shikiLanguageSubsetPlugin } from "../../packages/renderer/vite/shiki-language-subset";
+import { compressedSkillsCatalogPlugin } from "./vite/compressed-skills-catalog";
 
 const desktopPkgPath = resolve(__dirname, "package.json");
 const desktopPkg = JSON.parse(readFileSync(desktopPkgPath, "utf-8")) as {
@@ -33,19 +36,51 @@ const internalPackages = [
   "simple-git",
   "openai",
   "gpt-tokenizer",
-  // Shipped for the AI SDK's runtime require("undici") in URL downloads; our own imports stay bundled.
+  // Bundled so its optional Bare runtime packages (bare-fs, bare-url, ... with native builds for
+  // every platform) are not shipped; under Node, tar-stream maps "fs" to Node's own module.
+  "tar-stream",
   "undici",
 ];
 
+/**
+ * The OpenRouter provider loads undici for its safe URL downloads with
+ * `createRequire(getCurrentModulePath())("undici")`, which the bundler cannot follow, so undici
+ * was shipped as a package next to the copy bundled into main. Point that call at the bundled copy.
+ */
+const bundledUndiciPlugin = (): Plugin => ({
+  name: "buildwarden:bundled-undici",
+  transform(code, id) {
+    if (!id.replace(/\\/g, "/").includes("/@openrouter/ai-sdk-provider/")) return null;
+    const dynamicRequire = /createRequire\(getCurrentModulePath\(\)\)\(\s*"undici"\s*\)/g;
+    if (!dynamicRequire.test(code)) return null;
+    return {
+      code: `import __buildwardenBundledUndici from "undici";\n${code.replace(dynamicRequire, "__buildwardenBundledUndici")}`,
+      map: null,
+    };
+  },
+});
+
+/**
+ * Main, preload and worker code is minified like the renderer, but keeps function and class names
+ * so stack traces in the logs and `constructor.name` checks stay readable.
+ */
+const nodeMinify = {
+  compress: { keepNames: { function: true, class: true } },
+  mangle: { keepNames: true },
+};
+
 export default defineConfig({
   main: {
+    plugins: [bundledUndiciPlugin(), compressedSkillsCatalogPlugin()],
     build: {
       reportCompressedSize: false,
+      minify: true,
       externalizeDeps: {
         exclude: internalPackages,
       },
       rolldownOptions: {
         external: ["node-pty"],
+        output: { minify: nodeMinify },
         input: {
           "session-usage-worker": resolve(__dirname, "src/main/session-usage-worker.ts"),
           bootstrap: resolve(__dirname, "src/main/bootstrap.ts"),
@@ -82,10 +117,12 @@ export default defineConfig({
   preload: {
     build: {
       outDir: "out/preload",
+      minify: true,
       externalizeDeps: {
         exclude: internalPackages,
       },
       rolldownOptions: {
+        output: { minify: nodeMinify },
         input: {
           index: resolve(__dirname, "src/preload/index.ts"),
         },
@@ -99,7 +136,7 @@ export default defineConfig({
   },
   renderer: {
     root: resolve(__dirname, "src/renderer"),
-    plugins: [shikiLanguageSubsetPlugin(), react(), tailwindcss()],
+    plugins: [shikiLanguageSubsetPlugin(), katexWoff2OnlyPlugin(), react(), tailwindcss()],
     build: {
       reportCompressedSize: false,
       // electron-vite leaves the renderer unminified by default; minified, the startup bundle is

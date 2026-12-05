@@ -76,10 +76,7 @@ export class ProjectService extends AppService<"chats" | "projectLoops" | "runDe
         continue;
       }
       try {
-        const detected = legacy.branchesByProjectId[project.id]
-          ? null
-          : await this.gitService.validateProject(project.repoPath);
-        const baseBranch = legacy.branchesByProjectId[project.id] || (detected?.isGitRepo ? detected.baseBranch : "");
+        const baseBranch = legacy.branchesByProjectId[project.id] || (await this.detectMigrationBaseBranch(project));
         if (baseBranch && baseBranch !== project.baseBranch) {
           this.db.updateProjectBaseBranch(project.id, baseBranch);
         }
@@ -99,6 +96,25 @@ export class ProjectService extends AppService<"chats" | "projectLoops" | "runDe
       this.db.setSetting(APP_SETTING_KEYS.projectRunDefaults, legacy.cleaned);
     }
     this.db.setSetting(APP_SETTING_KEYS.projectBaseBranchMigrationVersion, "1");
+  }
+
+  /**
+   * Reads the base branch of a project that had no former run base. A repository that cannot be
+   * read (moved, deleted, offline drive) keeps its stored base branch instead of failing the
+   * migration: a retry on every launch would run Git for every project again before the first
+   * snapshot, and would never succeed while the folder is gone.
+   */
+  private async detectMigrationBaseBranch(project: ProjectRecord): Promise<string> {
+    try {
+      const detected = await this.gitService.validateProject(project.repoPath);
+      return detected.isGitRepo ? detected.baseBranch : "";
+    } catch (error) {
+      this.logControllerError("Could not read a project's repository while migrating base branches; keeping its base branch.", error, {
+        projectId: project.id,
+        repoPath: project.repoPath,
+      });
+      return "";
+    }
   }
 
   async getProjectBranches(projectId: string): Promise<string[]> {

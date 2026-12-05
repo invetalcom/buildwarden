@@ -21,7 +21,7 @@ const createClient = () => {
   const importSkill = vi.fn(async () => skill);
   const client = createElectronBuildWardenClient({
     listIntegratedSkills: async () => [skill, { ...skill, id: "disabled", title: "Disabled" }],
-    getSnapshot: async () => ({ settings: { [APP_SETTING_KEYS.projectActiveSkills]: JSON.stringify({ project: [skill.id] }), [APP_SETTING_KEYS.integratedSkillsDisabled]: '["disabled"]' } }),
+    getAppSettings: async () => ({ [APP_SETTING_KEYS.projectActiveSkills]: JSON.stringify({ project: [skill.id] }), [APP_SETTING_KEYS.integratedSkillsDisabled]: '["disabled"]' }),
     getSessionSkills, setSessionSkills, importSkill,
     onRunEvent: () => () => {}, onChatEvent: () => () => {},
   } as unknown as DesktopApi);

@@ -49,24 +49,47 @@ import { createStreamedStepEventChannel } from "./streamed-step-events";
 const subscribeRunEvents = createStreamedStepEventChannel<RunEvent>(ipcRenderer, IPC_CHANNELS.runEvent, "run");
 const subscribeChatEvents = createStreamedStepEventChannel<ChatEvent>(ipcRenderer, IPC_CHANNELS.chatEvent, "chat");
 
+const isMissingHandler = (error: unknown): boolean =>
+  (error instanceof Error ? error.message : String(error)).includes("No handler registered");
+
+let handlersReady: Promise<boolean> | null = null;
+/**
+ * Resolves once the main process has registered every handler (true), or false when it cannot say,
+ * for example when the main process is older than this preload.
+ */
+const waitForHandlers = (): Promise<boolean> =>
+  (handlersReady ??= ipcRenderer.invoke(IPC_CHANNELS.handlersReady).then(
+    () => true,
+    () => {
+      handlersReady = null;
+      return false;
+    },
+  ));
+
 /**
  * The main window is created before the controller finishes initializing, so a
- * very early renderer call can race IPC handler registration. Retry briefly
- * when the handler for a channel does not exist yet; all other errors rethrow.
+ * very early renderer call can race IPC handler registration. When the handler
+ * for a channel does not exist yet, wait until main reports that all handlers
+ * are registered (or briefly, if it cannot), then retry; all other errors rethrow.
  */
 // Matches the Promise<any> contract of ipcRenderer.invoke.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const invoke = async (channel: string, ...args: unknown[]): Promise<any> => {
   const deadline = Date.now() + 8_000;
+  let retriedAfterReady = false;
   for (;;) {
     try {
       return await ipcRenderer.invoke(channel, ...args);
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      if (!message.includes("No handler registered") || Date.now() > deadline) {
+      // Once every handler is registered, a missing one stays missing.
+      if (!isMissingHandler(error) || retriedAfterReady || Date.now() > deadline) {
         throw error;
       }
-      await new Promise((resolve) => setTimeout(resolve, 120));
+      if (await waitForHandlers()) {
+        retriedAfterReady = true;
+      } else {
+        await new Promise((resolve) => setTimeout(resolve, 120));
+      }
     }
   }
 };
@@ -484,6 +507,7 @@ const api: DesktopApi = {
   respondToChatUserInput: (chatId: string, requestId: string, answers: RunUserInputAnswers) =>
     invoke(IPC_CHANNELS.respondToChatUserInput, chatId, requestId, answers),
   refreshSnapshot: () => invoke(IPC_CHANNELS.refreshSnapshot),
+  getAppSettings: (keys: string[]) => invoke(IPC_CHANNELS.getAppSettings, keys),
   setAppSetting: (key: string, value: string) => invoke(IPC_CHANNELS.setAppSetting, key, value),
   setProjectRevisionVerificationPolicy: (projectId: string, enabled: boolean) => invoke(IPC_CHANNELS.setProjectRevisionVerificationPolicy, projectId, enabled),
   saveNetworkProxySettings: (input: NetworkProxySettingsInput) => invoke(IPC_CHANNELS.saveNetworkProxySettings, input),

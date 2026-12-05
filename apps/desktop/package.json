@@ -33,8 +33,6 @@
     "@medv/finder": "4.0.2",
     "diff": "^9.0.0",
     "node-pty": "^1.1.0",
-    "tar-stream": "3.3.0",
-    "undici": "^8.14.0",
     "ws": "^8.23.1"
   },
   "devDependencies": {
@@ -76,9 +74,11 @@
     "react-dom": "^19.3.1",
     "simple-git": "^4.1.0",
     "tailwindcss": "^4.3.5",
+    "tar-stream": "3.3.0",
     "typescript": "~6.0.3",
     "typescript-7": "npm:typescript@~7.0.2",
     "typescript-eslint": "^8.74.0",
+    "undici": "^8.14.0",
     "vite": "^8.4.0",
     "vitest": "^5.1.2",
     "yaml": "2.9.1"
@@ -105,7 +105,12 @@
       "package.json",
       "!**/node_modules/@anthropic-ai/claude-agent-sdk-*/**",
       "!**/node_modules/**/*.map",
-      "!**/node_modules/**/*.d.{ts,mts,cts}"
+      "!**/node_modules/**/*.d.{ts,mts,cts}",
+      "!**/node_modules/node-pty/{deps,scripts,src,third_party,typings}/**",
+      "!**/node_modules/node-pty/binding.gyp",
+      "!**/node_modules/node-pty/lib/**/*.test.js",
+      "!**/node_modules/node-pty/build/Release/conpty/**",
+      "!**/node_modules/node-addon-api/**"
     ],
     "electronLanguages": [
       "en-US",
@@ -127,6 +132,10 @@
     "win": {
       "icon": "build/icon.ico",
       "signExecutable": false,
+      "files": [
+        "!**/node_modules/node-pty/prebuilds/darwin-*/**",
+        "!**/node_modules/node-pty/prebuilds/win32-!(${arch})/**"
+      ],
       "target": [
         "nsis"
       ]
@@ -134,6 +143,9 @@
     "linux": {
       "icon": "build/icon.png",
       "executableName": "buildwarden",
+      "files": [
+        "!**/node_modules/node-pty/prebuilds/**"
+      ],
       "target": [
         "tar.xz"
       ],
@@ -143,6 +155,9 @@
       "packageName": "buildwarden"
     },
     "mac": {
+      "files": [
+        "!**/node_modules/node-pty/prebuilds/win32-*/**"
+      ],
       "target": [
         "dmg",
         "zip"

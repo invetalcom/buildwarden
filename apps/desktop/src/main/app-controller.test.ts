@@ -3909,6 +3909,21 @@ describe("AppController settings and lightweight workflows", () => {
     expect(harness.settings[APP_SETTING_KEYS.projectBaseBranchMigrationVersion]).toBe("1");
   });
 
+  it("finishes the base-branch migration when a project's repository cannot be read", async () => {
+    const harness = createHarness();
+    tempDirs.push(harness.logDir);
+    const validate = vi.spyOn(GitService.prototype, "validateProject").mockRejectedValue(new Error("Cannot use simple-git on a directory that does not exist"));
+    try {
+      await harness.controller.migrateProjectBaseBranches();
+
+      expect(validate).toHaveBeenCalledWith(project.repoPath);
+      expect(harness.calls.updateProjectBaseBranch).not.toHaveBeenCalled();
+      expect(harness.settings[APP_SETTING_KEYS.projectBaseBranchMigrationVersion]).toBe("1");
+    } finally {
+      validate.mockRestore();
+    }
+  });
+
   it("retains legacy base-branch settings and retries after a project migration fails", async () => {
     const harness = createHarness({
       updateProjectBaseBranch: vi.fn(() => {

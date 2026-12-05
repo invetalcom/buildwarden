@@ -549,6 +549,11 @@ export const createRemoteBuildWardenClient = (options: RemoteBuildWardenClientOp
       localSettings = { ...localSettings, [APP_SETTING_KEYS.runWorkspaceLayouts]: JSON.stringify(layouts) };
       writeLocalSettings(localSettings);
     },
+    // Hosts have no settings-only read for remote sessions; the snapshot keeps browser-local settings merged in.
+    getAppSettings: async (keys) => {
+      const { settings } = await loadSnapshot("getSnapshot");
+      return Object.fromEntries(keys.filter((key) => Object.hasOwn(settings, key)).map((key) => [key, settings[key]!]));
+    },
     setAppSetting: async (key, value) => {
       if (REMOTE_LOCAL_SETTING_KEYS.has(key)) {
         localSettings = { ...localSettings, ...readLocalSettings(), [key]: value };

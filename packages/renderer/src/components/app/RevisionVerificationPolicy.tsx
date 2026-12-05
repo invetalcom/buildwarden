@@ -9,7 +9,7 @@ export const RevisionVerificationPolicy = ({ client, projectId }: { client: Buil
   useEffect(() => {
     let alive = true;
     setBusy(true);
-    void client.getSnapshot().then((snapshot) => { if (alive) setEnabled(parseRevisionVerificationPolicy(snapshot.settings[APP_SETTING_KEYS.revisionVerificationPolicy])[projectId] === true); })
+    void client.getAppSettings([APP_SETTING_KEYS.revisionVerificationPolicy]).then((settings) => { if (alive) setEnabled(parseRevisionVerificationPolicy(settings[APP_SETTING_KEYS.revisionVerificationPolicy])[projectId] === true); })
       .catch((e) => { if (alive) setError(String(e)); }).finally(() => { if (alive) setBusy(false); });
     return () => { alive = false; };
   }, [client, projectId]);

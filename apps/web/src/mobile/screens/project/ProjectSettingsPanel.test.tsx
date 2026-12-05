@@ -17,16 +17,16 @@ const project = { project: { id: "p", kind: "git", name: "Project", baseBranch: 
 const setupSettings = { p: { activeProfileId: "setup", profiles: [profile] }, other: { activeProfileId: "other", profiles: [{ ...profile, id: "other" }] } };
 const snapshot = { projects: [project], models: [], providerAccounts: [], settings: { [APP_SETTING_KEYS.workspaceSetupProfiles]: JSON.stringify(setupSettings) } } as unknown as AppSnapshot;
 const render = async (admin: boolean) => {
-  const getSnapshot = vi.fn(async () => snapshot);
+  const getAppSettings = vi.fn(async () => snapshot.settings);
   const setAppSetting = vi.fn<BuildWardenClient["setAppSetting"]>(async () => undefined);
   const client = {
     capabilities: { platform: "web", settings: admin, projectSettingsMutations: admin, projectCreation: admin },
-    getSnapshot, setAppSetting, getProjectBranches: async () => ["main"], listIntegratedSkills: async () => [],
+    getSnapshot: async () => snapshot, getAppSettings, setAppSetting, getProjectBranches: async () => ["main"], listIntegratedSkills: async () => [],
   } as unknown as BuildWardenClient;
   const value = { client, snapshot, snapshotStore: { refresh: vi.fn(async () => undefined) }, router: {} } as unknown as MobileAppValue;
   container = document.createElement("div"); document.body.append(container); root = createRoot(container);
   await act(async () => root?.render(<MobileAppProvider value={value}><ProjectSettingsPanel project={project} /></MobileAppProvider>));
-  return { getSnapshot, setAppSetting };
+  return { getAppSettings, setAppSetting };
 };
 
 describe("browser project workspace setup profiles", () => {
@@ -43,11 +43,11 @@ describe("browser project workspace setup profiles", () => {
     expect(stored.other).toEqual(setupSettings.other);
   });
   it("shows the missing admin permission instead of hiding the setting or exposing write controls", async () => {
-    const { getSnapshot, setAppSetting } = await render(false);
+    const { getAppSettings, setAppSetting } = await render(false);
     const section = container.querySelector('[aria-label="Workspace setup profiles"]')!;
     expect(section.textContent).toContain("admin scope");
     expect(section.querySelectorAll("button, input, textarea")).toHaveLength(0);
-    expect(getSnapshot).not.toHaveBeenCalled();
+    expect(getAppSettings).not.toHaveBeenCalled();
     expect(setAppSetting).not.toHaveBeenCalled();
   });
 });

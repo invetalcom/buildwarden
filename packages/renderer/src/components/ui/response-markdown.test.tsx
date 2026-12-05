@@ -1,12 +1,16 @@
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 import type { DesktopApi } from "@buildwarden/shared";
 import { ActivityRichText } from "./activity-rich-text";
+import { loadMathRendering } from "./response-markdown-body";
 import { prepareResponseMarkdown } from "./response-markdown-preparation";
 import { BuildWardenClientProvider } from "../../lib/buildwarden-client";
 import { createElectronBuildWardenClient } from "../../lib/buildwarden-client-core";
 
 const render = (content: string) => renderToStaticMarkup(<BuildWardenClientProvider client={createElectronBuildWardenClient({} as DesktopApi)}><ActivityRichText content={content} /></BuildWardenClientProvider>);
+
+// KaTeX loads on first use in the app; static rendering needs it loaded beforehand.
+beforeAll(() => loadMathRendering());
 
 describe("rich responses", () => {
   it("keeps inline HTML formatting models use, without attributes that could run code", () => {
@@ -87,6 +91,10 @@ describe("rich responses", () => {
   });
   it("renders math after an unclosed fence in a list item that has ended", () => {
     const html = render("- ~~~\n  a\n\n\\(x\\)");
+    expect(html).toContain('class="katex"');
+  });
+  it("renders math written as raw HTML with the classes KaTeX reads", () => {
+    const html = render('Area <code class="math-inline">x^2</code>');
     expect(html).toContain('class="katex"');
   });
   it("leaves prices, code and untrusted KaTeX commands harmless", () => {

@@ -22,6 +22,8 @@
     "build:mac": "pnpm --filter @buildwarden/desktop build:mac",
     "build:web": "pnpm --filter @buildwarden/web build:embedded",
     "build:all": "pnpm --filter @buildwarden/desktop build:all",
+    "benchmark:startup": "node scripts/benchmark-packaged-startup.mjs",
+    "check:size": "node scripts/check-bundle-size.mjs",
     "dev": "pnpm --filter @buildwarden/desktop dev",
     "lint": "pnpm --filter @buildwarden/desktop lint && pnpm --filter @buildwarden/renderer lint && pnpm --filter @buildwarden/web lint",
     "release:prepare": "node scripts/prepare-release.mjs",
