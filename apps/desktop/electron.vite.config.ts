@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { defineConfig } from "electron-vite";
+import type { Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { resolve } from "node:path";
@@ -36,12 +37,30 @@ const internalPackages = [
   // Bundled so its optional Bare runtime packages (bare-fs, bare-url, ... with native builds for
   // every platform) are not shipped; under Node, tar-stream maps "fs" to Node's own module.
   "tar-stream",
-  // Shipped for the AI SDK's runtime require("undici") in URL downloads; our own imports stay bundled.
   "undici",
 ];
 
+/**
+ * The OpenRouter provider loads undici for its safe URL downloads with
+ * `createRequire(getCurrentModulePath())("undici")`, which the bundler cannot follow, so undici
+ * was shipped as a package next to the copy bundled into main. Point that call at the bundled copy.
+ */
+const bundledUndiciPlugin = (): Plugin => ({
+  name: "buildwarden:bundled-undici",
+  transform(code, id) {
+    if (!id.replace(/\\/g, "/").includes("/@openrouter/ai-sdk-provider/")) return null;
+    const dynamicRequire = /createRequire\(getCurrentModulePath\(\)\)\(\s*"undici"\s*\)/g;
+    if (!dynamicRequire.test(code)) return null;
+    return {
+      code: `import __buildwardenBundledUndici from "undici";\n${code.replace(dynamicRequire, "__buildwardenBundledUndici")}`,
+      map: null,
+    };
+  },
+});
+
 export default defineConfig({
   main: {
+    plugins: [bundledUndiciPlugin()],
     build: {
       reportCompressedSize: false,
       externalizeDeps: {
