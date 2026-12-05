@@ -358,6 +358,16 @@ describe("provider CLI update service", () => {
     expect(harness.service.attentionItems()).toEqual([]);
   });
 
+  it("reports an npm that exits 1 without printing a result as a failed check, not as current", async () => {
+    const harness = createHarness({ enabled: true, install: NPM_CLAUDE });
+    harness.runProcess.mockImplementation(async (command) =>
+      command.args[0] === "outdated"
+        ? { code: 1, output: "'node' is not recognized as an internal or external command", stdout: "", timedOut: false }
+        : { code: 0, output: "2.1.302 (Claude Code)", timedOut: false });
+    await harness.service.check();
+    expect(harness.service.getSnapshot().providers[0]).toMatchObject({ state: "error", message: expect.stringContaining("'node' is not recognized") });
+  });
+
   it("reports an unreachable release feed as a failed check", async () => {
     const harness = createHarness({ enabled: true });
     harness.fetchText.mockRejectedValue(new Error("getaddrinfo ENOTFOUND registry.npmjs.org"));

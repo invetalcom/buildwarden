@@ -480,11 +480,13 @@ export class ProviderCliUpdateService {
       timeoutMs: NPM_OUTDATED_TIMEOUT_MS,
     });
     if (result.timedOut) throw new Error("npm did not answer in time.");
-    // Exit code 1 means "outdated" as well as "failed"; a failure prints an error object.
-    if (result.code !== 0 && result.code !== 1) {
+    const stdout = result.stdout ?? result.output;
+    // Exit code 1 means "outdated" as well as "failed": npm prints an object either way, so exit 1
+    // without one is a failure from before npm could report, such as Node not starting.
+    if ((result.code !== 0 && result.code !== 1) || (result.code === 1 && !stdout.trim())) {
       throw new Error(lastOutputLine(result.output) || `npm outdated exited with code ${String(result.code)}.`);
     }
-    const outdated = parseNpmOutdated(source.npmPackage, result.stdout ?? result.output);
+    const outdated = parseNpmOutdated(source.npmPackage, stdout);
     if ("error" in outdated) throw new Error(`npm could not check for updates: ${outdated.error}`);
     return "upToDate" in outdated ? outdated : { version: outdated.latest };
   }
