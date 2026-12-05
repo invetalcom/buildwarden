@@ -1,6 +1,7 @@
 import type { ProjectActivityInsightData } from "@buildwarden/shared";
 import { AlertTriangle, ArrowDownRight, ArrowUpRight, Minus, Tag } from "lucide-react";
 import { cn } from "../../lib/cn";
+import { formatDate } from "../../lib/locale-format";
 
 const numberFormatter = new Intl.NumberFormat();
 const compactNumberFormatter = new Intl.NumberFormat(undefined, { notation: "compact", maximumFractionDigits: 1 });
@@ -10,7 +11,7 @@ const formatCompactNumber = (value: number): string => compactNumberFormatter.fo
 
 const formatShortDate = (value: string | null | undefined): string => {
   if (!value) return "—";
-  return new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", year: "numeric" }).format(new Date(value));
+  return formatDate(value, { month: "short", day: "numeric", year: "numeric" });
 };
 
 const formatDuration = (days: number): string => {

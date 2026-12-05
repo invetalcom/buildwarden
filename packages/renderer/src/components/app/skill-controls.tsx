@@ -34,11 +34,11 @@ export const SkillControls = ({ projectId, session, selection, onSelectionChange
     let cancelled = false;
     const refresh = async () => {
       try {
-        const [skills, app, state] = await Promise.all([client.listIntegratedSkills(), client.getSnapshot(), kind && id ? client.getSessionSkills(kind, id) : null]);
+        const [skills, app, state] = await Promise.all([client.listIntegratedSkills(), client.getAppSettings([APP_SETTING_KEYS.integratedSkillsDisabled, APP_SETTING_KEYS.projectActiveSkills]), kind && id ? client.getSessionSkills(kind, id) : null]);
         if (cancelled) return;
-        const disabledIds = new Set(parseIntegratedSkillsDisabledSetting(app.settings[APP_SETTING_KEYS.integratedSkillsDisabled]));
+        const disabledIds = new Set(parseIntegratedSkillsDisabledSetting(app[APP_SETTING_KEYS.integratedSkillsDisabled]));
         setCatalog(skills.filter((skill) => !disabledIds.has(skill.id)));
-        setDefaults(projectId ? parseProjectActiveSkillsSetting(app.settings[APP_SETTING_KEYS.projectActiveSkills])[projectId] ?? [] : []);
+        setDefaults(projectId ? parseProjectActiveSkillsSetting(app[APP_SETTING_KEYS.projectActiveSkills])[projectId] ?? [] : []);
         setSnapshot(state);
         setError("");
       } catch (caught) { if (!cancelled) setError(caught instanceof Error ? caught.message : String(caught)); }

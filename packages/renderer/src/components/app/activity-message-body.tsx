@@ -1,5 +1,5 @@
 import { ActivityRichText } from "../ui/activity-rich-text";
-import { GitDiffPreview } from "./git-diff-preview";
+import { GitDiffPreview } from "./lazy-git-diff-preview";
 import { looksLikeGitDiff } from "./git-diff-utils";
 
 /**

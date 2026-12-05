@@ -10,6 +10,7 @@ import { attachCouncilFindings, councilFindingsAttachmentInfo } from "../../lib/
 import type { KeyboardShortcutId, OrchestrationDetail, RunDetail, RunRecord, RunWorkspacePanelId } from "@buildwarden/shared";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { RunDetailPage, type RunDetailPageProps } from "./RunDetailPage";
+import { preloadGitDiffPreview } from "./lazy-git-diff-preview";
 import { RunNotesPanel } from "./RunNoteCard";
 import { OrchestrationAgentsPanel } from "./OrchestrationAgentsPanel";
 
@@ -45,8 +46,10 @@ vi.mock("./RunComposer", async (importOriginal) => {
   ) };
 });
 
-beforeAll(() => {
+beforeAll(async () => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  // The diff viewer loads on first use in the app; static rendering needs it loaded beforehand.
+  await preloadGitDiffPreview();
 });
 
 const run = (overrides: Partial<RunRecord> = {}): RunRecord => ({

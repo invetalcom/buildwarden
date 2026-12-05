@@ -11,6 +11,7 @@ import { Input } from "../ui/input";
 import { RUN_DISPLAY_STATUS_LABELS } from "./run-display-status";
 import { SearchIncompleteNote } from "./SearchIncompleteNote";
 import { InstanceBadge, useInstanceContext } from "../../lib/instance-context";
+import { formatDate, formatDateTime, formatNumber, LIST_DATE, LIST_TIME } from "../../lib/locale-format";
 
 interface ChatHistoryProps {
   chats: ChatRecord[];
@@ -50,9 +51,9 @@ const ChatHistoryRow = ({ chat, modelName, readOnly, onSelectChat, onDeleteChat 
           <span className="mt-1 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] font-normal text-[var(--ec-muted)]">
             <InstanceBadge entityId={chat.id} />
             {modelName ? <span className="max-w-48 truncate" title={modelName}>{modelName}</span> : null}
-            <time dateTime={chat.updatedAt} title={updatedAt.toLocaleString()} className="tabular-nums">
-              {updatedAt.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}
-              {" · "}{updatedAt.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}
+            <time dateTime={chat.updatedAt} title={formatDateTime(updatedAt)} className="tabular-nums">
+              {formatDate(updatedAt, LIST_DATE)}
+              {" · "}{formatDate(updatedAt, LIST_TIME)}
             </time>
           </span>
         </span>
@@ -60,7 +61,7 @@ const ChatHistoryRow = ({ chat, modelName, readOnly, onSelectChat, onDeleteChat 
       <SessionTitleActions kind="chat" session={chat} />
       <div className="flex min-w-20 shrink-0 flex-col items-end gap-1">
         <Badge dot tone={chat.status}>{RUN_DISPLAY_STATUS_LABELS[chat.status]}</Badge>
-        <span className="text-[10px] tabular-nums text-[var(--ec-muted)]" title={`${tokenCount.toLocaleString()} tokens`}>
+        <span className="text-[10px] tabular-nums text-[var(--ec-muted)]" title={`${formatNumber(tokenCount)} tokens`}>
           {formatCompactTokens(tokenCount)} tokens
         </span>
       </div>

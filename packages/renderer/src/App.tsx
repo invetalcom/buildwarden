@@ -94,6 +94,7 @@ import {
 import { applyDesignBackgroundImage, applyDesignSchemeToDocument } from "./lib/design-scheme";
 import { hasCouncilSurface } from "./components/app/use-council";
 import { gateRunValidationPanel } from "./components/app/run-workspace-layout";
+import { LazyPanelErrorBoundary } from "./components/app/lazy-panel-error-boundary";
 import { loadRunDiff } from "./lib/run-diff-loading";
 import { resolveBookmarkOriginal } from "./lib/bookmark-original";
 import {
@@ -210,13 +211,14 @@ import {
 import { replaceEqualDeep } from "./lib/structural-sharing";
 import { useWelcomeFlow } from "./components/app/use-welcome-flow";
 import { buildProviderAccountConfig } from "./lib/provider-account-config";
-import { RunActionDialogs } from "./components/app/RunActionDialogs";
+// Dialogs that are closed at launch load with their first use, outside the startup bundle.
+const RunActionDialogs = lazy(() => import("./components/app/RunActionDialogs").then((m) => ({ default: m.RunActionDialogs })));
 import { RunDetailHeader, RunPaneDropPreviewOverlay, type RunPanelToggleItem } from "./components/app/RunDetailHeader";
 const RunDetailPage = lazy(() => import("./components/app/RunDetailPage").then((m) => ({ default: m.RunDetailPage })));
 const SettingsPage = lazy(() => import("./components/app/SettingsPage").then((m) => ({ default: m.SettingsPage })));
 import { Sidebar } from "./components/app/Sidebar";
 import { DEFAULT_SIDEBAR_WIDTH, clampSidebarWidth, parseSidebarWidthSetting } from "./components/app/sidebar-width";
-import { WelcomeDialog } from "./components/app/WelcomeDialog";
+const WelcomeDialog = lazy(() => import("./components/app/WelcomeDialog").then((m) => ({ default: m.WelcomeDialog })));
 import { Button } from "./components/ui/button";
 import { Card } from "./components/ui/card";
 import { cn } from "./lib/cn";
@@ -1347,11 +1349,7 @@ export const App = () => {
       setError(caught instanceof Error ? caught.message : "Could not load the app snapshot.");
       setSnapshotLoaded(true);
     });
-    void loadDetectedCodexInstallation();
-    void loadDetectedClaudeInstallation();
-    void loadDetectedCursorInstallation();
     void loadNetworkProxySettings();
-    void loadAppPaths();
 
     const unsubscribe = buildwarden.onRunEvent((event) => {
       if (event.metadata?.conversationRewound === true) {
@@ -1474,7 +1472,7 @@ export const App = () => {
       unsubscribeOrchestrationChanged();
       unsubscribeForgeChanged();
     };
-  }, [buildwarden, loadAppPaths, loadDetectedClaudeInstallation, loadDetectedCodexInstallation, loadDetectedCursorInstallation, loadNetworkProxySettings, loadRunDetailForRun, loadSnapshot, mergeRunDetailForRun, enqueueShellApproval, refreshRunDetailForActiveRunEvent, removeShellApprovalByRequestId, removeShellApprovalsByRunId, purgeDeletedRunState, scheduleSnapshotRefresh, runDetailsByIdRef, openRunPanesRef, selectedRunIdRef]);
+  }, [buildwarden, loadNetworkProxySettings, loadRunDetailForRun, loadSnapshot, mergeRunDetailForRun, enqueueShellApproval, refreshRunDetailForActiveRunEvent, removeShellApprovalByRequestId, removeShellApprovalsByRunId, purgeDeletedRunState, scheduleSnapshotRefresh, runDetailsByIdRef, openRunPanesRef, selectedRunIdRef]);
 
   useEffect(() => {
     const oldest = automationStartedToasts.at(-1);
@@ -1550,20 +1548,25 @@ export const App = () => {
   }, [openRunPanesRef, refreshRunForgeRequestForView, runWorkspaceSelected, selectedRunIdRef, runDetailsByIdRef]);
 
   useEffect(() => {
-    if (!settingsOpen) {
+    if (settingsOpen) void loadAppPaths();
+  }, [loadAppPaths, settingsOpen]);
+
+  // Finding the provider CLIs starts processes and searches the disk. Only the provider forms in
+  // Settings and in the setup wizard show the result, so it runs when one of them opens, not at launch.
+  const providerFormsOpen = settingsOpen || welcomeOpen;
+  useEffect(() => {
+    if (!providerFormsOpen) {
       return;
     }
 
-    void loadAppPaths();
     void loadDetectedCodexInstallation();
     void loadDetectedClaudeInstallation();
     void loadDetectedCursorInstallation();
   }, [
-    loadAppPaths,
     loadDetectedClaudeInstallation,
     loadDetectedCodexInstallation,
     loadDetectedCursorInstallation,
-    settingsOpen,
+    providerFormsOpen,
   ]);
 
   useEffect(() => {
@@ -2267,6 +2270,17 @@ export const App = () => {
         throw new Error("The Electron desktop bridge is unavailable.");
       }
 
+      // CLI detection starts when the form opens, so a quick submit can come before its answer.
+      // Without a path of its own the provider would then be saved without the installed one.
+      const detectedPath = async (
+        type: ProviderType,
+        ownPath: string,
+        detected: string | null,
+        detect: () => Promise<{ binaryPath: string | null }>,
+      ): Promise<string | null> =>
+        providerType === type && !ownPath.trim() && !detected
+          ? (await detect().catch(() => ({ binaryPath: null }))).binaryPath
+          : detected;
       const config = buildProviderAccountConfig({
         providerType,
         providerFamily,
@@ -2274,14 +2288,17 @@ export const App = () => {
         providerAzureApiVersion,
         codexBinaryPath,
         codexHomePath,
-        detectedCodexBinaryPath,
+        detectedCodexBinaryPath: await detectedPath("codex-cli", codexBinaryPath, detectedCodexBinaryPath,
+          () => buildwarden.getDetectedCodexInstallation()),
         claudeBinaryPath,
         claudeLaunchArgs,
         claudeAutoCompactWindow,
-        detectedClaudeBinaryPath,
+        detectedClaudeBinaryPath: await detectedPath("claude-code", claudeBinaryPath, detectedClaudeBinaryPath,
+          () => buildwarden.getDetectedClaudeInstallation()),
         cursorBinaryPath,
         cursorApiEndpoint,
-        detectedCursorBinaryPath,
+        detectedCursorBinaryPath: await detectedPath("cursor-agent", cursorBinaryPath, detectedCursorBinaryPath,
+          () => buildwarden.getDetectedCursorInstallation()),
         acpCommand,
         acpEnv,
       });
@@ -5408,6 +5425,8 @@ export const App = () => {
       {sidebarFullHeight ? null : statusBar}
 
       {welcomeOpen ? (
+        <LazyPanelErrorBoundary floating label="welcome dialog">
+        <Suspense fallback={null}>
         <WelcomeDialog
           stepKey={welcomeStepKey}
           stepIndex={Math.min(welcomeStepIndex, welcomeStepKeys.length - 1)}
@@ -5495,6 +5514,8 @@ export const App = () => {
             onProjectPathChange: setProjectPath,
           }}
         />
+        </Suspense>
+        </LazyPanelErrorBoundary>
       ) : null}
 
       <AppNotifications
@@ -5531,6 +5552,9 @@ export const App = () => {
         onDismissProviderCliUpdateToast={providerCliUpdateToasts.dismiss}
       />
 
+      {commitDialogRun || publishDialogRun || branchPublishDialogRun || continueDialogRun || confirmDialog ? (
+      <LazyPanelErrorBoundary floating label="dialog">
+      <Suspense fallback={null}>
       <RunActionDialogs
         busy={busy}
         commitDialogRun={commitDialogRun}
@@ -5582,6 +5606,9 @@ export const App = () => {
         confirmDialog={confirmDialog}
         onResolveConfirmation={resolveConfirmation}
       />
+      </Suspense>
+      </LazyPanelErrorBoundary>
+      ) : null}
 
     </div>
     </TitleBarSlotContext.Provider>

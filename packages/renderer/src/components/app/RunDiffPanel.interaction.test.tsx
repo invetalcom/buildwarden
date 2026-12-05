@@ -5,6 +5,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { FileDiffMetadata } from "@pierre/diffs";
 import { RunDiffPanel } from "./RunDiffPanel";
+import { preloadGitDiffPreview } from "./lazy-git-diff-preview";
 import { summarizeDiffStats } from "./git-diff-utils";
 
 vi.mock("@pierre/diffs/react", () => ({
@@ -17,8 +18,10 @@ const diff = patch("src/app/main.ts") + added("Cargo.toml");
 
 let root: Root;
 let container: HTMLDivElement;
-beforeAll(() => {
+beforeAll(async () => {
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  // The diff viewer loads on first use in the app; load it before the first render here.
+  await preloadGitDiffPreview();
 });
 beforeEach(() => {
   container = document.createElement("div");
