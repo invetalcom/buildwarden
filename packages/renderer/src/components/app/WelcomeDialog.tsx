@@ -11,7 +11,7 @@ import { ProjectSetupFields, type ProjectSetupFieldsProps } from "./settings-git
 import { DataBackupControls, type DataBackupControlsProps } from "./DataBackupControls";
 import { WELCOME_CHECK_DEFINITIONS, type WelcomeCheckId } from "./welcome-checks";
 import { cn } from "../../lib/cn";
-import welcomeInformationImage from "../../assets/welcome_information.png";
+import welcomeInformationImage from "../../assets/welcome_information.webp";
 
 export type WelcomeStepKey = "intro" | "about" | "done" | WelcomeCheckId;
 
@@ -396,7 +396,7 @@ export const WelcomeDialog = ({
         <ImageLightbox
           imageUrl={welcomeInformationImage}
           title="BuildWarden workspace overview"
-          downloadFileName="welcome_information.png"
+          downloadFileName="welcome_information.webp"
           focusScopeId={WELCOME_DIALOG_FOCUS_SCOPE_ID}
           onClose={() => setAboutImageOpen(false)}
         />
