@@ -2427,7 +2427,7 @@ const bootstrap = async (): Promise<void> => {
         await runShutdownStep("Provider CLI update checks", () => controller.stopProviderCliUpdateChecks());
         await runShutdownStep("Run forge discovery", () => controller.stopRunForgeDiscovery());
         await runShutdownStep("Revision verifications", () => controller.stopRevisionVerifications());
-        await runShutdownStep("Agent workers", () => agentShutdown, 10_000);
+        await runShutdownStep("Agent workers", () => agentShutdown, 20_000);
         await runShutdownStep("Worktree diff worker", () => disposeWorktreeDiffWorker());
         if (remoteAccessServer) {
           const serverToStop = remoteAccessServer;
