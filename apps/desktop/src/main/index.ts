@@ -81,7 +81,7 @@ import {
 import { AppController } from "./app-controller";
 import { DesignThemeService } from "./design-theme-service";
 import { registerAttentionInboxIpc } from "./attention-inbox-ipc";
-import { flushAppLoggerSync, getAppLogDirPath, initializeAppLogger, logError, logInfo, logWarn } from "./logger";
+import { flushAppLogger, flushAppLoggerSync, getAppLogDirPath, initializeAppLogger, logError, logInfo, logWarn } from "./logger";
 import { createMainProcessErrorHandlers } from "./main-process-errors";
 import { loadRemoteAuthKey } from "./remote-auth-key";
 import { ElectronSecretStore } from "./secret-store";
@@ -2517,6 +2517,7 @@ const bootstrap = async (): Promise<void> => {
         } catch (error) {
           logError("Failed to flush database during shutdown.", { error });
         }
+        await runShutdownStep("Application logger", () => flushAppLogger());
       } finally {
         appShutdownComplete = true;
         app.quit();

@@ -71,4 +71,49 @@ describe("logger console output", () => {
     expect(() => logger.logInfo("second")).not.toThrow();
     expect(consoleInfo).toHaveBeenCalledTimes(1);
   });
+
+  it("awaits in-flight async batches cleanly during flushAppLogger without duplicating entries", async () => {
+    const logger = await import("./logger");
+    logger.watchConsoleStreams([new EventEmitter()]);
+    vi.spyOn(console, "info").mockImplementation(() => undefined);
+    logger.initializeAppLogger(logDir);
+    logger.logInfo("queued-before-shutdown");
+    await logger.flushAppLogger();
+
+    const lines = readFileSync(join(logDir, "main.log"), "utf8").trim().split("\n").map((line) => JSON.parse(line) as { message: string });
+    expect(lines.map((line) => line.message)).toEqual(["Application logger initialized.", "queued-before-shutdown"]);
+  });
+
+  it("flushes an unsettled in-flight async batch synchronously on abrupt exit", async () => {
+    let releaseAppend!: () => void;
+    const appendFileMock = vi.fn(() => new Promise<void>((resolve) => {
+      releaseAppend = resolve;
+    }));
+    vi.doMock("node:fs/promises", () => ({ appendFile: appendFileMock }));
+    try {
+      const logger = await import("./logger");
+      logger.watchConsoleStreams([new EventEmitter()]);
+      vi.spyOn(console, "info").mockImplementation(() => undefined);
+      logger.initializeAppLogger(logDir);
+      logger.logInfo("in-flight-line");
+      // Let setImmediate start the mocked async write without resolving it.
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(appendFileMock).toHaveBeenCalledTimes(1);
+
+      logger.logInfo("queued-after-in-flight");
+      logger.flushAppLoggerSync();
+
+      const lines = readFileSync(join(logDir, "main.log"), "utf8").trim().split("\n").map((line) => JSON.parse(line) as { message: string });
+      expect(lines.map((line) => line.message)).toEqual([
+        "Application logger initialized.",
+        "in-flight-line",
+        "queued-after-in-flight",
+      ]);
+
+      releaseAppend();
+      await logger.flushAppLogger();
+    } finally {
+      vi.doUnmock("node:fs/promises");
+    }
+  });
 });
