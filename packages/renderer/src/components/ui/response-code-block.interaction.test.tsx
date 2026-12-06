@@ -6,7 +6,9 @@ import type { DesktopApi } from "@buildwarden/shared";
 import { ActivityRichText } from "./activity-rich-text";
 import { BuildWardenClientProvider } from "../../lib/buildwarden-client";
 import { createElectronBuildWardenClient } from "../../lib/buildwarden-client-core";
+import * as responseCode from "../../lib/response-code";
 import { codeBlockFromPre, diffLineKind, loadCodeParser, normalizeCodeLanguage } from "../../lib/response-code";
+import { ResponseCodeView } from "./response-code-view";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
@@ -123,5 +125,34 @@ describe("response code helpers", () => {
     expect(normalizeCodeLanguage("  ")).toBeNull();
     expect(["+++ b/x", "--- a/x", "diff --git a/x b/x", "@@ -1 +1 @@", "+a", "-b", " c", "---"].map(diffLineKind))
       .toEqual(["header", "header", "header", "hunk", "added", "removed", "context", "header"]);
+  });
+
+  it("highlights a streaming block at most once per interval and shows the newest text meanwhile", async () => {
+    await loadCodeParser("ts");
+    const highlight = vi.spyOn(responseCode, "highlightCodeLines");
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    const show = (code: string) => act(async () => root.render(<ResponseCodeView code={code} language="ts" />));
+    try {
+      await show("const a = 1;");
+      await settle("ts");
+      const element = container.querySelector("pre code")!;
+      expect(element.querySelector(".tok-keyword")).not.toBeNull();
+      const first = highlight.mock.calls.length;
+      vi.useFakeTimers();
+      await show("const a = 1;\nconst b");
+      await show("const a = 1;\nconst b = 2;");
+      // The first change is highlighted at once; the next waits for the interval.
+      expect(element.textContent).toBe("const a = 1;\nconst b = 2;");
+      expect(highlight.mock.calls.length - first).toBe(1);
+      await act(async () => { vi.advanceTimersByTime(300); });
+      expect(highlight.mock.calls.length - first).toBe(2);
+      expect(element.textContent).toBe("const a = 1;\nconst b = 2;");
+      expect(element.querySelectorAll(".tok-number")).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+      await act(async () => root.unmount());
+    }
   });
 });
