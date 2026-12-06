@@ -1798,7 +1798,18 @@ export const App = () => {
     snapshot.settings[APP_SETTING_KEYS.consecutiveToolCallCollapseThreshold],
   );
   const recentRunDays = parseRecentRunDaysSetting(snapshot.settings[APP_SETTING_KEYS.recentRunDays]);
-  const designScheme = useMemo(() => parseDesignScheme(snapshot.settings), [snapshot.settings]);
+  const designSchemeSetting = snapshot.settings[APP_SETTING_KEYS.designScheme];
+  const uiThemeSetting = snapshot.settings[APP_SETTING_KEYS.uiTheme];
+  const darkModeSetting = snapshot.settings[APP_SETTING_KEYS.darkMode];
+  const designScheme = useMemo(
+    () =>
+      parseDesignScheme({
+        [APP_SETTING_KEYS.designScheme]: designSchemeSetting,
+        [APP_SETTING_KEYS.uiTheme]: uiThemeSetting,
+        [APP_SETTING_KEYS.darkMode]: darkModeSetting,
+      }),
+    [darkModeSetting, designSchemeSetting, uiThemeSetting],
+  );
   // A theme may hide the status bar. Its segments then render in place again (run header, composer, sidebar).
   const statusBarVisible = designScheme.customization?.layout?.statusBar !== false;
   // By default the sidebar runs to the bottom edge and the status bar sits beside it, under the page.
