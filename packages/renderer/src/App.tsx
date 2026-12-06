@@ -4444,6 +4444,7 @@ export const App = () => {
 
         {paneDetail?.run ? (
           // Only the focused pane reports to the status bar; other panes keep their own badges.
+          <LazyPanelErrorBoundary resetKey={paneDetail.run.id} label="run pane">
           <StatusBarSlotsContext.Provider value={isFocused && statusBarVisible ? statusBarSlots : null}><InstanceScope entityId={paneDetail.run.id}><RunDetailPage
             className="min-h-0 min-w-0 flex-1"
             runDetail={paneDetail}
@@ -4525,6 +4526,7 @@ export const App = () => {
             onQueueRunFollowUp={queueRunFollowUp}
             onUpdateRunFollowUpQueue={updateRunFollowUpQueue}
           /></InstanceScope></StatusBarSlotsContext.Provider>
+          </LazyPanelErrorBoundary>
         ) : (
           <RunLoadPlaceholder
             className="flex-1"
@@ -5526,7 +5528,7 @@ export const App = () => {
         >
         <section className={cn("w-full", sectionLayoutClassName)}>
           <LazyPanelErrorBoundary
-            key={settingsOpen ? "settings" : isAgentRunDetailView ? `run:${selectedRunId ?? ""}` : isChatDetailView ? `chat:${selectedChat?.id ?? ""}` : isProjectWorkspaceView ? `project:${selectedProject?.project.id ?? ""}` : isAllRunsView ? "all-runs" : isBookmarkDetailView ? `bookmark:${selectedBookmark?.id ?? ""}` : isBookmarkListView ? "bookmarks" : isChatListView ? "chats" : "home"}
+            resetKey={settingsOpen ? "settings" : isAgentRunDetailView ? `run:${selectedRunId ?? ""}` : isChatDetailView ? `chat:${selectedChat?.id ?? ""}` : isProjectWorkspaceView ? `project:${selectedProject?.project.id ?? ""}` : isAllRunsView ? "all-runs" : isBookmarkDetailView ? `bookmark:${selectedBookmark?.id ?? ""}` : isBookmarkListView ? "bookmarks" : isChatListView ? "chats" : "home"}
             label="page"
           >
           <Suspense
