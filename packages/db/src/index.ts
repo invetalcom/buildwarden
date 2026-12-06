@@ -1434,10 +1434,14 @@ export class BuildWardenDatabase {
         when new.event_type in ${HISTORY_SEARCH_EVENT_TYPES} begin
           insert or ignore into history_index_queue (step_key) values ('${prefix}:' || new.id);
         end;
-        create trigger if not exists ${trigger}_update after update of content, title, event_type on ${table} begin
+        drop trigger if exists ${trigger}_update;
+        create trigger ${trigger}_update after update of content, title, event_type on ${table}
+        when new.event_type in ${HISTORY_SEARCH_EVENT_TYPES} or old.event_type in ${HISTORY_SEARCH_EVENT_TYPES} begin
           insert or ignore into history_index_queue (step_key) values ('${prefix}:' || new.id);
         end;
-        create trigger if not exists ${trigger}_delete after delete on ${table} begin
+        drop trigger if exists ${trigger}_delete;
+        create trigger ${trigger}_delete after delete on ${table}
+        when old.event_type in ${HISTORY_SEARCH_EVENT_TYPES} begin
           insert or ignore into history_index_queue (step_key) values ('${prefix}:' || old.id);
         end;
       `);
