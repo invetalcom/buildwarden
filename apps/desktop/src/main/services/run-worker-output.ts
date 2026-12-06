@@ -52,7 +52,9 @@ export class RunWorkerOutput extends AppService<
         : payload.toolName === VISUAL_REPLY_TOOL_NAME
         ? await this.services.visualReplies.showVisual(runId, payload.callId, payload.arguments)
         : isThemeToolName(payload.toolName)
-        ? this.lifecycle.executeThemeTool?.(payload.callId, payload.toolName, payload.arguments)
+        ? this.lifecycle.executeThemeTool?.(payload.callId, payload.toolName, payload.arguments, {
+          allowedFileRoot: this.db.getRun(runId)?.worktreePath ?? null,
+        })
         : await this.services.orchestrationTools.executeOrchestrationTool(
         runId,
         payload.callId,

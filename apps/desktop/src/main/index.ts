@@ -561,7 +561,7 @@ const bootstrap = async (): Promise<void> => {
       // A headless host is watched through its clients at any time, so its background checks stay on.
       isAppVisible: () => headless || Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && !mainWindow.isMinimized()),
       executeBrowserTool: (runId, callId, args) => hostBrowser.executeAgentTool(runId, callId, args),
-      executeThemeTool: (callId, toolName, args) => designTheme.executeTool(callId, toolName, args),
+      executeThemeTool: (callId, toolName, args, options) => designTheme.executeTool(callId, toolName, args, options),
       onRunBrowserActive: (runId, active) => hostBrowser.setAgentActive(runId, active),
       onProviderCliUpdateAvailable: (status) => desktopPlatform.showProviderCliUpdateNotification(status),
     },
