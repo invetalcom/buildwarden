@@ -114,4 +114,41 @@ describe("useChatDetail", () => {
     expect(container.textContent).toBe("completed");
     expect(vi.mocked(client.getChatDetail)).toHaveBeenCalledTimes(2);
   });
+
+  it("reloads an open chat when the live stream reconnects while the page stays visible", async () => {
+    let status: "running" | "completed" = "running";
+    let steps = [step("chat-1", "initial-step")];
+    let emitReconnected!: () => void;
+    const client = {
+      getChatDetail: vi.fn(async (id: string) => ({
+        chat: { id, status },
+        steps,
+        historyPage: page,
+      }) as unknown as ChatDetail),
+      getEarlierChatHistory: vi.fn(),
+      onChatEvent: vi.fn(() => vi.fn()),
+      onLiveStreamReconnected: vi.fn((listener: () => void) => {
+        emitReconnected = listener;
+        return vi.fn();
+      }),
+    } as unknown as BuildWardenClient;
+    const Harness = () => {
+      const state = useChatDetail(client, "chat-1");
+      return <output>{state.detail?.chat.status}:{state.detail?.steps.map((entry) => entry.id).join(",")}</output>;
+    };
+    container = document.createElement("div");
+    root = createRoot(container);
+    await act(async () => root?.render(<Harness />));
+    expect(container.textContent).toBe("running:initial-step");
+
+    // Chat finishes during a silent WebSocket drop while the tab stays visible.
+    status = "completed";
+    steps = [step("chat-1", "initial-step"), step("chat-1", "final-step")];
+    await act(async () => {
+      emitReconnected();
+    });
+
+    expect(container.textContent).toBe("completed:initial-step,final-step");
+    expect(vi.mocked(client.getChatDetail)).toHaveBeenCalledTimes(2);
+  });
 });

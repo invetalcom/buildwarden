@@ -146,7 +146,11 @@ export const RunChatPanel = ({ runId, projectId, defaultModelId, modelOptions, k
       }
       if (chatEventNeedsDetailRefresh(event)) void loadRunChat();
     });
-    return unsubscribe;
+    const unsubscribeReconnected = buildwarden.onLiveStreamReconnected?.(() => { void loadRunChat(); });
+    return () => {
+      unsubscribe();
+      unsubscribeReconnected?.();
+    };
   }, [buildwarden, chatIdRef, loadRunChat]);
 
   const steps = useMemo(() => detail?.steps ?? [], [detail]);

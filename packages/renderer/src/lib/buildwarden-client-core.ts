@@ -41,6 +41,8 @@ export interface BuildWardenClient extends DesktopApi {
   /** Stable device/host scope for browser-owned drafts; never a session token. */
   readonly draftScopeId?: string;
   readonly capabilities: Readonly<BuildWardenClientCapabilities>;
+  /** Fires when a remote WebSocket stream reconnects after a drop so open views can reload missed events. */
+  onLiveStreamReconnected?: (listener: () => void) => () => void;
 }
 
 const ELECTRON_CAPABILITIES: Readonly<BuildWardenClientCapabilities> = Object.freeze({

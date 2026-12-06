@@ -174,6 +174,9 @@ export const useChatDetail = (
     const unsubscribeSettings = client.onAppSettingsChanged?.(() => {
       if (selectedId.current) void refresh(selectedId.current);
     });
+    const unsubscribeReconnected = client.onLiveStreamReconnected?.(() => {
+      if (selectedId.current) void refresh(selectedId.current);
+    });
     const unsubscribe = client.onChatEvent((event) => {
       notifyEvent(event);
       const request = requests.current.get(event.chatId);
@@ -203,6 +206,7 @@ export const useChatDetail = (
       mounted.current = false;
       unsubscribe();
       unsubscribeSettings?.();
+      unsubscribeReconnected?.();
       for (const timer of timers.values()) clearTimeout(timer);
       timers.clear();
       pendingDetails.clear();

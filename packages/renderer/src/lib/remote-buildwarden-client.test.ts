@@ -1048,4 +1048,52 @@ describe("remote BuildWarden client", () => {
     })).rejects.toThrow("Re-pair the device");
     expect(readOnlyFetch).not.toHaveBeenCalled();
   });
+
+  it("notifies onLiveStreamReconnected subscribers after a WebSocket drop and reconnect", () => {
+    vi.useFakeTimers();
+    const sockets: Array<{ emit: (event: string, data?: unknown) => void; readyState: number }> = [];
+    const onReconnected = vi.fn();
+    const client = createRemoteBuildWardenClient({
+      fetch: vi.fn(async () => rpcResponse(snapshot)) as typeof fetch,
+      scopes: ["state:read"],
+      heartbeatIntervalMs: 0,
+      onReconnected,
+      webSocketFactory: () => {
+        const listeners = new Map<string, Array<(event: unknown) => void>>();
+        const socket = {
+          readyState: 1,
+          send: vi.fn(),
+          close: vi.fn(),
+          addEventListener: (event: string, listener: (payload: unknown) => void) => {
+            listeners.set(event, [...(listeners.get(event) ?? []), listener]);
+          },
+          emit: (event: string, data?: unknown) => {
+            for (const listener of listeners.get(event) ?? []) listener(data ?? {});
+          },
+        };
+        sockets.push(socket);
+        return socket as unknown as WebSocket;
+      },
+    });
+    const detailReconnectListener = vi.fn();
+    const disposeReconnect = client.onLiveStreamReconnected!(detailReconnectListener);
+    const disposeChat = client.onChatEvent(vi.fn());
+    try {
+      expect(sockets).toHaveLength(1);
+      sockets[0]!.emit("open");
+      expect(onReconnected).not.toHaveBeenCalled();
+      expect(detailReconnectListener).not.toHaveBeenCalled();
+
+      sockets[0]!.emit("close", { code: 1006, reason: "network drop" });
+      vi.advanceTimersByTime(1000);
+      expect(sockets).toHaveLength(2);
+      sockets[1]!.emit("open");
+      expect(onReconnected).toHaveBeenCalledOnce();
+      expect(detailReconnectListener).toHaveBeenCalledOnce();
+    } finally {
+      disposeReconnect();
+      disposeChat();
+      vi.useRealTimers();
+    }
+  });
 });

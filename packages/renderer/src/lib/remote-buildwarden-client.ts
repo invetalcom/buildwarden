@@ -16,7 +16,6 @@ import {
   type BookmarkListEntry,
   type BookmarkRecord,
   type ChatBookmarkRecord,
-  type DesktopApi,
   type RemoteApiMethod,
   type RemoteApiMethodArgs,
   type RemoteApiMethodResult,
@@ -261,6 +260,7 @@ export const createRemoteBuildWardenClient = (options: RemoteBuildWardenClientOp
   const scopes = options.scopes ?? ["state:read"];
   const capabilities = webCapabilities(scopes);
   const listeners = new Map<RemoteStreamEventType, Set<(payload: unknown) => void>>();
+  const reconnectedListeners = new Set<() => void>();
   const browserListenerRunIds = new Map<(payload: unknown) => void, Set<string>>();
   let eventSocket: WebSocket | null = null;
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
@@ -357,6 +357,7 @@ export const createRemoteBuildWardenClient = (options: RemoteBuildWardenClientOp
       startHeartbeat(socket);
       if (hasEstablishedConnection) {
         options.onReconnected?.();
+        for (const listener of [...reconnectedListeners]) listener();
       } else {
         hasEstablishedConnection = true;
       }
@@ -597,7 +598,7 @@ export const createRemoteBuildWardenClient = (options: RemoteBuildWardenClientOp
     };
   };
 
-  const localApi: Partial<DesktopApi> & { capabilities: Readonly<BuildWardenClientCapabilities>; draftScopeId: string } = {
+  const localApi: Partial<BuildWardenClient> & { capabilities: Readonly<BuildWardenClientCapabilities>; draftScopeId: string } = {
     draftScopeId: options.draftScopeId ?? remoteDraftScope(options.baseUrl),
     capabilities,
     getSnapshot: () => loadSnapshot("getSnapshot"),
@@ -756,6 +757,12 @@ export const createRemoteBuildWardenClient = (options: RemoteBuildWardenClientOp
     onRunTerminalData: (listener) => subscribe("terminal-data", listener),
     onRunTerminalExit: (listener) => subscribe("terminal-exit", listener),
     onRunBrowserEvent: (listener, runIds) => subscribe("browser", listener, runIds),
+    onLiveStreamReconnected: (listener) => {
+      reconnectedListeners.add(listener);
+      return () => {
+        reconnectedListeners.delete(listener);
+      };
+    },
     sendRunBrowserInput: async ({ runId, input }) => {
       if (!capabilities.browserControl) throw new Error("Browser control is not available for this remote session. Re-pair the device.");
       if (eventSocket?.readyState !== 1) throw new Error("The remote browser event connection is not ready.");

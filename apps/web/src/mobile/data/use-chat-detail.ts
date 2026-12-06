@@ -138,9 +138,11 @@ export const useChatDetail = (client: BuildWardenClient, chatId: string | null):
       }, RELOAD_DEBOUNCE_MS);
     });
     const unsubscribeSettings = client.onAppSettingsChanged?.(() => { void load(true); });
+    const unsubscribeReconnected = client.onLiveStreamReconnected?.(() => { void load(true); });
     return () => {
       unsubscribe();
       unsubscribeSettings?.();
+      unsubscribeReconnected?.();
       if (timerRef.current !== null) {
         window.clearTimeout(timerRef.current);
         timerRef.current = null;

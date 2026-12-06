@@ -3514,13 +3514,19 @@ export const App = () => {
     if (!buildwarden) {
       return;
     }
-    return buildwarden.onAppSettingsChanged(() => {
+    const reloadOpenRuns = () => {
       void loadSnapshot();
       recentRunDetailsRef.current.clear();
       const ids = new Set(getOpenRunPaneEntries(openRunPanesRef.current).map((entry) => entry.runId));
       if (selectedRunIdRef.current) ids.add(selectedRunIdRef.current);
       for (const id of ids) void loadRunDetailForRun(id).catch((caught: unknown) => setError(String(caught)));
-    });
+    };
+    const unsubscribeSettings = buildwarden.onAppSettingsChanged(reloadOpenRuns);
+    const unsubscribeReconnected = buildwarden.onLiveStreamReconnected?.(reloadOpenRuns);
+    return () => {
+      unsubscribeSettings();
+      unsubscribeReconnected?.();
+    };
   }, [buildwarden, loadSnapshot, loadRunDetailForRun, openRunPanesRef, selectedRunIdRef]);
 
   const addRunToBookmarks = async (runId: string) => {

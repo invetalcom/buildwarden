@@ -202,6 +202,10 @@ export const useRunDetail = (client: BuildWardenClient, runId: string | null): R
       }, RELOAD_DEBOUNCE_MS);
     });
     const unsubscribeSettings = client.onAppSettingsChanged?.(() => { void load(true); });
+    const unsubscribeReconnected = client.onLiveStreamReconnected?.(() => {
+      void load(true);
+      if (diffRequested.current) void loadDiff();
+    });
     const unsubscribeForge = client.onRunForgeRequestChanged((event) => {
       if (event.runId !== runId) return;
       latestForgeEventRef.current = event;
@@ -211,6 +215,7 @@ export const useRunDetail = (client: BuildWardenClient, runId: string | null): R
       unsubscribe();
       unsubscribeForge();
       unsubscribeSettings?.();
+      unsubscribeReconnected?.();
       if (timerRef.current !== null) {
         window.clearTimeout(timerRef.current);
         timerRef.current = null;
