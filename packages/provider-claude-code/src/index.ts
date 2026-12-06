@@ -464,9 +464,12 @@ export const resolveClaudeCodeProcessLaunch = (binaryPath: string, args: string[
   const isCommandShim = /\.(?:cmd|bat)$/i.test(binaryPath);
   if (!hasPathSeparator || isCommandShim) {
     const command = hasPathSeparator ? quoteWindowsShellArg(binaryPath) : binaryPath;
+    const commandLine = [command, ...args.map(quoteWindowsShellArg)].join(" ");
     return {
       command: process.env.ComSpec || "cmd.exe",
-      args: ["/d", "/s", "/c", [command, ...args.map(quoteWindowsShellArg)].join(" ")],
+      // cmd /s /c strips the first and last quote from the command string when both are present,
+      // so wrap the full command line in outer quotes to preserve quotes on spaced paths and args.
+      args: ["/d", "/s", "/c", `"${commandLine}"`],
       windowsVerbatimArguments: true,
     };
   }

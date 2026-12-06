@@ -95,7 +95,7 @@ describe("ClaudeCodeProviderAdapter", () => {
 
     if (process.platform === "win32") {
       expect(launch.command.toLowerCase()).toContain("cmd");
-      expect(launch.args.at(-1)).toBe('"C:\\Program Files\\nodejs\\claude.cmd" "--model" "claude-sonnet-4-5"');
+      expect(launch.args.at(-1)).toBe('""C:\\Program Files\\nodejs\\claude.cmd" "--model" "claude-sonnet-4-5""');
       expect(launch.windowsVerbatimArguments).toBe(true);
     } else {
       expect(launch.command).toBe(binaryPath);
@@ -107,10 +107,32 @@ describe("ClaudeCodeProviderAdapter", () => {
 
     if (process.platform === "win32") {
       expect(launch.command.toLowerCase()).toContain("cmd");
-      expect(launch.args.at(-1)).toBe('claude "--version"');
+      expect(launch.args.at(-1)).toBe('"claude "--version""');
       expect(launch.windowsVerbatimArguments).toBe(true);
     } else {
       expect(launch).toEqual({ command: "claude", args: ["--version"] });
+    }
+  });
+
+  it("executes a Windows command shim in a spaced directory through cmd", async () => {
+    if (process.platform !== "win32") return;
+    const { mkdtempSync, rmSync, writeFileSync } = await import("node:fs");
+    const { spawnSync } = await import("node:child_process");
+    const { join } = await import("node:path");
+    const { tmpdir } = await import("node:os");
+    const dir = mkdtempSync(join(tmpdir(), "bw claude shim "));
+    try {
+      const shim = join(dir, "claude.cmd");
+      writeFileSync(shim, "@echo off\r\necho ok %~1 %~2\r\n");
+      const launch = resolveClaudeCodeProcessLaunch(shim, ["--model", "claude-sonnet-4-5"]);
+      const result = spawnSync(launch.command, launch.args, {
+        encoding: "utf8",
+        windowsVerbatimArguments: launch.windowsVerbatimArguments,
+      });
+      expect(result.status).toBe(0);
+      expect(result.stdout.trim()).toBe("ok --model claude-sonnet-4-5");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 
