@@ -66,7 +66,7 @@ import type {
   GitDiffPreviewHandle,
 } from "./git-diff-preview";
 import { GitDiffPreview } from "./lazy-git-diff-preview";
-import { countChangedFilesInDiff } from "./git-diff-utils";
+import { countChangedFilesInDiff } from "./git-diff-detect";
 import { clampRequestListWidth, readStoredRequestListWidth, writeStoredRequestListWidth } from "./project-forge-list-width";
 import {
   buildPrMrFileNavItems,

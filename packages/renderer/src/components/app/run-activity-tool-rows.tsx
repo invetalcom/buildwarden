@@ -7,7 +7,7 @@ import { useOptionalBuildWardenClient } from "../../lib/buildwarden-client";
 import { Button } from "../ui/button";
 import { ActivityMarkdownOrGitDiff } from "./activity-message-body";
 import { GitDiffPreview } from "./lazy-git-diff-preview";
-import { looksLikeGitDiff } from "./git-diff-utils";
+import { looksLikeGitDiff } from "./git-diff-detect";
 import {
   canCancelToolBatchShell,
   isOpenableToolPath,

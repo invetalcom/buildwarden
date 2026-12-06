@@ -1,6 +1,6 @@
 import { ActivityRichText } from "../ui/activity-rich-text";
 import { GitDiffPreview } from "./lazy-git-diff-preview";
-import { looksLikeGitDiff } from "./git-diff-utils";
+import { looksLikeGitDiff } from "./git-diff-detect";
 
 /**
  * Renders assistant/user-style activity text as Markdown, or as a structured git diff when content looks like a unified diff.

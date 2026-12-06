@@ -86,7 +86,7 @@ import { loadedDiffHasChanges } from "./run-change-actions";
 import { RunNotesPanel } from "./RunNoteCard";
 import { RunProcessesPanel } from "./RunProcessesPanel";
 import { type DiffReviewPanelState } from "./diff-review-panel";
-import { summarizeDiffStats } from "./git-diff-utils";
+import { summarizeDiffStats } from "./git-diff-detect";
 import { cn } from "../../lib/cn";
 import { RUN_CLOSE_FILE_PANEL_EVENT } from "../../lib/run-panel-events";
 import {

@@ -1,4 +1,4 @@
-import { looksLikeGitDiff } from "./git-diff-utils";
+import { looksLikeGitDiff } from "./git-diff-detect";
 import { describeActivityDetail, describeToolTarget, type RunActivityRun, type SingleActivityEntry } from "./run-activity-model";
 const TOOL_BATCH_MERGE_BY_PATH = new Set(["read_file"]);
 const FILE_LINK_TOOL_NAMES = new Set(["read_file", "write_file", "edit_file", "delete_file", "list_files", "search_repo"]);
