@@ -532,7 +532,15 @@ export class CouncilService {
       for (const review of round.reviews.filter(reviewIsOpen)) {
         this.closeReview(review, "failed", "timeout", "The reviewer did not finish in time.");
         if (review.childRunId) {
-          await this.host.stopChild(review.childRunId).catch(() => undefined);
+          try {
+            await this.host.stopChild(review.childRunId);
+          } catch (error) {
+            this.host.logError("Could not stop a timed-out validation reviewer before releasing its workspace.", error, {
+              roundId: round.id,
+              childRunId: review.childRunId,
+            });
+            continue;
+          }
           await this.releaseChild(review);
         }
       }
@@ -558,7 +566,15 @@ export class CouncilService {
       this.save(round);
       for (const child of children) {
         if (!child.childRunId) continue;
-        await this.host.stopChild(child.childRunId).catch(() => undefined);
+        try {
+          await this.host.stopChild(child.childRunId);
+        } catch (error) {
+          this.host.logError("Could not stop a cancelled validation child before releasing its workspace.", error, {
+            roundId: round.id,
+            childRunId: child.childRunId,
+          });
+          continue;
+        }
         await this.releaseChild(child);
       }
       return round;

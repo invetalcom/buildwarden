@@ -23,17 +23,17 @@ export class RunRecoveryService extends AppService<
   | "workspaceGuard"
 > {
   private orphanedSessionReconciliation: Promise<boolean> | null = null;
-  private orphanedSessionReconciliationFailed = false;
 
   /**
-   * Waits for any in-flight startup orphan reconciliation and reports whether it is safe
-   * to run downstream recovery (such as council round reconciliation) that reads run statuses.
+   * Waits for any in-flight startup orphan reconciliation and reports whether it has succeeded.
+   * Returns false before interrupted-session reconciliation has run or if it failed, so
+   * downstream recovery (such as council round reconciliation) never acts on stale run statuses.
    */
   async canRunPostOrphanRecovery(): Promise<boolean> {
-    if (this.orphanedSessionReconciliation) {
-      return this.orphanedSessionReconciliation;
+    if (!this.orphanedSessionReconciliation) {
+      return false;
     }
-    return !this.orphanedSessionReconciliationFailed;
+    return this.orphanedSessionReconciliation;
   }
 
   /**
@@ -41,14 +41,10 @@ export class RunRecoveryService extends AppService<
    * Mark those rows terminal, reset worktree bookkeeping, and append an explanatory step.
    */
   reconcileOrphanedActiveSessions(): Promise<void> {
-    this.orphanedSessionReconciliationFailed = false;
     const run = this.reconcileOrphanedActiveSessionsInternal();
     this.orphanedSessionReconciliation = run.then(
       () => true,
-      () => {
-        this.orphanedSessionReconciliationFailed = true;
-        return false;
-      },
+      () => false,
     );
     return run;
   }

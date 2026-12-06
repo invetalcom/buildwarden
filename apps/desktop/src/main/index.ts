@@ -702,11 +702,20 @@ const bootstrap = async (): Promise<void> => {
   remoteOperations.register("getRunVerification", (runId) => controller.getRunVerification(runId), validateSingleRemoteStringArg);
   remoteOperations.register("verifyRunRevision", (runId) => controller.verifyRunRevision(runId), validateSingleRemoteStringArg, "run:operate", true);
   remoteOperations.register("getCouncilRounds", (runId) => controller.getCouncilRounds(runId), validateSingleRemoteStringArg);
-  remoteOperations.register("startCouncil", (runId) => controller.startCouncil(runId), validateSingleRemoteStringArg, "run:operate", true);
-  remoteOperations.register("cancelCouncil", (roundId) => controller.cancelCouncil(roundId), validateSingleRemoteStringArg, "run:operate", true);
+  remoteOperations.register("startCouncil", async (runId) => {
+    await criticalStartupReconciliation;
+    return controller.startCouncil(runId);
+  }, validateSingleRemoteStringArg, "run:operate", true);
+  remoteOperations.register("cancelCouncil", async (roundId) => {
+    await criticalStartupReconciliation;
+    return controller.cancelCouncil(roundId);
+  }, validateSingleRemoteStringArg, "run:operate", true);
   remoteOperations.register(
     "applyCouncilFindings",
-    (roundId, groupIds) => controller.applyCouncilFindings(roundId, groupIds),
+    async (roundId, groupIds) => {
+      await criticalStartupReconciliation;
+      return controller.applyCouncilFindings(roundId, groupIds);
+    },
     (args): args is [string, string[]] => args.length === 2 && typeof args[0] === "string" && validateRemoteStringArray(args[1]),
     "run:operate",
     true,
@@ -1938,10 +1947,19 @@ const bootstrap = async (): Promise<void> => {
   ipcMain.handle(IPC_CHANNELS.commitRun, (_, runId: string, message: string) => controller.commitRun(runId, message));
   ipcMain.handle(IPC_CHANNELS.suggestCommitMessage, (_, runId: string) => controller.suggestCommitMessage(runId));
   ipcMain.handle(IPC_CHANNELS.analyzeRunDiff, (_, runId: string, options) => controller.analyzeRunDiff(runId, options));
-  ipcMain.handle(IPC_CHANNELS.startCouncil, (_, runId: string) => controller.startCouncil(runId));
+  ipcMain.handle(IPC_CHANNELS.startCouncil, async (_, runId: string) => {
+    await criticalStartupReconciliation;
+    return controller.startCouncil(runId);
+  });
   ipcMain.handle(IPC_CHANNELS.getCouncilRounds, (_, runId: string) => controller.getCouncilRounds(runId));
-  ipcMain.handle(IPC_CHANNELS.cancelCouncil, (_, roundId: string) => controller.cancelCouncil(roundId));
-  ipcMain.handle(IPC_CHANNELS.applyCouncilFindings, (_, roundId: string, groupIds: string[]) => controller.applyCouncilFindings(roundId, groupIds));
+  ipcMain.handle(IPC_CHANNELS.cancelCouncil, async (_, roundId: string) => {
+    await criticalStartupReconciliation;
+    return controller.cancelCouncil(roundId);
+  });
+  ipcMain.handle(IPC_CHANNELS.applyCouncilFindings, async (_, roundId: string, groupIds: string[]) => {
+    await criticalStartupReconciliation;
+    return controller.applyCouncilFindings(roundId, groupIds);
+  });
   ipcMain.handle(IPC_CHANNELS.fetchProjectPrMrDiff, (_, projectId: string, input) => controller.fetchProjectPrMrDiff(projectId, input));
   ipcMain.handle(IPC_CHANNELS.analyzeProjectPrMrDiff, (_, projectId: string, input) =>
     controller.analyzeProjectPrMrDiff(projectId, input),

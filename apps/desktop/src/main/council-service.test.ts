@@ -446,6 +446,23 @@ describe("CouncilService", () => {
     expect(latest()).toMatchObject({ status: "cancelled", findings: [] });
   });
 
+  it("does not release a reviewer workspace when stopping the reviewer fails during cancellation", async () => {
+    const { service, host, children } = setup({ reviewers: [{ modelId: "gpt" }, { modelId: "claude" }] });
+    const round = await service.start("run");
+    vi.mocked(host.stopChild).mockRejectedValueOnce(new Error("database is locked"));
+
+    await service.cancel(round.id);
+
+    expect(host.stopChild).toHaveBeenCalledTimes(2);
+    expect(host.releaseChild).not.toHaveBeenCalledWith(children[0]!.id);
+    expect(host.releaseChild).toHaveBeenCalledWith(children[1]!.id);
+    expect(host.logError).toHaveBeenCalledWith(
+      expect.stringContaining("Could not stop a cancelled validation child"),
+      expect.any(Error),
+      expect.objectContaining({ roundId: round.id, childRunId: children[0]!.id }),
+    );
+  });
+
   describe("automatic validation", () => {
     it("runs for code runs with changes and never for ask runs", async () => {
       const code = setup({ autoRun: true });
