@@ -105,7 +105,7 @@ export const RunDiffPanel = ({
                 <DiffStatBar additions={diffStats.totalAdditions} deletions={diffStats.totalDeletions} />
               </>
             ) : (
-              <span className="shrink-0 text-xs text-[var(--ec-muted)]">{loading ? "Changes" : "No changes"}</span>
+              <span className="shrink-0 text-xs text-[var(--ec-muted)]">{loading || omittedFiles?.length ? "Changes" : "No changes"}</span>
             )}
             {statusText ? (
               <span role="status" className="flex min-w-0 items-center gap-1 text-[10px] text-[var(--ec-faint)]">
@@ -219,6 +219,7 @@ export const RunDiffPanel = ({
           virtualizeFileSections={diffStats.files.length >= 25}
           emptyMessage={
             diffLoadError ? "Changes unavailable. Retry to load the diff."
+              : omittedFiles?.length ? "Every changed file is too large for this view."
               : "No diff generated yet. This can happen if the run completed without repository changes or git has not refreshed yet."
           }
           activityEmphasis

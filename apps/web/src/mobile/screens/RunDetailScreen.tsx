@@ -338,7 +338,7 @@ export const RunDetailScreen = ({ runId, segment }: { runId: string; segment: Ru
         ) : (
           <>
             {store.diffOmittedFiles.length ? <p className="px-4 pt-2 text-[11px] text-[var(--ec-muted)]">{describeOmittedDiffFiles(store.diffOmittedFiles)}</p> : null}
-            <DiffViewer diff={store.diff} />
+            {store.diff.trim() || !store.diffOmittedFiles.length ? <DiffViewer diff={store.diff} /> : null}
           </>
         )
       ) : null}

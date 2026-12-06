@@ -82,6 +82,7 @@ import { RunBrowserPreviewTile } from "./RunBrowserPreviewTile";
 import { BrowserElementAttachmentPreview } from "./BrowserElementAttachmentPreview";
 import { RunActivityTimeline } from "./RunActivityTimeline";
 import { withRunFailureStep } from "./run-failure-step";
+import { loadedDiffHasChanges } from "./run-change-actions";
 import { RunNotesPanel } from "./RunNoteCard";
 import { RunProcessesPanel } from "./RunProcessesPanel";
 import { type DiffReviewPanelState } from "./diff-review-panel";
@@ -403,7 +404,7 @@ export const RunDetailPage = ({
   const worktreeUnavailable = runDetail.worktreeUnavailable === true;
   const diffLoaded = runDetail.diffLoaded === true;
   const diffPending = runDetail.diffPending === true;
-  const canReviewDiff = !isRunActive && diffLoaded && !diffPending && !runDetail.diffLoadError && Boolean(runDetail.diff.trim());
+  const canReviewDiff = !isRunActive && diffLoaded && !diffPending && !runDetail.diffLoadError && loadedDiffHasChanges(runDetail);
   const orderedSteps = useMemo(() => dedupeFinalSummarySteps(runDetail.steps), [runDetail.steps]);
   const timelineSteps = useMemo(() => withRunFailureStep(runDetail.run, orderedSteps), [orderedSteps, runDetail.run]);
   // Only an estimate reads the history text: skip it when the provider reports the context use.
