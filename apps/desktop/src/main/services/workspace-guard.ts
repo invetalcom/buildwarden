@@ -121,12 +121,16 @@ export class WorkspaceGuard extends AppService<"activeWorkers"> {
     return run.workspaceType === "local" ? `Local repository on ${run.branchName}` : `Worktree ${run.branchName}`;
   }
 
-  getEffectiveRunWorkspacePath(run: RunRecord, project?: ProjectRecord): string {
+  getEffectiveRunWorkspacePath(run: RunRecord, project?: ProjectRecord, branchPromotedToProject?: boolean): string {
+    if (run.workspaceType !== "worktree" || existsSync(run.worktreePath)) {
+      return run.worktreePath;
+    }
+    const promoted = branchPromotedToProject ?? this.wasRunPromotedToProject(run.id);
+    if (!promoted) {
+      return run.worktreePath;
+    }
     const owningProject = project ?? this.db.getProject(run.projectId);
-    const branchPromotedToProject = this.wasRunPromotedToProject(run.id);
-    return run.workspaceType === "worktree" && !existsSync(run.worktreePath) && branchPromotedToProject
-      ? owningProject.repoPath
-      : run.worktreePath;
+    return owningProject.repoPath;
   }
 
   updateWorktreeStatus(run: RunRecord, status: WorktreeStatus): void {
@@ -145,15 +149,17 @@ export class WorkspaceGuard extends AppService<"activeWorkers"> {
   }
 
   wasRunPromotedToProject(runId: string): boolean {
-    return this.db
-      .getRunSteps(runId)
-      .some((step) => {
-        try {
-          const metadata = JSON.parse(step.metadataJson || "{}") as Record<string, unknown>;
-          return metadata.promotedToProject === true;
-        } catch {
-          return false;
-        }
-      });
+    const metadataRows =
+      typeof this.db.listRunStepMetadataWithKey === "function"
+        ? this.db.listRunStepMetadataWithKey(runId, "promotedToProject")
+        : this.db.getRunSteps(runId).map((step) => step.metadataJson || "{}");
+    return metadataRows.some((metadataJson) => {
+      try {
+        const metadata = JSON.parse(metadataJson) as Record<string, unknown>;
+        return metadata.promotedToProject === true;
+      } catch {
+        return false;
+      }
+    });
   }
 }

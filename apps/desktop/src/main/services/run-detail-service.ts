@@ -72,7 +72,7 @@ export class RunDetailService extends AppService<"activeWorkers" | "turnState" |
     const provider = this.db.getProviderAccount(model.providerAccountId);
     const providerRecoverySupported = providerSupportsInterruptedRunRecovery(provider.providerType);
     const branchPromotedToProject = this.services.workspaceGuard.wasRunPromotedToProject(runId);
-    const workspacePath = this.services.workspaceGuard.getEffectiveRunWorkspacePath(run, project);
+    const workspacePath = this.services.workspaceGuard.getEffectiveRunWorkspacePath(run, project, branchPromotedToProject);
     const checkpoint = this.services.turnState.getRunCheckpoint(runId);
     const promptRestorePoint = this.services.turnState.getRunPromptRestorePoint(runId);
     const history = this.db.getInitialRunHistory(runId);

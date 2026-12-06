@@ -1595,7 +1595,7 @@ const bootstrap = async (): Promise<void> => {
 
   remoteOperations.register("getTerminalSettings", () => controller.getTerminalSettings(), validateNoRemoteArgs);
   remoteOperations.register("runTerminalList", async (runId) => {
-    await controller.getRunDetail(runId);
+    db.getRun(runId);
     return hostTerminal.list(runId);
   }, validateSingleRemoteStringArg, "terminal:operate");
   remoteOperations.register("runTerminalStart", async (input) => {
