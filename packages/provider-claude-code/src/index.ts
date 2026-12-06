@@ -830,6 +830,16 @@ const CLAUDE_RUN_INSTRUCTIONS = [
 ].join("\n");
 
 /**
+ * A chat has no mode, permission or plan approval controls. Claude runs it outside plan mode, so
+ * this rule keeps it from changing files, while the BuildWarden tools it is given stay usable.
+ */
+export const CLAUDE_CHAT_INSTRUCTIONS = [
+  "You are in a BuildWarden chat, not a run. Chats have no mode, permission or plan approval controls, so never propose a plan for approval: answer directly.",
+  "Do not create, edit or delete files, and only run commands that change nothing. When the user wants files changed, explain that a BuildWarden run does that.",
+  "The buildwarden_* tools you are given are allowed here; use them when the user asks for what they do.",
+].join("\n");
+
+/**
  * What BuildWarden appends to Claude Code's own system prompt. Runs and chats keep the `claude_code`
  * preset, so the agent keeps its identity and tool guidance; without a preset the SDK sends an empty
  * system prompt. One-off text helpers (no tools) keep the bare prompt they always had. A run's mode
@@ -839,8 +849,8 @@ export const buildClaudeSystemPromptAppend = (
   options: Pick<ClaudeTurnExecutionOptions, "isChat" | "toolContext" | "instructions" | "inputMode">,
 ): string | undefined => {
   if (options.isChat && !options.toolContext) return undefined;
-  const run = options.isChat ? null : [CLAUDE_RUN_INSTRUCTIONS, modeInstruction(options.inputMode)].join("\n");
-  return [run, RESPONSE_PRESENTATION_INSTRUCTIONS, options.instructions?.trim()]
+  const session = options.isChat ? CLAUDE_CHAT_INSTRUCTIONS : [CLAUDE_RUN_INSTRUCTIONS, modeInstruction(options.inputMode)].join("\n");
+  return [session, RESPONSE_PRESENTATION_INSTRUCTIONS, options.instructions?.trim()]
     .filter(Boolean)
     .join("\n\n");
 };
@@ -1586,6 +1596,9 @@ const normalizeClaudeCodeToolName = (name: string): string => {
 const isClaudeReadOnlyTool = (toolName: string): boolean =>
   new Set(["read_file", "list_files", "search_repo", "glob", "ls", "grep"]).has(normalizeClaudeCodeToolName(toolName));
 
+/** Claude Code's tools that write files, as its permission rules name them. */
+const CLAUDE_FILE_CHANGE_TOOLS = ["Edit", "Write", "MultiEdit", "NotebookEdit"] as const;
+
 const isClaudeFileChangeTool = (toolName: string): boolean =>
   new Set(["write_file", "edit_file", "write", "edit", "multiedit", "notebookedit"]).has(
     normalizeClaudeCodeToolName(toolName),
@@ -1878,6 +1891,10 @@ export const buildClaudeCanUseTool = (options: ClaudeTurnExecutionOptions): CanU
   }
 
   if (normalizedToolName === "exitplanmode") {
+    // A chat cannot approve a plan, so stopping here would only leave the user waiting.
+    if (options.isChat) {
+      return claudePermissionDenied("This is a BuildWarden chat: there is no plan approval. Do not propose a plan; answer the user directly with the tools you have.");
+    }
     const plan = readClaudePlanProposal(input);
     options.onChunk?.({
       type: "plan-updated",
@@ -2521,9 +2538,14 @@ const buildClaudeTurnSdkOptions = (
   abortController: AbortController,
 ): ClaudeAgentOptions => {
   const { binaryPath, launchArgs, autoCompactWindow } = resolveClaudeCodeConfig(options.config);
-  let permissionMode: ClaudeAgentOptions["permissionMode"] = "plan";
+  // Plan mode makes Claude ask to leave it before any change, which a chat cannot approve. A chat
+  // still cannot edit files. In default mode an allow rule from the user's Claude settings would
+  // approve an edit before canUseTool sees it, so the edit tools are removed outright. So is
+  // EnterPlanMode: a chat that entered plan mode could never leave it.
+  let permissionMode: ClaudeAgentOptions["permissionMode"] = options.isChat ? "default" : "plan";
   if (options.inputMode === "code") permissionMode = "acceptEdits";
   if (options.yoloMode === true) permissionMode = "bypassPermissions";
+  const disallowedTools = permissionMode === "default" ? [...CLAUDE_FILE_CHANGE_TOOLS, "EnterPlanMode"] : undefined;
   const effort = resolveClaudeCodeEffort(options.providerOptions);
   const settings = resolveClaudeCodeSettings(options.providerOptions, autoCompactWindow);
   const systemPromptAppend = buildClaudeSystemPromptAppend(options);
@@ -2535,6 +2557,7 @@ const buildClaudeTurnSdkOptions = (
     ...(settings ? { settings } : {}),
     permissionMode,
     ...(permissionMode === "bypassPermissions" ? { allowDangerouslySkipPermissions: true } : {}),
+    ...(disallowedTools ? { disallowedTools } : {}),
     ...(options.previousSessionId ? { resume: options.previousSessionId } : {}),
     ...(options.previousSessionId
       ? {

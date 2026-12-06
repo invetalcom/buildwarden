@@ -9,12 +9,14 @@ import {
   type ChatRecord,
   type ChatStepRecord,
   extractAttachmentPayloadsFromMetadata,
+  isThemeToolName,
   type ModelRecord,
   type NetworkProxyRuntimeConfig,
   type ProviderAccountRecord,
   type ProviderExecutionOptions,
   RUN_CHAT_CONTEXT_SOURCE,
   type RunTokenUsage,
+  type RunToolResult,
   type RunUserInputAnswers,
 } from "@buildwarden/shared";
 import { getChatWorkspacePath } from "../chat-workspace";
@@ -51,6 +53,19 @@ export class ChatWorkerHost extends AppService<
       runId: chatId, type: "user-input-requested", title: step.title, content: step.content,
       metadata: JSON.parse(step.metadataJson) as Record<string, unknown>, createdAt: new Date().toISOString(), step,
     });
+  }
+
+  /** Chats reach only the theme tools; a failure is an answer the model can act on. */
+  private executeChatHostTool(payload: Extract<ChatWorkerPayload, { type: "host-tool-request" }>): RunToolResult {
+    const failure = (content: string): RunToolResult => ({ toolCallId: payload.callId, name: payload.toolName, ok: false, content });
+    if (!isThemeToolName(payload.toolName) || !this.lifecycle.executeThemeTool) {
+      return failure(`Chats cannot use ${payload.toolName}.`);
+    }
+    try {
+      return this.lifecycle.executeThemeTool(payload.callId, payload.toolName, payload.arguments);
+    } catch (error) {
+      return failure(error instanceof Error ? error.message : String(error));
+    }
   }
 
   private buildPriorChatMessages(chatId: string): Array<Record<string, unknown>> {
@@ -222,6 +237,8 @@ export class ChatWorkerHost extends AppService<
           ...(networkProxy ? { networkProxy } : {}),
           skills,
           isChat: true,
+          // A chat is about the user's own questions, which include the app's look.
+          themeToolsEnabled: Boolean(this.lifecycle.executeThemeTool),
           ...(nativeCommand ? { nativeCommand: true } : {}),
           attachments: attachments ?? [],
           priorMessages: this.buildPriorChatMessages(chat.id),
@@ -254,6 +271,11 @@ export class ChatWorkerHost extends AppService<
 
       if (this.services.activeWorkers.chatWorkers.get(chat.id)?.worker !== worker || this.services.activeWorkers.chatWorkers.get(chat.id)?.cancelled) {
         if (payload.type === "chunk" && payload.deliveryId !== undefined) worker.postMessage({ type: "chunk-ack", deliveryId: payload.deliveryId });
+        return;
+      }
+
+      if (payload.type === "host-tool-request") {
+        worker.postMessage({ type: "host-tool-response", callId: payload.callId, result: this.executeChatHostTool(payload) });
         return;
       }
 

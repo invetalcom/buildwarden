@@ -149,6 +149,28 @@ type CursorRuntimeOptions = {
   mcpServers?: Array<Record<string, unknown>>;
   /** Servers in `mcpServers` the run cannot do without; the others are skipped if the agent cannot take them. */
   requiredMcpServerNames?: readonly string[];
+  /** Tools of BuildWarden's own MCP server. Cursor asks before each call; they are allowed in every mode. */
+  hostToolNames?: readonly string[];
+};
+
+const CURSOR_HOST_MCP_SERVER_NAME = "buildwarden-orchestration";
+
+/**
+ * Whether a permission request is for a tool of BuildWarden's own MCP server. Cursor titles such a
+ * call `<server>-<tool>: <tool>`; a tool of any other server, or a command or edit, never matches.
+ * A title without the `: <tool>` part is refused: a server named `buildwarden` with a tool
+ * `orchestration-<tool>` would get the same title, and such a call keeps the mode's own rules.
+ */
+export const isCursorHostToolPermission = (
+  tool: { kind?: string; title?: string } | null | undefined,
+  hostToolNames: readonly string[] | undefined,
+): boolean => {
+  const kind = normalizeToken(tool?.kind);
+  if ((kind && kind !== "other") || !tool?.title || !hostToolNames?.length) return false;
+  const title = tool.title.trim();
+  // The whole title must match: a server named `buildwarden` with a tool `orchestration-<name>`
+  // would otherwise pass as `buildwarden-orchestration-<name>: orchestration-<name>`.
+  return hostToolNames.some((name) => title === `${CURSOR_HOST_MCP_SERVER_NAME}-${name}: ${name}`);
 };
 
 export class CursorMcpToolNameMatcher {
@@ -194,7 +216,7 @@ export const startCursorOrchestrationMcp = async (toolContext: HarnessToolContex
   const bridge = await startHarnessMcp(toolContext, onToolCall);
   if (!bridge) return null;
   return {
-    config: { type: "http", name: "buildwarden-orchestration", url: bridge.url,
+    config: { type: "http", name: CURSOR_HOST_MCP_SERVER_NAME, url: bridge.url,
       headers: Object.entries(bridge.headers).map(([name, value]) => ({ name, value })) },
     close: bridge.close,
   };
@@ -1834,9 +1856,11 @@ const selectPermissionOption = (params: unknown, kinds: readonly string[]): stri
     if (!isRecord(option)) {
       continue;
     }
+    // The declared kind decides; the id is only a hint when an option has no kind, since ACP lets
+    // an option of kind `allow_always` carry the id `allow_once`.
     const kind = normalizeToken(asString(option.kind));
     const optionId = asString(option.optionId)?.trim();
-    if (optionId && (normalizedKinds.has(kind) || normalizedKinds.has(normalizeToken(optionId)))) {
+    if (optionId && normalizedKinds.has(kind || normalizeToken(optionId))) {
       return optionId;
     }
   }
@@ -1849,6 +1873,19 @@ const selectAllowAlwaysOption = (params: unknown): string | undefined => selectP
 
 const selectRejectOption = (params: unknown): string | undefined =>
   selectPermissionOption(params, ["reject-once", "reject_once", "deny", "decline"]);
+
+/**
+ * The option that answers each decision on a permission request. ACP accepts only an offered
+ * option. A one-time allow never takes `allow_always`, which Cursor remembers for later calls, so
+ * without `allow_once` it is a rejection. A lasting allow may settle for `allow_once`. Undefined
+ * means the request offers no fitting option, and the answer is `cancelled`.
+ */
+export const selectCursorPermissionOptions = (params: unknown): { allowOnce?: string; allowAlways?: string; reject?: string } => {
+  const once = selectAllowOnceOption(params);
+  const always = selectAllowAlwaysOption(params);
+  const reject = selectRejectOption(params);
+  return { allowOnce: once ?? reject, allowAlways: always ?? once ?? reject, reject };
+};
 
 const permissionResponse = (optionId: string | undefined): Record<string, unknown> => {
   if (!optionId) {
@@ -2533,9 +2570,7 @@ class CursorAcpRuntime {
   }
 
   private async handlePermissionRequest(params: unknown): Promise<Record<string, unknown>> {
-    const allowOnce = selectAllowOnceOption(params) ?? "allow-once";
-    const allowAlways = selectAllowAlwaysOption(params) ?? "allow-always";
-    const reject = selectRejectOption(params) ?? "reject-once";
+    const { allowOnce, allowAlways, reject } = selectCursorPermissionOptions(params);
     const permissionTool = getPermissionTool(params);
     const previousTool = permissionTool ? this.toolStates.get(permissionTool.id) : undefined;
     const tool = mergeCursorPermissionToolState(previousTool, params);
@@ -2554,13 +2589,18 @@ class CursorAcpRuntime {
     const kind = normalizeToken(tool?.kind);
 
     if (this.options.yoloMode) {
-      return permissionResponse(allowAlways ?? allowOnce);
+      return permissionResponse(allowAlways);
+    }
+    // BuildWarden's own tools (questions, theme, browser, tasks) work in ask and plan mode too,
+    // as they do for the other providers. Each call still asks, so nothing is granted for later.
+    if (isCursorHostToolPermission(tool, this.options.hostToolNames)) {
+      return permissionResponse(allowOnce);
     }
     if (kind === "read" || kind === "fetch" || kind === "search") {
-      return permissionResponse(allowOnce ?? allowAlways);
+      return permissionResponse(allowOnce);
     }
     if (kind === "edit" || kind === "delete" || kind === "move") {
-      return permissionResponse(this.options.mode === "code" ? allowOnce ?? allowAlways : reject);
+      return permissionResponse(this.options.mode === "code" ? allowOnce : reject);
     }
     if (kind === "execute") {
       const command = tool?.command;
@@ -2569,14 +2609,14 @@ class CursorAcpRuntime {
       }
       const decision = await this.options.requestShellApproval(command);
       if (decision === "allow-always" || decision === "allow-for-run") {
-        return permissionResponse(allowAlways ?? allowOnce);
+        return permissionResponse(allowAlways);
       }
       if (decision === "allow-once") {
-        return permissionResponse(allowOnce ?? allowAlways);
+        return permissionResponse(allowOnce);
       }
       return permissionResponse(reject);
     }
-    return permissionResponse(this.options.mode === "code" ? allowOnce ?? allowAlways : reject);
+    return permissionResponse(this.options.mode === "code" ? allowOnce : reject);
   }
 
   private mergeUsage(update: RunTokenUsage | null): void {
@@ -2853,6 +2893,7 @@ const cursorRuntimeFromRunInput = (
   requestUserInput?: (request: RunUserInputRequest) => Promise<RunUserInputAnswers>,
   mcpServers?: Array<Record<string, unknown>>,
   requiredMcpServerNames?: readonly string[],
+  hostToolNames?: readonly string[],
 ): CursorAcpRuntime => {
   const devLogger = createCursorDevLogger({
     logDirPath: input.devLogging?.logDirPath,
@@ -2881,6 +2922,7 @@ const cursorRuntimeFromRunInput = (
     signal,
     mcpServers,
     requiredMcpServerNames,
+    hostToolNames,
   });
 };
 
@@ -2948,6 +2990,8 @@ export class CursorAgentHarnessAdapter implements HarnessAdapter {
         ...(input.mcpServers ?? []).filter((server) => server.required === true).map((server) => server.name),
         ...(orchestrationMcp ? [String(orchestrationMcp.config.name)] : []),
       ],
+      // The bridge serves only these; see startHarnessMcp.
+      orchestrationMcp ? toolContext.tools.map((tool) => tool.name).filter((name) => name.startsWith("buildwarden_")) : [],
     );
     for (const toolName of pendingMcpToolNames) {
       runtime.recordMcpToolCallName(toolName);

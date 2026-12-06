@@ -13,6 +13,8 @@ import {
   assertCursorAgentAvailable,
   buildCursorToolChunkForState,
   cursorSubagentStatusFromToolStatus,
+  isCursorHostToolPermission,
+  selectCursorPermissionOptions,
   isCursorSubagentToolState,
   mergeCursorPermissionToolState,
   readCursorTaskRequestInfo,
@@ -156,6 +158,43 @@ describe("CursorAgentProviderAdapter", () => {
       title: permissionParams.toolCall.title,
       toolName: "buildwarden_tasks_delegate",
     });
+  });
+
+  it("recognizes only BuildWarden's own MCP tools in a permission request", () => {
+    const hostTools = ["buildwarden_theme_set", "buildwarden_ask_user"];
+    const own = { kind: "other", title: "buildwarden-orchestration-buildwarden_theme_set: buildwarden_theme_set" };
+    expect(isCursorHostToolPermission(own, hostTools)).toBe(true);
+    expect(isCursorHostToolPermission({ title: "buildwarden-orchestration-buildwarden_ask_user: buildwarden_ask_user" }, hostTools)).toBe(true);
+    // Without `: <tool>`, the title could also be a server `buildwarden` with a tool `orchestration-buildwarden_ask_user`.
+    expect(isCursorHostToolPermission({ kind: "other", title: "buildwarden-orchestration-buildwarden_ask_user" }, hostTools)).toBe(false);
+    // A tool the bridge does not serve, another server, a command or a missing list never matches.
+    expect(isCursorHostToolPermission({ kind: "other", title: "buildwarden-orchestration-buildwarden_theme_setx: x" }, hostTools)).toBe(false);
+    expect(isCursorHostToolPermission({ kind: "other", title: "other-server-buildwarden_theme_set: buildwarden_theme_set" }, hostTools)).toBe(false);
+    // A server named `buildwarden` whose tool is `orchestration-buildwarden_theme_set`.
+    expect(isCursorHostToolPermission({ kind: "other", title: "buildwarden-orchestration-buildwarden_theme_set: orchestration-buildwarden_theme_set" }, hostTools)).toBe(false);
+    expect(isCursorHostToolPermission({ kind: "execute", title: own.title }, hostTools)).toBe(false);
+    expect(isCursorHostToolPermission(own, [])).toBe(false);
+  });
+
+  it("answers a permission request only with an option it offers", () => {
+    const option = (optionId: string, kind: string) => ({ optionId, name: optionId, kind });
+    expect(selectCursorPermissionOptions({ options: [option("once", "allow_once"), option("always", "allow_always"), option("no", "reject_once")] }))
+      .toEqual({ allowOnce: "once", allowAlways: "always", reject: "no" });
+    // A one-time approval never becomes a lasting one: without allow_once it is rejected.
+    expect(selectCursorPermissionOptions({ options: [option("always", "allow_always"), option("no", "reject_once")] }))
+      .toEqual({ allowOnce: "no", allowAlways: "always", reject: "no" });
+    expect(selectCursorPermissionOptions({ options: [option("always", "allow_always")] }))
+      .toEqual({ allowOnce: undefined, allowAlways: "always", reject: undefined });
+    expect(selectCursorPermissionOptions({ options: [option("once", "allow_once")] })).toEqual({ allowOnce: "once", allowAlways: "once", reject: undefined });
+    // A request that offers only a rejection gets that rejection for every decision.
+    expect(selectCursorPermissionOptions({ options: [option("no", "reject_once")] })).toEqual({ allowOnce: "no", allowAlways: "no", reject: "no" });
+    // The declared kind decides, whatever the id says; an option without a kind is read by its id.
+    expect(selectCursorPermissionOptions({ options: [option("allow_once", "allow_always"), option("reject_once", "allow_once")] }))
+      .toEqual({ allowOnce: "reject_once", allowAlways: "allow_once", reject: undefined });
+    expect(selectCursorPermissionOptions({ options: [{ optionId: "allow-once", name: "Allow" }] }))
+      .toEqual({ allowOnce: "allow-once", allowAlways: "allow-once", reject: undefined });
+    // Nothing offered: no option id at all, so the answer is `cancelled`.
+    expect(selectCursorPermissionOptions({})).toEqual({ allowOnce: undefined, allowAlways: undefined, reject: undefined });
   });
 
   it("does not persist Cursor's generic MCP placeholder as a tool name", () => {

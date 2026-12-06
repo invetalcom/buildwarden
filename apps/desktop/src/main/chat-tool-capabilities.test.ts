@@ -40,6 +40,29 @@ const cases: { name: string; capabilities?: ModelInput["capabilities"]; config?:
   { name: "explicit opt-out", capabilities: { supportsTools: true }, config: { supportsTools: false }, expected: false },
 ];
 
+it("lets a chat call the theme tools but no other BuildWarden tool", async () => {
+  const sse = (...events: unknown[]) => new Response([...events.map((event) => `data: ${JSON.stringify(event)}`), "data: [DONE]", ""].join("\n\n"),
+    { headers: { "content-type": "text/event-stream" } });
+  const chunk = (delta: Record<string, unknown>, finish: string | null) => ({ id: "t", object: "chat.completion.chunk", created: 0, model: "test", choices: [{ index: 0, delta, finish_reason: finish }] });
+  const fetchMock = vi.fn()
+    .mockResolvedValueOnce(sse(chunk({ tool_calls: [{ index: 0, id: "call_1", type: "function", function: { name: "buildwarden_theme_set", arguments: JSON.stringify({ name: "Warm" }) } }] }, "tool_calls")))
+    .mockResolvedValueOnce(sse(chunk({ content: "Done." }, null), chunk({}, "stop")));
+  vi.stubGlobal("fetch", fetchMock);
+  const tool = (name: string) => ({ name, description: name, inputSchema: { type: "object", properties: { name: { type: "string" } } } });
+  const executeTool = vi.fn(async (call: { id: string; name: string }) => ({ toolCallId: call.id, name: call.name, ok: true, content: "Theme applied." }));
+  const result = await new AiSdkHarnessAdapter(async () => ({})).run({
+    runId: "chat", worktreePath: tmpdir(), mode: "ask", prompt: "Make it warmer", providerType: "ai-sdk", modelId: "test",
+    apiKey: "test", apiBaseUrl: "https://model.example.invalid/v1", config: { providerFamily: "openai-compatible" }, isChat: true,
+    modelConfig: { supportsTools: true },
+  }, { tools: [tool("buildwarden_ask_user"), tool("buildwarden_theme_read"), tool("buildwarden_theme_set"), tool("buildwarden_tasks_delegate")], executeTool } as never,
+  vi.fn(), new AbortController().signal);
+
+  const firstBody = JSON.parse(String((fetchMock.mock.calls[0] as [RequestInfo, RequestInit])[1].body)) as { tools: { function: { name: string } }[] };
+  expect(firstBody.tools.map((entry) => entry.function.name).sort()).toEqual(["buildwarden_theme_read", "buildwarden_theme_set", "request_user_input"]);
+  expect(executeTool).toHaveBeenCalledWith(expect.objectContaining({ name: "buildwarden_theme_set", arguments: { name: "Warm" } }));
+  expect(result.summary).toBe("Done.");
+});
+
 for (const providerType of ["ai-sdk", "openrouter"] as const) {
   it.each(cases)(providerType + " persists $name and serializes the correct chat tools", async ({ capabilities, config, legacy, expected }) => {
     const root = await mkdtemp(join(tmpdir(), "buildwarden-chat-tools-"));

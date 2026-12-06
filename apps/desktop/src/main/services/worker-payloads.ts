@@ -1,5 +1,6 @@
 import { Worker } from "node:worker_threads";
 import type {
+  HarnessToolName,
   OrchestrationToolName,
   ProviderSessionRuntimeInput,
   ProviderType,
@@ -70,6 +71,7 @@ export type WorkerSteerResultPayload = { type: "steer-result"; requestId: string
 export type ChatWorkerPayload =
   | ChatWorkerChunkPayload
   | Extract<RunWorkerPayload, { type: "user-input-request" }>
+  | { type: "host-tool-request"; callId: string; toolName: HarnessToolName; arguments: Record<string, unknown> }
   | WorkerSteerResultPayload
   | WorkerProcessSpawnedMessage
   | { type: "done"; result: WorkerDoneResult }

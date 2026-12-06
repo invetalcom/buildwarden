@@ -51,6 +51,17 @@ describe("Claude dev logging", () => {
       expect(request.prompt).not.toContain(input.instructions);
     }
   });
+  it("runs a chat outside plan mode, which it could never approve, and an ask run inside it", async () => {
+    respond();
+    await setup(true).run();
+    await setup(false).run();
+    expect(sdk.query.mock.calls.map(([request]) => request.options.permissionMode)).toEqual(["default", "plan"]);
+    // An allow rule in the user's Claude settings must not let a chat edit files or enter plan mode.
+    expect(sdk.query.mock.calls.map(([request]) => request.options.disallowedTools)).toEqual([
+      ["Edit", "Write", "MultiEdit", "NotebookEdit", "EnterPlanMode"], undefined,
+    ]);
+  });
+
   it.each([false, true])("logs SDK events and appends follow-ups (chat=%s)", async (isChat) => {
     const { input, logDirPath, run, readLog } = setup(isChat);
     respond();

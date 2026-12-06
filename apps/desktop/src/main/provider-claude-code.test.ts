@@ -524,6 +524,26 @@ describe("ClaudeCodeProviderAdapter", () => {
     ]);
   });
 
+  it("turns a plan proposal in a chat back to Claude instead of ending the turn", async () => {
+    const chunks: unknown[] = [];
+    const canUseTool = buildClaudeCanUseTool({
+      runId: "chat-1", cwd: "C:\\chat", prompt: "Make the app warmer", modelId: "sonnet", inputMode: "ask", isChat: true,
+      signal: new AbortController().signal, onChunk: (chunk) => chunks.push(chunk),
+      toolContext: { tools: [{ name: "buildwarden_theme_set", description: "Restyle", inputSchema: { type: "object" } }], executeTool: () => Promise.reject(new Error("unused")) },
+    });
+    await expect(canUseTool("mcp__buildwarden__buildwarden_theme_set", { name: "Warm" }, { signal: new AbortController().signal, toolUseID: "tool-0", requestId: "request-0" }))
+      .resolves.toMatchObject({ behavior: "allow" });
+    const decision = await canUseTool("ExitPlanMode", { plan: "1. Change the theme" }, { signal: new AbortController().signal, toolUseID: "tool-1", requestId: "request-1" });
+    expect(decision).toMatchObject({ behavior: "deny", message: expect.stringContaining("no plan approval") });
+    expect(decision).not.toHaveProperty("interrupt", true);
+    expect(chunks).toEqual([]);
+    // Outside plan mode a chat still cannot edit files or enter plan mode itself.
+    await expect(canUseTool("Edit", { file_path: "a.ts" }, { signal: new AbortController().signal, toolUseID: "tool-2", requestId: "request-2" }))
+      .resolves.toMatchObject({ behavior: "deny" });
+    await expect(canUseTool("EnterPlanMode", {}, { signal: new AbortController().signal, toolUseID: "tool-3", requestId: "request-3" }))
+      .resolves.toMatchObject({ behavior: "deny" });
+  });
+
   it("allows Claude TodoWrite and emits plan progress", async () => {
     const chunks: unknown[] = [];
     const canUseTool = buildClaudeCanUseTool({
