@@ -1,5 +1,5 @@
 import { type SessionTitleSettingsProps } from "./SessionTitleSettings";
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import type {
   AttentionInboxSettings,
   AppLogDirectorySizeInfo,
@@ -39,16 +39,28 @@ import {
 import type { AvailableProviderModelsState } from "../../lib/available-provider-models";
 import { Button } from "../ui/button";
 import { TabList, TabPanel } from "../ui/tabs";
-import { DesignSchemeEditor } from "./DesignSchemeEditor";
-import { ProviderModelsSettingsTab } from "./settings-provider-models-tab";
-import { GitWorkspaceSettingsTab } from "./settings-git-workspace-tab";
-import { NetworkSettingsTab, type NetworkProxyDraft } from "./settings-network-tab";
-import { SkillsSettingsTab } from "./settings-skills-tab";
+import type { NetworkProxyDraft } from "./settings-network-tab";
 import { UserSettingsTab } from "./settings-user-tab";
+import { Spinner } from "../ui/motion";
+import { LazyPanelErrorBoundary } from "./lazy-panel-error-boundary";
 import { HomeLayoutSettingsSection } from "./settings-home-section";
 import { useBuildWardenClient } from "../../lib/buildwarden-client";
 import { InstanceTargetSelector, useInstanceContext } from "../../lib/instance-context";
-import { OrchestrationSettingsTab } from "./settings-orchestration-tab";
+
+// The User tab opens first; the other tabs load the first time they are opened.
+const DesignSchemeEditor = lazy(() => import("./DesignSchemeEditor").then((m) => ({ default: m.DesignSchemeEditor })));
+const ProviderModelsSettingsTab = lazy(() => import("./settings-provider-models-tab").then((m) => ({ default: m.ProviderModelsSettingsTab })));
+const GitWorkspaceSettingsTab = lazy(() => import("./settings-git-workspace-tab").then((m) => ({ default: m.GitWorkspaceSettingsTab })));
+const NetworkSettingsTab = lazy(() => import("./settings-network-tab").then((m) => ({ default: m.NetworkSettingsTab })));
+const SkillsSettingsTab = lazy(() => import("./settings-skills-tab").then((m) => ({ default: m.SkillsSettingsTab })));
+const OrchestrationSettingsTab = lazy(() => import("./settings-orchestration-tab").then((m) => ({ default: m.OrchestrationSettingsTab })));
+
+const SettingsTabFallback = () => (
+  <div className="flex min-h-24 items-center justify-center gap-2 text-xs text-[var(--ec-muted)]">
+    <Spinner className="h-4 w-4 text-[var(--ec-accent)]" aria-hidden />
+    Loading…
+  </div>
+);
 
 type SettingsTab = "provider-models" | "orchestration" | "git-workspace" | "skills" | "network" | "appearance" | "user";
 
@@ -504,6 +516,8 @@ export const SettingsPage = ({
         <InstanceTargetSelector />
         {instanceContext && <p className="my-2 text-xs text-[var(--ec-muted)]">Appearance and layout apply to this browser across all instances. Provider, workspace, execution, and network settings apply only to the instance above.{!buildwarden.capabilities.settings ? " This instance is read-only." : ""}</p>}
       <fieldset disabled={Boolean(instanceContext && activeTab !== "user" && activeTab !== "appearance" && !buildwarden.capabilities.settings)} className="min-w-0 border-0 p-0">
+      <LazyPanelErrorBoundary key={activeTab} label="settings tab">
+      <Suspense fallback={<SettingsTabFallback />}>
       {activeTab === "provider-models" ? (
         <ProviderModelsSettingsTab
           busy={busy}
@@ -762,7 +776,8 @@ export const SettingsPage = ({
           onUsageCostTrackingEnabledChange={onUsageCostTrackingEnabledChange}
         />
       ) : null}
-
+      </Suspense>
+      </LazyPanelErrorBoundary>
       </fieldset>
       <footer className="mt-8 overflow-x-auto border-t border-[var(--ec-border)] pt-4 pb-1 text-center text-[11px] text-[var(--ec-muted)]">
         <p className="whitespace-nowrap">
