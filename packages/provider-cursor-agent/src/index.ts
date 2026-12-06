@@ -1641,6 +1641,9 @@ class CursorAcpJsonRpcConnection {
       windowsVerbatimArguments: this.launch.windowsVerbatimArguments,
     });
     markAgentProcess(child);
+    child.stdin.on("error", (error) => {
+      this.devLogger?.log("cursor.stdin.error", { message: error.message });
+    });
     this.child = child;
     this.devLogger?.log("cursor.process.start", {
       command: this.launch.command,
@@ -1708,13 +1711,20 @@ class CursorAcpJsonRpcConnection {
           : undefined;
       this.pending.set(id, { resolve, reject, timeout, method });
     });
-    child.stdin.write(`${JSON.stringify(message)}\n`);
+    if (child.stdin.writable) {
+      child.stdin.write(`${JSON.stringify(message)}\n`);
+    } else {
+      const entry = this.pending.get(id);
+      if (entry?.timeout) clearTimeout(entry.timeout);
+      this.pending.delete(id);
+      throw new Error("Cursor Agent ACP stdin is not writable.");
+    }
     return (await promise) as T;
   }
 
   notify(method: string, params: unknown): void {
     const child = this.child;
-    if (!child) {
+    if (!child || !child.stdin.writable) {
       return;
     }
     const message = { jsonrpc: "2.0", method, params };
@@ -1788,7 +1798,9 @@ class CursorAcpJsonRpcConnection {
 
   private sendResponse(message: JsonRpcMessage): void {
     this.devLogger?.log("cursor.rpc.outbound", message);
-    this.child?.stdin.write(`${JSON.stringify(message)}\n`);
+    if (this.child?.stdin.writable) {
+      this.child.stdin.write(`${JSON.stringify(message)}\n`);
+    }
   }
 
   private rejectAll(error: Error): void {

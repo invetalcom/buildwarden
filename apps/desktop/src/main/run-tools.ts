@@ -1,6 +1,6 @@
 import { lstat, mkdir, readdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { createTwoFilesPatch, FILE_HEADERS_ONLY } from "diff";
 import { isTextLikeFileName, type HarnessToolContext, type RunMode, type RunToolCall, type RunToolDefinition, type RunToolName, type RunToolResult, type ShellApprovalDecision } from "@buildwarden/shared";
 import { compileShellAllowlistRegExes } from "./shell-allowlist";
@@ -962,8 +962,27 @@ const runSafeCommand = async (
     let settled = false;
     let raw = "";
     let throttleTimer: ReturnType<typeof setTimeout> | undefined;
+    let abortSettleTimer: ReturnType<typeof setTimeout> | undefined;
+    let abortKillTimer: ReturnType<typeof setTimeout> | undefined;
     let lastEmit = 0;
     let child: ReturnType<typeof spawn> | null = null;
+
+    const buildAbortedResult = () => {
+      const body = raw.trim();
+      const cancelledByUser = options?.signal?.reason === SHELL_ABORT_REASON_CANCELLED_BY_USER;
+      const message = cancelledByUser
+        ? "Command cancelled by user. The user manually stopped this run_shell command because it appeared stuck. Do not retry it automatically."
+        : "Command aborted.";
+      return {
+        content: truncate(body ? `${body}\n\n${message}` : message),
+        metadata: {
+          command: trimmed,
+          exitCode: null,
+          aborted: true,
+          ...(cancelledByUser ? { cancelledByUser: true } : {}),
+        },
+      };
+    };
 
     const finish = (result: { content: string; metadata: Record<string, unknown> }) => {
       if (settled) {
@@ -973,6 +992,14 @@ const runSafeCommand = async (
       if (throttleTimer) {
         clearTimeout(throttleTimer);
         throttleTimer = undefined;
+      }
+      if (abortSettleTimer) {
+        clearTimeout(abortSettleTimer);
+        abortSettleTimer = undefined;
+      }
+      if (abortKillTimer) {
+        clearTimeout(abortKillTimer);
+        abortKillTimer = undefined;
       }
       options?.signal?.removeEventListener("abort", onAbort);
       resolve(result);
@@ -1002,23 +1029,57 @@ const runSafeCommand = async (
       options.onStream({ command: trimmed, accumulated });
     };
 
+    const terminateShellTree = () => {
+      if (!child) return;
+      const pid = child.pid;
+      if (pid !== undefined && process.platform === "win32") {
+        execFile(
+          join(process.env.SystemRoot ?? "C:\\Windows", "System32", "taskkill.exe"),
+          ["/pid", String(pid), "/T", "/F"],
+          { windowsHide: true, timeout: 5_000 },
+          (error) => {
+            if (error) {
+              try { child?.kill("SIGKILL"); } catch { /* ignore */ }
+            }
+          },
+        );
+        return;
+      }
+      if (pid !== undefined && process.platform !== "win32") {
+        try {
+          process.kill(-pid, "SIGTERM");
+        } catch {
+          try { child.kill("SIGTERM"); } catch { /* ignore */ }
+        }
+        abortKillTimer = setTimeout(() => {
+          abortKillTimer = undefined;
+          try {
+            process.kill(-pid, "SIGKILL");
+          } catch {
+            try { child?.kill("SIGKILL"); } catch { /* ignore */ }
+          }
+        }, 750);
+        abortKillTimer.unref?.();
+        return;
+      }
+      try { child.kill(); } catch { /* ignore */ }
+    };
+
     const onAbort = () => {
-      child?.kill();
+      terminateShellTree();
+      // If a grandchild holds stdout/stderr open and prevents "close", still unblock the run.
+      if (!abortSettleTimer) {
+        abortSettleTimer = setTimeout(() => {
+          abortSettleTimer = undefined;
+          emitStream(true);
+          finish(buildAbortedResult());
+        }, 2_000);
+        abortSettleTimer.unref?.();
+      }
     };
 
     if (options?.signal?.aborted) {
-      const cancelledByUser = options.signal.reason === SHELL_ABORT_REASON_CANCELLED_BY_USER;
-      finish({
-        content: cancelledByUser
-          ? "Command cancelled by user. The user manually stopped this run_shell command because it appeared stuck. Do not retry it automatically."
-          : "Command aborted.",
-        metadata: {
-          command: trimmed,
-          exitCode: null,
-          aborted: true,
-          ...(cancelledByUser ? { cancelledByUser: true } : {}),
-        },
-      });
+      finish(buildAbortedResult());
       return;
     }
 
@@ -1029,6 +1090,7 @@ const runSafeCommand = async (
       env: buildAgentShellEnv(),
       stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,
+      detached: process.platform !== "win32",
     });
 
     options?.signal?.addEventListener("abort", onAbort);
