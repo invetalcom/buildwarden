@@ -3374,6 +3374,17 @@ export class BuildWardenDatabase {
       week: "date(e.created_at, 'localtime', '-6 days', 'weekday 1')",
       month: "strftime('%Y-%m', e.created_at, 'localtime')",
     }[bucketSize];
+    const conditions: string[] = [];
+    const params: unknown[] = [];
+    if (since !== null) {
+      conditions.push("e.created_at >= ?");
+      params.push(since);
+    }
+    if (exclude) {
+      conditions.push("not (e.created_at >= ? and e.created_at < ?)");
+      params.push(exclude.from, exclude.to);
+    }
+    const whereClause = conditions.length > 0 ? `where ${conditions.join(" and ")}` : "";
     return this.all<TokenUsageCostRow>(
       `select ${bucket} as bucket,
               e.project_id as projectId,
@@ -3387,11 +3398,10 @@ export class BuildWardenDatabase {
               coalesce(sum(e.reasoning_tokens), 0) as reasoningTokens
        from token_usage_events e
        left join projects p on p.id = e.project_id
-       where (? is null or e.created_at >= ?)
-         and not (? is not null and e.created_at >= ? and e.created_at < ?)
+       ${whereClause}
        group by bucket, e.project_id, e.provider_type, e.model_id
        order by bucket`,
-      [since, since, exclude?.from ?? null, exclude?.from ?? null, exclude?.to ?? null],
+      params,
     );
   }
 
@@ -7169,6 +7179,10 @@ export class BuildWardenDatabase {
     this.ensureColumn("token_usage_events", "cache_read_tokens", "integer not null default 0");
     this.ensureColumn("token_usage_events", "cache_write_tokens", "integer not null default 0");
     this.ensureColumn("token_usage_events", "reasoning_tokens", "integer not null default 0");
+    this.exec(`
+      create index if not exists idx_token_usage_events_model on token_usage_events(provider_type, model_id);
+      drop index if exists idx_project_loop_iterations_loop_id;
+    `);
     this.ensureColumn("provider_session_runtime", "provider_account_id", "text");
     this.migrateRunPromptRestorePointsFromSettings();
     this.migrateProviderSessionAccounts();
