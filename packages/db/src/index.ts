@@ -7227,6 +7227,10 @@ export class BuildWardenDatabase {
     this.exec(`
       create index if not exists idx_token_usage_events_model on token_usage_events(provider_type, model_id);
       drop index if exists idx_project_loop_iterations_loop_id;
+      drop index if exists idx_automation_workflow_runs_automation;
+      drop index if exists idx_remote_access_sessions_token;
+      drop index if exists idx_orchestration_tasks_child_run;
+      drop index if exists idx_orchestration_events_sequence;
     `);
     this.ensureColumn("provider_session_runtime", "provider_account_id", "text");
     this.migrateRunPromptRestorePointsFromSettings();

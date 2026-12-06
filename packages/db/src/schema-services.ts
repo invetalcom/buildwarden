@@ -84,7 +84,6 @@ export const SERVICES_SCHEMA_SQL = `      create table if not exists provider_se
       );
 
       create index if not exists idx_remote_pairing_grants_expiry on remote_pairing_grants(expires_at);
-      create index if not exists idx_remote_access_sessions_token on remote_access_sessions(token_hash);
       create index if not exists idx_remote_access_sessions_created on remote_access_sessions(created_at desc);
       create index if not exists idx_remote_security_audit_created on remote_security_audit(created_at desc);
       create index if not exists idx_remote_command_idempotency_created on remote_command_idempotency(created_at desc);
@@ -241,9 +240,7 @@ export const SERVICES_SCHEMA_SQL = `      create table if not exists provider_se
       create index if not exists idx_orchestrations_status on orchestrations(status);
       create unique index if not exists idx_orchestration_waves_number on orchestration_waves(orchestration_id, wave_index);
       create index if not exists idx_orchestration_tasks_status on orchestration_tasks(orchestration_id, status);
-      create index if not exists idx_orchestration_tasks_child_run on orchestration_tasks(child_run_id);
       create index if not exists idx_orchestration_tasks_model_id on orchestration_tasks(model_id);
-      create index if not exists idx_orchestration_events_sequence on orchestration_events(orchestration_id, sequence);
       create index if not exists idx_orchestration_messages_status on orchestration_task_messages(task_id, status);
       create index if not exists idx_orchestration_messages_orchestration on orchestration_task_messages(orchestration_id, created_at);
       create index if not exists idx_orchestration_cleanup_status on orchestration_cleanup_jobs(status, updated_at);
