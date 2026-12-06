@@ -63,6 +63,11 @@ describe("diffs sent for display", () => {
     const result = capRunDiffForDisplay({ diff, worktreeUnavailable: false }, small.length + 10);
     expect(result.diff).toBe(`${small}\n\n`);
     expect(result.omittedFiles).toEqual(["data/big b.json", "logo.png", "after.md"]);
+
+    // A changed file that is not text follows a left-out text file.
+    const changed = [small, folderPatch("big.md", 200), "# Changed large file: video.mp4", "# Changed binary file: icon.ico"].join("\n\n");
+    expect(capRunDiffForDisplay({ diff: changed, worktreeUnavailable: false }, small.length + 10).omittedFiles)
+      .toEqual(["big.md", "video.mp4", "icon.ico"]);
   });
 
   it("lists every file when even the first one is too large", () => {

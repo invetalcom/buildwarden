@@ -2881,8 +2881,8 @@ const unquoteGitPath = (quoted: string): string => {
 
 // A folder run has no Git: each file's patch starts with jsdiff's separator line, or is a note
 // naming a file that is not text (see folder-diff.ts).
-const FOLDER_FILE_START = /^(?:={67}$|# (?:Created|Deleted) [a-z]+ file: )/gm;
-const FOLDER_FILE_NOTE = /^# (?:Created|Deleted) [a-z]+ file: (.*)$/;
+const FOLDER_FILE_START = /^(?:={67}$|# (?:Created|Deleted|Changed) [a-z]+ file: )/gm;
+const FOLDER_FILE_NOTE = /^# (?:Created|Deleted|Changed) [a-z]+ file: (.*)$/;
 // The lines before a file's first hunk that name its new path: a rename or copy target, or `+++`.
 const NEW_PATH_LINE = /^(?:(?:rename|copy) to |\+\+\+ (?="?b\/))(.*)$/m;
 
