@@ -8,6 +8,7 @@ import { MobileAppProvider, useMobileApp, type MobileAppValue } from "./data/mob
 import { countRunsNeedingAttention, defaultProjectId, flattenRuns, isActiveRun } from "./data/selectors";
 import { useApprovalQueue } from "./data/use-approval-queue";
 import { useSnapshot } from "./data/use-snapshot";
+import { useVisualViewportHeight } from "./lib/visual-viewport";
 import { HOME_ROUTE, useMobileRouter } from "./nav/mobile-router";
 import { pendingRouteLink, routeForDeepLinkTarget } from "./nav/deep-link-routes";
 import { ApprovalSheet } from "./components/ApprovalSheet";
@@ -137,6 +138,7 @@ export const MobileShell = ({
 }) => {
   const snapshotStore = useSnapshot(client);
   const approvals = useApprovalQueue(client);
+  useVisualViewportHeight();
   const router = useMobileRouter();
   const instances = useInstanceContext();
   // New Run's route only seeds the composer; its current project controls the instance afterwards.
