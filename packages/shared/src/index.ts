@@ -7969,7 +7969,7 @@ export const DEFAULT_SHELL_ALLOWLIST_PATTERN_SOURCES: readonly string[] = [
   "^git ls-files$",
   "^git log\\s+-1(?:\\s+--oneline|\\s+--stat)?$",
   "^git rev-parse\\s+--show-toplevel$",
-  "^rg\\s+[^\\n]+$",
+  "^rg(?!.*[\\s\"'\\\\]--pre(?:-glob)?(?:[\\s=\"'\\\\]|$))\\s+[^\\n]+$",
   "^(?:\\.\\/gradlew|\\.\\\\gradlew(?:\\.bat)?)(?:\\s+(?:test|build|check)(?:\\s+.+)?)$",
   "^pnpm(?:\\s+(?:install|i|ci|add|remove|rm|update|up|dedupe|prune|rebuild|audit|outdated|list|ls|why|test|lint|typecheck|check|build|format|format:check|format:write|eslint|exec\\s+eslint|dlx\\s+eslint)(?:\\s+[^\\n]+)?)?$",
   "^pnpm\\s+(?:run\\s+)?[\\w:.-]+(?:\\s+[^\\n]+)?$",

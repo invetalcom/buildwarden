@@ -405,6 +405,14 @@ const scanShellCharacter = (
   if (char === "$" && next === "(") {
     return { state, operator: "$(" };
   }
+  if (platform === "win32") {
+    if (char === "@" && next === "(") {
+      return { state, operator: "@(" };
+    }
+    if (["(", ")", "{", "}"].includes(char)) {
+      return { state, operator: char };
+    }
+  }
   if (["&", "|", ";", ">", "<", "`"].includes(char)) {
     return { state, operator: char };
   }
@@ -918,6 +926,78 @@ type RunToolContextOptions = {
  * are refused, allowlisted commands run, and everything else needs the user's approval. Full Access
  * skips all of it. Throws with a message for the agent when the command may not run.
  */
+const tokenizeShellWords = (command: string, platform: NodeJS.Platform): string[] => {
+  const words: string[] = [];
+  let current = "";
+  let inWord = false;
+  let quote: "'" | '"' | null = null;
+  let escaped = false;
+  const backslashEscapes = platform !== "win32";
+  for (let index = 0; index < command.length; index += 1) {
+    const char = command[index]!;
+    if (escaped) {
+      current += char;
+      inWord = true;
+      escaped = false;
+      continue;
+    }
+    if (quote === "'") {
+      if (char === "'") quote = null;
+      else current += char;
+      inWord = true;
+      continue;
+    }
+    if (quote === '"') {
+      if (backslashEscapes && char === "\\" && index + 1 < command.length) {
+        escaped = true;
+      } else if (char === '"') {
+        quote = null;
+      } else {
+        current += char;
+      }
+      inWord = true;
+      continue;
+    }
+    if (backslashEscapes && char === "\\") {
+      escaped = true;
+      inWord = true;
+      continue;
+    }
+    if (char === "'" || char === '"') {
+      quote = char;
+      inWord = true;
+      continue;
+    }
+    if (/\s/.test(char)) {
+      if (inWord) {
+        words.push(current);
+        current = "";
+        inWord = false;
+      }
+      continue;
+    }
+    current += char;
+    inWord = true;
+  }
+  if (inWord) words.push(current);
+  return words;
+};
+
+/** Rejects `rg --pre` / `--pre-glob` (even when split across shell quotes/escapes) from auto-allowlisting. */
+const hasDisallowedRgPreFlag = (command: string, platform: NodeJS.Platform): boolean => {
+  const words = tokenizeShellWords(command, platform);
+  if ((words[0] ?? "").toLowerCase() !== "rg") return false;
+  for (let index = 1; index < words.length; index += 1) {
+    const token = words[index]!;
+    if (token === "--") break;
+    const lower = token.toLowerCase();
+    if (lower === "--pre" || lower.startsWith("--pre=") || lower === "--pre-glob" || lower.startsWith("--pre-glob=")) {
+      return true;
+    }
+  }
+  return false;
+};
+
 export const authorizeShellCommand = async (
   command: string,
   options: {
@@ -931,7 +1011,12 @@ export const authorizeShellCommand = async (
   if (findDisallowedShellOperator(trimmed)) {
     throw new Error(buildDisallowedShellOperatorsMessage(trimmed));
   }
-  if (compileShellAllowlistRegExes(options.shellAllowlistExtra).some((pattern) => pattern.test(trimmed))) return;
+  if (
+    !hasDisallowedRgPreFlag(trimmed, process.platform)
+    && compileShellAllowlistRegExes(options.shellAllowlistExtra).some((pattern) => pattern.test(trimmed))
+  ) {
+    return;
+  }
   if (!options.requestShellApproval) {
     throw new Error(
       `Command is not allowed: ${trimmed}. Use built-in safe commands, add regex patterns in Settings → GIT & Workspace → Shell allowlist, or approve when prompted.`,
