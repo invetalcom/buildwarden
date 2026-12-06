@@ -1,7 +1,8 @@
 /** @vitest-environment happy-dom */
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { BuildWardenClient } from "@buildwarden/renderer";
 import type { ChatStepRecord, RunDetail, RunStepRecord } from "@buildwarden/shared";
 import { ActivityTimeline } from "./ActivityTimeline";
 import { MobileChatStep } from "./ChatTranscriptStep";
@@ -50,6 +51,26 @@ it("keeps an opened row open while new steps slide the visible page", async () =
   // With positional keys, the open state would move to the row that took this position.
   expect(container.textContent).toContain("output 5");
   expect(container.textContent).not.toContain("output 6");
+});
+
+it("shows a visual reply's page instead of the text that names it", async () => {
+  // Phones get a signed URL; a document frame keeps happy-dom from trying to load it.
+  const getVisualReplyFrame = vi.fn(async () => ({ kind: "document" as const, document: "<p>Kanban card</p>" }));
+  const client = { getVisualReplyFrame, openExternalUrl: vi.fn() } as unknown as BuildWardenClient;
+  const visual = step("visual", "output", { visualReply: { title: "Kanban card redesign", blobId: "a".repeat(64), byteLength: 2048 } },
+    "[Visual reply shown to the user: Kanban card redesign]");
+  const withVisual = { run: { id: "run", status: "completed", summary: null }, steps: [visual, step("answer", "output", {}, "Done.")] } as unknown as RunDetail;
+
+  await act(() => root.render(<ActivityTimeline client={client} detail={withVisual} />));
+  expect(getVisualReplyFrame).toHaveBeenCalledWith("run", "visual");
+  const frame = container.querySelector("iframe");
+  expect(frame?.getAttribute("srcdoc")).toBe("<p>Kanban card</p>");
+  expect(frame?.getAttribute("sandbox")).toBe("allow-scripts");
+  expect(container.textContent).not.toContain("[Visual reply shown to the user");
+
+  // Without a client (as in isolated views) the row keeps its text.
+  await act(() => root.render(<ActivityTimeline detail={withVisual} />));
+  expect(container.querySelector("iframe")).toBeNull();
 });
 
 it("renders a reasoning body only once it is opened", async () => {

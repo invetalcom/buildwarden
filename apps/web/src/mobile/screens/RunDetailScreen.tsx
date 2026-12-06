@@ -306,6 +306,7 @@ export const RunDetailScreen = ({ runId, segment }: { runId: string; segment: Ru
 
       {activeSegment === "activity" ? (
         <ActivityTimeline
+          client={client}
           onCiteResponse={citeRunResponse}
           detail={detail}
           historyLoading={store.historyLoading}
