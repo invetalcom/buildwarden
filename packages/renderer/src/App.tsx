@@ -726,17 +726,25 @@ export const App = () => {
     }
     let disposed = false;
     void (async () => {
+      const gitProjects = snapshotProjectsRef.current.filter((entry) => entry.project.kind === "git");
       const next: Record<string, ProjectLoopAvailability> = {};
-      for (const entry of snapshotProjectsRef.current) {
-        if (entry.project.kind !== "git") {
-          continue;
-        }
-        try {
-          next[entry.project.id] = await buildwarden.getProjectLoopAvailability(entry.project.id);
-        } catch {
-          /* project without resolvable remote: leave it unavailable */
-        }
-      }
+      const concurrency = 4;
+      let cursor = 0;
+      await Promise.all(
+        Array.from({ length: Math.min(concurrency, gitProjects.length) }, async () => {
+          while (!disposed) {
+            const index = cursor;
+            cursor += 1;
+            const entry = gitProjects[index];
+            if (!entry) break;
+            try {
+              next[entry.project.id] = await buildwarden.getProjectLoopAvailability(entry.project.id);
+            } catch {
+              /* project without resolvable remote: leave it unavailable */
+            }
+          }
+        }),
+      );
       if (!disposed) {
         setLoopAvailabilityByProjectId(next);
       }
@@ -744,7 +752,33 @@ export const App = () => {
     return () => {
       disposed = true;
     };
-  }, [buildwarden, loopAvailabilityProjectsKey, projectPageTab, snapshotProjectsRef]);
+  }, [buildwarden, loopAvailabilityProjectsKey, snapshotProjectsRef]);
+
+  useEffect(() => {
+    if (!buildwarden || (projectPageTab !== "loops" && projectPageTab !== "reviews")) {
+      return;
+    }
+    const activeProject =
+      snapshotProjectsRef.current.find((entry) => entry.project.id === runProjectId) ?? snapshotProjectsRef.current[0];
+    if (!activeProject || activeProject.project.kind !== "git") {
+      return;
+    }
+    let disposed = false;
+    void buildwarden
+      .getProjectLoopAvailability(activeProject.project.id)
+      .then((availability) => {
+        if (!disposed) {
+          setLoopAvailabilityByProjectId((current) => ({
+            ...current,
+            [activeProject.project.id]: availability,
+          }));
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      disposed = true;
+    };
+  }, [buildwarden, projectPageTab, runProjectId, snapshotProjectsRef]);
 
   const loopEnabledProjectIds = useMemo(
     () =>
