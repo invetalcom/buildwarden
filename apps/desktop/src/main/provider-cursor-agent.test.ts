@@ -164,7 +164,9 @@ describe("CursorAgentProviderAdapter", () => {
     const hostTools = ["buildwarden_theme_set", "buildwarden_ask_user"];
     const own = { kind: "other", title: "buildwarden-orchestration-buildwarden_theme_set: buildwarden_theme_set" };
     expect(isCursorHostToolPermission(own, hostTools)).toBe(true);
-    expect(isCursorHostToolPermission({ title: "buildwarden-orchestration-buildwarden_ask_user" }, hostTools)).toBe(true);
+    expect(isCursorHostToolPermission({ title: "buildwarden-orchestration-buildwarden_ask_user: buildwarden_ask_user" }, hostTools)).toBe(true);
+    // Without `: <tool>`, the title could also be a server `buildwarden` with a tool `orchestration-buildwarden_ask_user`.
+    expect(isCursorHostToolPermission({ kind: "other", title: "buildwarden-orchestration-buildwarden_ask_user" }, hostTools)).toBe(false);
     // A tool the bridge does not serve, another server, a command or a missing list never matches.
     expect(isCursorHostToolPermission({ kind: "other", title: "buildwarden-orchestration-buildwarden_theme_setx: x" }, hostTools)).toBe(false);
     expect(isCursorHostToolPermission({ kind: "other", title: "other-server-buildwarden_theme_set: buildwarden_theme_set" }, hostTools)).toBe(false);

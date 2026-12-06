@@ -157,8 +157,9 @@ const CURSOR_HOST_MCP_SERVER_NAME = "buildwarden-orchestration";
 
 /**
  * Whether a permission request is for a tool of BuildWarden's own MCP server. Cursor titles such a
- * call `<server>-<tool>: <tool>` (or `<server>-<tool>`); a tool of any other server, or a command
- * or edit, never matches.
+ * call `<server>-<tool>: <tool>`; a tool of any other server, or a command or edit, never matches.
+ * A title without the `: <tool>` part is refused: a server named `buildwarden` with a tool
+ * `orchestration-<tool>` would get the same title, and such a call keeps the mode's own rules.
  */
 export const isCursorHostToolPermission = (
   tool: { kind?: string; title?: string } | null | undefined,
@@ -167,12 +168,9 @@ export const isCursorHostToolPermission = (
   const kind = normalizeToken(tool?.kind);
   if ((kind && kind !== "other") || !tool?.title || !hostToolNames?.length) return false;
   const title = tool.title.trim();
-  return hostToolNames.some((name) => {
-    const prefix = `${CURSOR_HOST_MCP_SERVER_NAME}-${name}`;
-    // The whole title must match: a server named `buildwarden` with a tool `orchestration-<name>`
-    // would otherwise pass as `buildwarden-orchestration-<name>: orchestration-<name>`.
-    return title === prefix || title === `${prefix}: ${name}`;
-  });
+  // The whole title must match: a server named `buildwarden` with a tool `orchestration-<name>`
+  // would otherwise pass as `buildwarden-orchestration-<name>: orchestration-<name>`.
+  return hostToolNames.some((name) => title === `${CURSOR_HOST_MCP_SERVER_NAME}-${name}: ${name}`);
 };
 
 export class CursorMcpToolNameMatcher {
