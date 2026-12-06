@@ -18,7 +18,6 @@ const stubClient = () => {
   const unsubscribe = vi.fn();
   return {
     refreshSnapshot: vi.fn(async () => snapshot()),
-    getBookmarksWithSteps: vi.fn(async () => []), getChatBookmarksWithSteps: vi.fn(async () => []),
     onRunEvent: vi.fn(() => unsubscribe), onChatEvent: vi.fn(() => unsubscribe), onProjectTaskChanged: vi.fn(() => unsubscribe),
     onProjectLoopChanged: vi.fn(() => unsubscribe), onOrchestrationChanged: vi.fn(() => unsubscribe), onRunForgeRequestChanged: vi.fn(() => unsubscribe),
   };

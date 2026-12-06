@@ -17,7 +17,7 @@ const instance = (id: string, status: ConnectedInstance["status"]): ConnectedIns
   connection: { id, name: "Laptop", hostOrigin: `https://${id}.ts.net`, token: "token", session: {
     id, label: "Browser", scopes: ["state:read"], createdAt: "2026-01-01", expiresAt: "2027-01-01", lastUsedAt: "2026-01-01", revokedAt: null, clientOrigin: "https://web.example",
   } },
-  status, client: null, snapshot: null, bookmarks: [], chatBookmarks: [], bookmarksLoaded: false, lastSeen: null,
+  status, client: null, snapshot: null, lastSeen: null,
 });
 const Harness = ({ instances }: { instances: ConnectedInstance[] }) => {
   const error = useConnectionError(instances);

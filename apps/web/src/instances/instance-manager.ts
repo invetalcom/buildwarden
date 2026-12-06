@@ -1,6 +1,6 @@
 import {
   REMOTE_ACCESS_PAIRING_PATH, REMOTE_ACCESS_SESSION_PATH,
-  type AppSnapshot, type BookmarkRecord, type ChatBookmarkRecord,
+  type AppSnapshot,
   type RemoteAccessPairingExchangeResponse,
 } from "@buildwarden/shared";
 import { composerDraftStore, createRemoteBuildWardenClient, RemoteSessionExpiredError, type BuildWardenClient } from "@buildwarden/renderer";
@@ -17,12 +17,8 @@ export interface ConnectedInstance {
   status: InstanceStatus;
   client: BuildWardenClient | null;
   snapshot: AppSnapshot | null;
-  bookmarks: BookmarkRecord[];
-  chatBookmarks: ChatBookmarkRecord[];
-  bookmarksLoaded: boolean;
   lastSeen: number | null;
   error?: string;
-  bookmarksError?: string;
 }
 /** How long streamed steps may leave list details of a host's snapshot unrefreshed. */
 const STEP_REFRESH_INTERVAL_MS = 10_000;
@@ -45,7 +41,6 @@ export class InstanceManager {
   private timer?: ReturnType<typeof setInterval>;
   private disposers = new Map<string, () => void>();
   private pending = new Map<string, Promise<void>>();
-  private bookmarkPending = new Map<string, Promise<void>>();
   private retries = new Map<string, ReturnType<typeof setTimeout>>();
   private failures = new Map<string, number>();
   private clearRetry(id: string) { clearTimeout(this.retries.get(id)); this.retries.delete(id); }
@@ -69,7 +64,7 @@ export class InstanceManager {
   }
   private find(id: string) { return this.state.instances.find((entry) => entry.connection.id === id); }
   private fresh(connection: InstanceConnection): ConnectedInstance {
-    return { connection, status: "connecting", client: null, snapshot: null, bookmarks: [], chatBookmarks: [], bookmarksLoaded: false, lastSeen: null };
+    return { connection, status: "connecting", client: null, snapshot: null, lastSeen: null };
   }
   start = async () => {
     if (this.running) return;
@@ -113,7 +108,6 @@ export class InstanceManager {
     this.disposers.forEach((dispose) => dispose());
     this.disposers.clear();
     this.pending.clear();
-    this.bookmarkPending.clear();
   };
   private refreshVisible = () => {
     if (document.hidden) return;
@@ -229,7 +223,6 @@ export class InstanceManager {
     this.disposers.get(connection.id)?.();
     this.disposers.delete(connection.id);
     this.pending.delete(connection.id);
-    this.bookmarkPending.delete(connection.id);
     const instances = this.state.instances.filter((entry) => entry.connection.id !== connection.id);
     this.publish({ ...this.state, instances: [...instances, this.fresh(connection)] });
     await this.refresh(connection.id);
@@ -257,26 +250,7 @@ export class InstanceManager {
     this.disposers.get(id)?.();
     this.disposers.delete(id);
     this.pending.delete(id);
-    this.bookmarkPending.delete(id);
     this.publish({ ...this.state, instances: this.state.instances.filter((item) => item.connection.id !== id) });
     return warning;
-  };
-  loadBookmarks = (id: string): Promise<void> => {
-    const previous = this.bookmarkPending.get(id);
-    if (previous) return previous;
-    const entry = this.find(id);
-    if (!entry?.client || entry.status !== "online") return Promise.resolve();
-    const client = entry.client;
-    const generation = this.generation;
-    const current = () => this.running && generation === this.generation && this.find(id)?.client === client;
-    const work = (async () => {
-      try {
-        const [bookmarks, chatBookmarks] = await Promise.all([client.getBookmarksWithSteps(), client.getChatBookmarksWithSteps()]);
-        if (current()) this.update(id, { bookmarks, chatBookmarks, bookmarksLoaded: true, bookmarksError: undefined });
-      } catch (error) { if (current()) this.update(id, { bookmarksLoaded: true, bookmarksError: String(error) }); }
-    })();
-    this.bookmarkPending.set(id, work);
-    void work.finally(() => { if (this.bookmarkPending.get(id) === work) this.bookmarkPending.delete(id); });
-    return work;
   };
 }
