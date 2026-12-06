@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ResponseCitationContext, revealRenderedResponse, useResponseCitation } from "@buildwarden/renderer/response-content";
 import {
   councilHasCurrentResults,
+  describeOmittedDiffFiles,
   validateChatAttachmentPayloads,
   type ChatAttachmentPayload,
   type ChatDetail,
@@ -334,7 +335,10 @@ export const RunDetailScreen = ({ runId, segment }: { runId: string; segment: Ru
         ) : store.diffUnavailable ? (
           <EmptyState title="Workspace unavailable" message="The run worktree no longer exists, so there is nothing to diff." />
         ) : (
-          <DiffViewer diff={store.diff} />
+          <>
+            {store.diffOmittedFiles.length ? <p className="px-4 pt-2 text-[11px] text-[var(--ec-muted)]">{describeOmittedDiffFiles(store.diffOmittedFiles)}</p> : null}
+            <DiffViewer diff={store.diff} />
+          </>
         )
       ) : null}
 

@@ -445,7 +445,7 @@ export class AppController
   getRunDetail(runId: string) { return this.services.runDetails.getRunDetail(runId); }
   getEarlierRunHistory(runId: string, request: UserAnchoredHistoryPageRequest) { return this.services.runDetails.getEarlierRunHistory(runId, request); }
   getRunWorkspaceFile(input: RunWorkspaceFileInput) { return this.services.runDetails.getRunWorkspaceFile(input); }
-  getRunWorktreeDiff(runId: string) { return this.services.runDetails.getRunWorktreeDiff(runId); }
+  getRunWorktreeDiff(runId: string) { return this.services.runDetails.getRunWorktreeDiffForDisplay(runId); }
   getRunWorktreeDiffSummary(runId: string) { return this.services.runDetails.getRunWorktreeDiffSummary(runId); }
 
   // Creates, continues and deletes chats, including the chats that belong to a run.

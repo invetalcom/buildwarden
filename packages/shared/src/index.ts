@@ -2225,6 +2225,8 @@ export interface RunDetail {
   diffSummaryPending?: boolean;
   /** Revision of the loaded diff; null means it could not be bound to stable contents. */
   diffRevision?: WorkspaceRevision | null;
+  /** Files left out of the loaded patch because it was too large to show (see `capRunDiffForDisplay`). Client only. */
+  diffOmittedFiles?: string[] | null;
   /**
    * True only while a requested complete patch is actively loading (see `DesktopApi.getRunWorktreeDiff`).
    */
@@ -2833,7 +2835,44 @@ export interface RunWorktreeDiffResult {
   diff: string;
   worktreeUnavailable: boolean;
   diffUnavailableReason?: string | null;
+  /** Files whose changes were left out of `diff` to keep it showable; absent when it is complete. */
+  omittedFiles?: string[];
+  /** Characters left out with those files. */
+  omittedChars?: number;
 }
+
+/** One line naming the files a too-large patch left out. */
+export const describeOmittedDiffFiles = (files: readonly string[]): string => {
+  const named = files.slice(0, 3).join(", ");
+  const more = files.length > 3 ? ` and ${String(files.length - 3)} more` : "";
+  return `Not shown, too large for this view: ${named}${more}. The full changes are in the workspace.`;
+};
+
+/** A patch longer than this is cut at a file boundary before it is sent to a window or a phone. */
+export const RUN_DIFF_DISPLAY_LIMIT_CHARS = 2_000_000;
+
+const DIFF_FILE_HEADER = /^diff --git a\/.*? b\/(.*)$/gm;
+
+/**
+ * Keeps the whole files of a patch that fit within the limit and lists the files left out. A lock
+ * file or generated bundle can make a patch many megabytes, which no one reads in a diff view;
+ * reviews and agents read the full patch on the host. A patch without file headers stays whole.
+ */
+export const capRunDiffForDisplay = (result: RunWorktreeDiffResult, limit = RUN_DIFF_DISPLAY_LIMIT_CHARS): RunWorktreeDiffResult => {
+  if (result.diff.length <= limit) return result;
+  const headers = [...result.diff.matchAll(DIFF_FILE_HEADER)];
+  if (headers.length === 0) return result;
+  // A file's changes end where the next file's header starts; the kept files are a prefix.
+  const kept = headers.filter((_header, index) => (headers[index + 1]?.index ?? result.diff.length) <= limit).length;
+  const cut = headers[kept]?.index ?? result.diff.length;
+  if (cut >= result.diff.length) return result;
+  return {
+    ...result,
+    diff: result.diff.slice(0, cut),
+    omittedFiles: headers.slice(kept).map((header) => header[1] ?? ""),
+    omittedChars: result.diff.length - cut,
+  };
+};
 
 export interface RunWorktreeDiffFileStat {
   path: string;

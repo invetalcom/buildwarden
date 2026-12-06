@@ -2,6 +2,7 @@ import { existsSync, statSync } from "node:fs";
 import { resolve } from "node:path";
 import {
   APP_SETTING_KEYS,
+  capRunDiffForDisplay,
   parseCouncilSettings,
   parseProjectRunDefaultsSetting,
   previewLargeStepContents,
@@ -166,6 +167,11 @@ export class RunDetailService extends AppService<"activeWorkers" | "turnState" |
     if (!before || result.worktreeUnavailable) return { ...result, diffRevision: null };
     const after = await captureWorkspaceRevision(path, run.workspaceVcs).catch(() => null);
     return { ...result, diffRevision: before.fingerprint === after?.fingerprint && before.head === after.head ? before : null };
+  }
+
+  /** The patch a window or remote client shows: cut to a size that can be sent and drawn. */
+  async getRunWorktreeDiffForDisplay(runId: string): Promise<RunWorktreeDiffResult> {
+    return capRunDiffForDisplay(await this.getRunWorktreeDiff(runId));
   }
 
   async readRunWorktreeDiff(runId: string): Promise<RunWorktreeDiffResult> {

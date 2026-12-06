@@ -2,7 +2,7 @@ import "../ui/agent-working-indicator.css";
 import { useRef, useState, type ReactNode } from "react";
 import { Bot, ChevronsDownUp, ChevronsUpDown, ListFilter, ScanSearch, Search, Space, X } from "lucide-react";
 import { LoadingBar, Spinner } from "../ui/motion";
-import type { RunWorktreeDiffSummary } from "@buildwarden/shared";
+import { describeOmittedDiffFiles, type RunWorktreeDiffSummary } from "@buildwarden/shared";
 import { cn } from "../../lib/cn";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
@@ -42,6 +42,8 @@ type RunDiffPanelProps = {
   diffLoaded: boolean;
   diffPending: boolean;
   diffLoadError?: string | null;
+  /** Files the host left out of a patch too large to show. */
+  omittedFiles?: string[] | null;
   onRequestDiff: (runId: string) => void;
   onOpenFile: (path: string) => void;
   /** Reviewer controls are omitted when null (e.g. hosted web renderer). */
@@ -63,6 +65,7 @@ export const RunDiffPanel = ({
   diffLoaded,
   diffPending,
   diffLoadError = null,
+  omittedFiles = null,
   onRequestDiff,
   onOpenFile,
   review,
@@ -206,6 +209,7 @@ export const RunDiffPanel = ({
             <DiffReviewPanel state={review.state} onRun={review.onRun} disabled={!review.canRun} defaultExpanded compact hideRunButton />
           </div>
         ) : null}
+        {omittedFiles?.length ? <p className="mb-2 shrink-0 px-1 text-[11px] text-[var(--ec-muted)]">{describeOmittedDiffFiles(omittedFiles)}</p> : null}
         <GitDiffPreview
           ref={gitDiffRef}
           diffText={diffText}

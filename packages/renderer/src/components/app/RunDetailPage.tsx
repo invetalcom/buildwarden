@@ -1802,6 +1802,7 @@ export const RunDetailPage = ({
                   diffLoaded={diffLoaded}
                   diffPending={diffPending}
                   diffLoadError={runDetail.diffLoadError}
+                  omittedFiles={runDetail.diffOmittedFiles}
                   onRequestDiff={onRequestDiff}
                   onOpenFile={openRunFileReference}
                   review={buildwarden.capabilities.platform === "electron" ? {
