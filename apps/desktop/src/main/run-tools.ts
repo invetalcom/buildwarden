@@ -963,7 +963,7 @@ const runSafeCommand = async (
     let raw = "";
     let throttleTimer: ReturnType<typeof setTimeout> | undefined;
     let abortSettleTimer: ReturnType<typeof setTimeout> | undefined;
-    let abortKillTimer: ReturnType<typeof setTimeout> | undefined;
+    let killEscalationScheduled = false;
     let lastEmit = 0;
     let child: ReturnType<typeof spawn> | null = null;
 
@@ -996,10 +996,6 @@ const runSafeCommand = async (
       if (abortSettleTimer) {
         clearTimeout(abortSettleTimer);
         abortSettleTimer = undefined;
-      }
-      if (abortKillTimer) {
-        clearTimeout(abortKillTimer);
-        abortKillTimer = undefined;
       }
       options?.signal?.removeEventListener("abort", onAbort);
       resolve(result);
@@ -1046,20 +1042,32 @@ const runSafeCommand = async (
         return;
       }
       if (pid !== undefined && process.platform !== "win32") {
+        let groupSignalled = false;
         try {
           process.kill(-pid, "SIGTERM");
+          groupSignalled = true;
         } catch {
           try { child.kill("SIGTERM"); } catch { /* ignore */ }
         }
-        abortKillTimer = setTimeout(() => {
-          abortKillTimer = undefined;
-          try {
-            process.kill(-pid, "SIGKILL");
-          } catch {
-            try { child?.kill("SIGKILL"); } catch { /* ignore */ }
-          }
-        }, 750);
-        abortKillTimer.unref?.();
+        // Keep the group SIGKILL escalation independent of shell "close": a SIGTERM-ignoring
+        // descendant that redirected stdio can outlive the shell's exit.
+        if (!killEscalationScheduled) {
+          killEscalationScheduled = true;
+          const escalationTimer = setTimeout(() => {
+            if (groupSignalled) {
+              try {
+                process.kill(-pid, "SIGKILL");
+                return;
+              } catch {
+                /* Group already exited (ESRCH) or unavailable; fall through only if leader is still alive. */
+              }
+            }
+            if (child && child.exitCode === null && child.signalCode === null) {
+              try { child.kill("SIGKILL"); } catch { /* ignore */ }
+            }
+          }, 750);
+          escalationTimer.unref?.();
+        }
         return;
       }
       try { child.kill(); } catch { /* ignore */ }
