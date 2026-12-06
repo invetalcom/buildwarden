@@ -56,6 +56,7 @@ export class OrchestrationRecoveryService extends AppService<
       for (const id of orderedRunIds) {
         await this.services.processes.stopRunOwnedProcesses(id);
       }
+      const existingRunIds: string[] = [];
       for (const id of orderedRunIds) {
         let ownedRun: RunRecord;
         try {
@@ -63,13 +64,7 @@ export class OrchestrationRecoveryService extends AppService<
         } catch {
           continue;
         }
-        this.services.turnState.clearRunCheckpoint(id);
-        this.services.turnState.clearRunPromptRestorePoint(id);
-        this.db.deleteProviderSessionRuntime(id, "run");
-        for (const runChat of this.db.getChatsForRun(id)) {
-          this.db.deleteProviderSessionRuntime(runChat.id, "chat");
-          await this.services.chats.removeChatWorkspaceBestEffort(runChat.id);
-        }
+        existingRunIds.push(id);
         await this.services.runDeletion.deleteRunResources(project.repoPath, ownedRun, "run");
         if (
           (ownedRun.workspaceType === "worktree" || ownedRun.workspaceType === "copy") &&
@@ -82,10 +77,24 @@ export class OrchestrationRecoveryService extends AppService<
       const nestedIds = Array.isArray(impact.nestedOrchestrationIds) ? impact.nestedOrchestrationIds : [];
       await this.removeOrchestrationArtifacts([...nestedIds, orchestration.id]);
 
+      const runChatIds: string[] = [];
+      for (const id of existingRunIds) {
+        this.services.turnState.clearRunCheckpoint(id);
+        this.services.turnState.clearRunPromptRestorePoint(id);
+        this.db.deleteProviderSessionRuntime(id, "run");
+        for (const runChat of this.db.getChatsForRun(id)) {
+          this.db.deleteProviderSessionRuntime(runChat.id, "chat");
+          runChatIds.push(runChat.id);
+        }
+      }
+
       this.db.deleteBookmarksForRunIds(runIds);
       this.db.deleteChatBookmarksForRunIds(runIds);
       for (const id of childIds) this.db.deleteRun(id);
       this.db.deleteRun(coordinator.id);
+      for (const chatId of runChatIds) {
+        await this.services.chats.removeChatWorkspaceBestEffort(chatId);
+      }
       // Keep the orchestration journal until every owned run row is gone. A
       // startup retry can then distinguish "filesystem cleanup completed"
       // from an interruption that still requires owned-resource removal.

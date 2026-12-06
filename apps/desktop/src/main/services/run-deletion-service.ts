@@ -377,10 +377,8 @@ export class RunDeletionService extends AppService<
     const project = this.db.getProject(run.projectId);
 
     this.terminal.killForRunId(runId);
-    this.services.turnState.clearRunCheckpoint(runId);
-    this.services.turnState.clearRunPromptRestorePoint(runId);
-    this.db.deleteProviderSessionRuntime(runId, "run");
-    for (const runChat of this.db.getChatsForRun(runId)) {
+    const runChats = this.db.getChatsForRun(runId);
+    for (const runChat of runChats) {
       await this.services.chats.cancelStartingChat(runChat.id);
       const activeChat = this.services.activeWorkers.chatWorkers.get(runChat.id);
       if (activeChat) {
@@ -391,11 +389,18 @@ export class RunDeletionService extends AppService<
         this.db.closeChatUserInputRequests(runChat.id);
         await stopped;
       }
-      this.db.deleteProviderSessionRuntime(runChat.id, "chat");
-      await this.services.chats.removeChatWorkspaceBestEffort(runChat.id);
     }
     await this.deleteRunResources(project.repoPath, run, "run", options);
+    this.services.turnState.clearRunCheckpoint(runId);
+    this.services.turnState.clearRunPromptRestorePoint(runId);
+    this.db.deleteProviderSessionRuntime(runId, "run");
+    for (const runChat of runChats) {
+      this.db.deleteProviderSessionRuntime(runChat.id, "chat");
+    }
     this.db.deleteRun(runId);
+    for (const runChat of runChats) {
+      await this.services.chats.removeChatWorkspaceBestEffort(runChat.id);
+    }
     this.services.processes.ownedProcessRegistryInstance?.forgetOwner({ kind: "run", id: runId });
     this.notifyRunDeleted(runId);
     this.db.deleteSetting(SELECTED_RUN_KEY);
