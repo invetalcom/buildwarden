@@ -770,8 +770,10 @@ export class BuildWardenDatabase {
       this.exec("pragma journal_mode = WAL");
       this.exec("pragma synchronous = NORMAL");
       this.exec("pragma wal_autocheckpoint = 1000");
-      // Keep sort spills and statement journals off the disk.
+      // Keep sort spills and statement journals off the disk, and size page cache + mmap modestly.
       this.exec("pragma temp_store = MEMORY");
+      this.exec("pragma cache_size = -16000");
+      this.exec("pragma mmap_size = 67108864");
       // A long reader can let the WAL grow far past the autocheckpoint size; shrink it back afterwards.
       this.exec(`pragma journal_size_limit = ${String(WAL_SIZE_LIMIT_BYTES)}`);
 
@@ -837,6 +839,11 @@ export class BuildWardenDatabase {
     if (!this.db) return;
     const database = this.db;
     try {
+      try {
+        this.exec("pragma optimize");
+      } catch {
+        /* best effort planner maintenance */
+      }
       this.checkpoint("truncate");
     } finally {
       try {
@@ -996,7 +1003,13 @@ export class BuildWardenDatabase {
 
   /** Checkpoints and truncates the WAL synchronously during process shutdown. */
   flushToDiskSync(): void {
-    if (this.db) this.checkpoint("truncate");
+    if (!this.db) return;
+    try {
+      this.exec("pragma optimize");
+    } catch {
+      /* best effort planner maintenance */
+    }
+    this.checkpoint("truncate");
   }
 
   /** Clears the database file and reinitializes with a fresh schema. Complete reset. */
