@@ -289,11 +289,17 @@ export const readRecentCommitLog = async (repoPath: string, limit: number, ref?:
   ]);
 };
 
-export const readProjectActivityLog = async (repoPath: string): Promise<string> =>
+const DEFAULT_PROJECT_ACTIVITY_LOG_MAX_COMMITS = 5_000;
+
+export const readProjectActivityLog = async (
+  repoPath: string,
+  maxCommits = DEFAULT_PROJECT_ACTIVITY_LOG_MAX_COMMITS,
+): Promise<string> =>
   runGitRaw(createLocalGit(repoPath), [
     "log",
     "--all",
     "--date-order",
+    `--max-count=${String(Math.max(1, Math.floor(maxCommits)))}`,
     "--date=iso-strict",
     "--pretty=format:%x00__BW_ACTIVITY_COMMIT__%H%x09%aN%x09%aE%x09%aI%x09%P%x09%s%x00",
     "--raw",
@@ -368,26 +374,37 @@ export const readProjectReleaseHistory = async (repoPath: string, limit = 12): P
   const tags = parseProjectTags(tagOutput);
   const normalizedLimit = Math.max(1, Math.min(24, Math.floor(limit)));
   const startIndex = Math.max(0, tags.length - normalizedLimit);
-  const releases: GitProjectReleaseStat[] = [];
+  const sliceCount = tags.length - startIndex;
+  const results: Array<GitProjectReleaseStat | null> = new Array(sliceCount).fill(null);
+  const concurrency = Math.min(6, sliceCount);
+  let cursor = 0;
 
-  for (let index = startIndex; index < tags.length; index += 1) {
-    const tag = tags[index]!;
-    const previousTag = index > 0 ? tags[index - 1] : null;
-    const range = previousTag ? `${previousTag.ref}..${tag.ref}` : tag.ref;
-    try {
-      const rangeOutput = await runGitRaw(git, [
-        "log",
-        "--pretty=format:__BW_RELEASE_COMMIT__",
-        "--numstat",
-        "--no-renames",
-        range,
-      ]);
-      releases.push({ name: tag.name, date: tag.date, ...parseReleaseRangeStats(rangeOutput) });
-    } catch {
-      // Tags can legally point to blobs or trees; keep the rest of the release history usable.
-    }
-  }
+  await Promise.all(
+    Array.from({ length: concurrency }, async () => {
+      while (cursor < sliceCount) {
+        const offset = cursor;
+        cursor += 1;
+        const index = startIndex + offset;
+        const tag = tags[index]!;
+        const previousTag = index > 0 ? tags[index - 1] : null;
+        const range = previousTag ? `${previousTag.ref}..${tag.ref}` : tag.ref;
+        try {
+          const rangeOutput = await runGitRaw(createLocalGit(repoPath), [
+            "log",
+            "--pretty=format:__BW_RELEASE_COMMIT__",
+            "--numstat",
+            "--no-renames",
+            range,
+          ]);
+          results[offset] = { name: tag.name, date: tag.date, ...parseReleaseRangeStats(rangeOutput) };
+        } catch {
+          // Tags can legally point to blobs or trees; keep the rest of the release history usable.
+        }
+      }
+    }),
+  );
 
+  const releases = results.filter((entry): entry is GitProjectReleaseStat => entry !== null);
   return { totalReleases: tags.length, releases };
 };
 
@@ -1236,14 +1253,16 @@ export class GitService {
       };
     }
 
-    const branchSummary = await git.branch(["--show-current"]);
-    const status = await createReadOnlyGit(repoPath).status();
-    // `--git-common-dir` alone is relative to the selected folder, so a subfolder looked like a worktree.
-    const [topLevel, gitDir, commonDir] = (await git.raw(["rev-parse", "--show-toplevel", "--git-dir", "--git-common-dir"]))
-      .split(/\r?\n/)
-      .map((line) => line.trim());
+    const [branchSummary, status, revParseRaw, defaultRemote] = await Promise.all([
+      git.branch(["--show-current"]),
+      createReadOnlyGit(repoPath).status(),
+      // `--git-common-dir` alone is relative to the selected folder, so a subfolder looked like a worktree.
+      git.raw(["rev-parse", "--show-toplevel", "--git-dir", "--git-common-dir"]),
+      this.getDefaultRemote(repoPath),
+    ]);
+    const [topLevel, gitDir, commonDir] = revParseRaw.split(/\r?\n/).map((line) => line.trim());
 
-    const baseBranch = await detectProjectBaseBranch(git, repoPath, branchSummary.current, (await this.getDefaultRemote(repoPath)) ?? "origin");
+    const baseBranch = await detectProjectBaseBranch(git, repoPath, branchSummary.current, defaultRemote ?? "origin");
 
     return {
       repoPath,

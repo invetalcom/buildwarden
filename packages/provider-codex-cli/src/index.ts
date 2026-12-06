@@ -2113,15 +2113,21 @@ export class CodexAppServerSession {
     if (chunk) this.onChunk?.(chunk);
   }
 
+  private static readonly MAX_ITEM_STREAM_OUTPUT_CHARS = 32_000;
+
   private handleItemOutputDelta(params: Record<string, unknown> | undefined): void {
     const itemId = asString(params?.itemId) ?? asString(asRecord(params?.item)?.id) ?? "item";
     const delta = asString(params?.delta) ?? "";
     if (!delta) return;
-    const nextValue = `${this.itemOutputs.get(itemId) ?? ""}${delta}`;
-    this.itemOutputs.set(itemId, nextValue);
     if (this.activeItemTypes.get(itemId) !== "commandExecution") return;
     const commandExecution = this.commandExecutions.get(itemId);
     if (commandExecution?.toolName !== "run_shell") return;
+    const combined = `${this.itemOutputs.get(itemId) ?? ""}${delta}`;
+    const nextValue =
+      combined.length > CodexAppServerSession.MAX_ITEM_STREAM_OUTPUT_CHARS
+        ? combined.slice(-CodexAppServerSession.MAX_ITEM_STREAM_OUTPUT_CHARS)
+        : combined;
+    this.itemOutputs.set(itemId, nextValue);
     this.emit({
       type: "tool-progress",
       title: "Tool progress: run_shell",
@@ -2144,6 +2150,23 @@ export class CodexAppServerSession {
     const itemType = asString(item.type) ?? asString(item.kind) ?? "item";
     if (itemId) this.activeItemTypes.set(itemId, itemType);
 
+    try {
+      this.dispatchItemLifecycle(method, params, item, itemId, itemType);
+    } finally {
+      if (method === "item/completed" && itemId) {
+        this.itemOutputs.delete(itemId);
+        this.activeItemTypes.delete(itemId);
+      }
+    }
+  }
+
+  private dispatchItemLifecycle(
+    method: "item/started" | "item/completed",
+    params: Record<string, unknown> | undefined,
+    item: Record<string, unknown>,
+    itemId: string | undefined,
+    itemType: string,
+  ): void {
     switch (itemType) {
       case "agentMessage":
         this.handleAgentMessageItem(method, item, itemId);
