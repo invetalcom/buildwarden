@@ -82,4 +82,5 @@ export const RunListRow = memo(RunListRowView, (previous, next) =>
   previous.item.run === next.item.run
   && relativeTime(previous.item.run.lastUserInputAt ?? previous.item.run.updatedAt) === rowAge.get(previous.item.run)
   && previous.showProject === next.showProject
-  && (!next.showProject || previous.item.project.project.name === next.item.project.project.name));
+  // Screens that leave showProject out get the default, which shows the name.
+  && (next.showProject === false || previous.item.project.project.name === next.item.project.project.name));
