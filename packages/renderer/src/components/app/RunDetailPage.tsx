@@ -70,6 +70,7 @@ import { buildVisibleConversationHistory } from "../../lib/context-window-estima
 import { ChatAttachmentPicker } from "./ChatAttachmentPicker";
 import { RunComposer } from "./RunComposer";
 import { useResponseCitation } from "../../lib/use-response-citation";
+import { useStableCallback } from "../../lib/use-stable-callback";
 import { selectedResponseCitation, type ResponseCitation } from "../../lib/response-citation";
 import { FollowUpQueuePanel } from "./FollowUpQueuePanel";
 import { describeFollowUpQueueNotice } from "./follow-up-queue-notice";
@@ -1277,6 +1278,36 @@ export const RunDetailPage = ({
       : { flexBasis: `${splitPct}%`, flexShrink: 0 };
   }
 
+  const timelineRun = useMemo(
+    () => ({
+      ...runDetail.run,
+      orchestrationStatus: runDetail.orchestration?.orchestration.status ?? null,
+    }),
+    [runDetail.run, runDetail.orchestration?.orchestration.status],
+  );
+  const canForkFromStep = Boolean(
+    onForkRun && buildwarden.capabilities.gitMutations && runDetail.run.kind === "standard" && !runDetail.orchestration,
+  );
+  const handleForkFromStep = useStableCallback((stepId: string) => onForkRun?.(runDetail.run, stepId));
+  const handleLoadEarlierSteps = useStableCallback(() => onLoadEarlierHistory?.(runDetail.run.id));
+  const handleCopyStepContent = useStableCallback(copyStepContent);
+  const handleUndoRunToLastPrompt = useStableCallback(() => onUndoRunToLastPrompt(runDetail.run));
+  const handleCancelRunShell = useStableCallback((_run: unknown, toolCallId: string) =>
+    onCancelRunShell(runDetail.run, toolCallId),
+  );
+  const handlePreparePlanContinuation = useStableCallback(preparePlanContinuation);
+  const handleSubmitPlanFeedback = useStableCallback(submitPlanFeedback);
+  const handleSubmitUserInputAnswers = useStableCallback(
+    (_run: unknown, requestId: string, answers: RunUserInputAnswers) =>
+      buildwarden.respondToRunUserInput(runDetail.run.id, requestId, answers),
+  );
+  const handleToggleReasoningStep = useCallback((stepId: string) => {
+    setExpandedReasoningStepIds((current) => ({
+      ...current,
+      [stepId]: !current[stepId],
+    }));
+  }, []);
+
   const activityContent = (
     <>
     {!readOnly && onRewindRun && runDetail.run.kind === "standard" && !runDetail.orchestration && <RunRewindControls
@@ -1293,14 +1324,10 @@ export const RunDetailPage = ({
     <RunActivityTimeline
       responseNavigationRef={responseNavigationRef}
       onCiteResponse={citeResponse}
-      onForkFromStep={onForkRun && buildwarden.capabilities.gitMutations && runDetail.run.kind === "standard" && !runDetail.orchestration
-        ? (stepId) => onForkRun(runDetail.run, stepId) : undefined}
+      onForkFromStep={canForkFromStep ? handleForkFromStep : undefined}
       key={`activity:${runDetail.run.id}`}
       steps={timelineSteps}
-      run={{
-        ...runDetail.run,
-        orchestrationStatus: runDetail.orchestration?.orchestration.status ?? null,
-      }}
+      run={timelineRun}
       busy={busy}
       className={cn(
         "app-scrollbar min-h-0 flex-1 overflow-y-auto overflow-x-hidden pt-1 pr-10",
@@ -1311,7 +1338,7 @@ export const RunDetailPage = ({
       virtualized
       showBoundaryControls
       hasEarlierSteps={runDetail.historyPage?.hasMore === true && Boolean(onLoadEarlierHistory)}
-      onLoadEarlierSteps={onLoadEarlierHistory ? () => onLoadEarlierHistory(runDetail.run.id) : undefined}
+      onLoadEarlierSteps={onLoadEarlierHistory ? handleLoadEarlierSteps : undefined}
       endClassName={cn("shrink-0", showModifiedFilesSummary ? "h-2" : "h-px")}
       showLoading={isRunActive}
       readOnly={readOnly}
@@ -1321,21 +1348,14 @@ export const RunDetailPage = ({
       restorablePromptStepId={readOnly ? null : restorablePromptStepId}
       copiedStepId={copiedStepId}
       expandedReasoningStepIds={expandedReasoningStepIds}
-      onCopyStepContent={copyStepContent}
-      onUndoRunToLastPrompt={() => onUndoRunToLastPrompt(runDetail.run)}
-      onCancelRunShell={(_, toolCallId) => onCancelRunShell(runDetail.run, toolCallId)}
-      onPreparePlanContinuation={preparePlanContinuation}
-      onSubmitPlanFeedback={submitPlanFeedback}
-      onSubmitUserInputAnswers={(_, requestId: string, answers: RunUserInputAnswers) =>
-        buildwarden.respondToRunUserInput(runDetail.run.id, requestId, answers)
-      }
+      onCopyStepContent={handleCopyStepContent}
+      onUndoRunToLastPrompt={handleUndoRunToLastPrompt}
+      onCancelRunShell={handleCancelRunShell}
+      onPreparePlanContinuation={handlePreparePlanContinuation}
+      onSubmitPlanFeedback={handleSubmitPlanFeedback}
+      onSubmitUserInputAnswers={handleSubmitUserInputAnswers}
       onOpenWorkspaceFile={openRunFileReference}
-      onToggleReasoningStep={(stepId) =>
-        setExpandedReasoningStepIds((current) => ({
-          ...current,
-          [stepId]: !current[stepId],
-        }))
-      }
+      onToggleReasoningStep={handleToggleReasoningStep}
     />
     </>
   );
