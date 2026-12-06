@@ -240,8 +240,42 @@ describe("remote BuildWarden client", () => {
     });
   });
 
+  it("skips the snapshot body while it is unchanged and falls back on older hosts", async () => {
+    const project = { project: { id: "p" }, runs: [
+      { id: "live", status: "running" }, { id: "done", status: "completed" }, { id: "coordinator", status: "completed", orchestrationStatus: "waiting" },
+    ], forLaterRuns: [], orchestratedRuns: [], tasks: [], insights: [], labThreads: [], loops: [] };
+    const sent: unknown[][] = [];
+    let revision = "r1";
+    const fetcher = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+      const request = JSON.parse(String(init?.body)) as { method: string; args: unknown[] };
+      sent.push([request.method, ...request.args]);
+      return rpcResponse({ revision, snapshot: request.args[0] === revision ? null : { ...snapshot, projects: [project] } });
+    });
+    const client = createRemoteBuildWardenClient({ fetch: fetcher as typeof fetch });
+    const first = await client.refreshSnapshot();
+    expect(first.projects[0]?.activeRuns.map((run) => run.id)).toEqual(["live", "coordinator"]);
+    expect(first.projects[0]?.recentRuns.map((run) => run.id)).toEqual(["live", "done", "coordinator"]);
+    expect((await client.refreshSnapshot()).projects).toEqual(first.projects);
+    revision = "r2";
+    await client.refreshSnapshot();
+    expect(sent).toEqual([["refreshSnapshotIfChanged", null], ["refreshSnapshotIfChanged", "r1"], ["refreshSnapshotIfChanged", "r1"]]);
+
+    const older = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+      const request = JSON.parse(String(init?.body)) as { method: string };
+      return request.method === "refreshSnapshot" ? rpcResponse(snapshot) : new Response(JSON.stringify({
+        protocolVersion: REMOTE_ACCESS_PROTOCOL_VERSION, requestId: "request-id", ok: false,
+        error: { code: "method-not-found", message: "The requested operation is not available." },
+      }), { status: 200, headers: { "Content-Type": "application/json" } });
+    });
+    const olderClient = createRemoteBuildWardenClient({ fetch: older as typeof fetch });
+    await olderClient.refreshSnapshot();
+    await olderClient.refreshSnapshot();
+    expect(older.mock.calls.map(([, init]) => (JSON.parse(String(init?.body)) as { method: string }).method))
+      .toEqual(["refreshSnapshotIfChanged", "refreshSnapshot", "refreshSnapshot"]);
+  });
+
   it("keeps navigation and UI preferences local without mutating the host", async () => {
-    const fetcher = vi.fn(async () => rpcResponse(snapshot));
+    const fetcher = vi.fn(async () => rpcResponse({ revision: "r1", snapshot }));
     const client = createRemoteBuildWardenClient({ fetch: fetcher as typeof fetch });
 
     await client.selectProject("project-1");

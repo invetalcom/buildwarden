@@ -4,6 +4,7 @@ import { OutsideAgentMcp } from "./outside-agent-mcp";
 import { startAttachmentStorageMaintenance } from "./attachment-storage-maintenance";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { remoteSnapshotUpdate } from "./remote-snapshot";
 import { fileURLToPath } from "node:url";
 import { app, BrowserWindow, dialog, ipcMain, powerSaveBlocker, protocol } from "electron";
 import { ActiveWorkPower } from "./active-work-power";
@@ -709,6 +710,12 @@ const bootstrap = async (): Promise<void> => {
     markFirstSnapshotServed();
     return snapshot;
   }, validateNoRemoteArgs);
+  remoteOperations.register("refreshSnapshotIfChanged", async (knownRevision) => {
+    await criticalStartupReconciliation;
+    const update = remoteSnapshotUpdate(await controller.refreshSnapshot(), knownRevision);
+    markFirstSnapshotServed();
+    return update;
+  }, (args): args is [string | null] => args.length === 1 && (args[0] === null || (typeof args[0] === "string" && args[0].length <= 128)));
 
   const validateSingleRemoteStringArg = (args: unknown[]): args is [string] =>
     args.length === 1 && typeof args[0] === "string";

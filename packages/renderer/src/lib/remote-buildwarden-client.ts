@@ -10,6 +10,7 @@ import {
   REMOTE_STREAM_ENCODING_PARAM,
   StreamedStepEventDecoder,
   createDisabledProviderCliUpdateSnapshot,
+  expandRemoteSnapshot,
   parseRunWorkspaceLayoutsSetting,
   type AppSnapshot,
   type BookmarkListEntry,
@@ -428,7 +429,7 @@ export const createRemoteBuildWardenClient = (options: RemoteBuildWardenClientOp
       args: wireArgs,
       ...(idempotencyKey ? { idempotencyKey } : {}),
     });
-    const backgroundRead = ["getSnapshot", "refreshSnapshot", "getAttentionInbox", "getBookmarksWithSteps", "getChatBookmarksWithSteps"].includes(method);
+    const backgroundRead = ["getSnapshot", "refreshSnapshot", "refreshSnapshotIfChanged", "getAttentionInbox", "getBookmarksWithSteps", "getChatBookmarksWithSteps"].includes(method);
     const send = () => {
       if (idempotencyKey && options.canSendMutations?.() === false) {
         throw new Error("This instance is not connected. Reconnect it before making changes.");
@@ -474,8 +475,28 @@ export const createRemoteBuildWardenClient = (options: RemoteBuildWardenClientOp
     return [...runs, ...chats].sort((left, right) => right.bookmarkedAt.localeCompare(left.bookmarkedAt));
   };
 
+  // The last snapshot a conditional refresh returned, for polls that find it unchanged.
+  let knownSnapshot: { revision: string; snapshot: AppSnapshot } | null = null;
+  let conditionalRefresh = true;
+  const fetchSnapshot = async (method: "getSnapshot" | "refreshSnapshot"): Promise<AppSnapshot> => {
+    if (method === "refreshSnapshot" && conditionalRefresh) {
+      try {
+        const update = await invoke("refreshSnapshotIfChanged", [knownSnapshot?.revision ?? null]);
+        const snapshot = update.snapshot ? expandRemoteSnapshot(update.snapshot) : knownSnapshot?.snapshot;
+        if (snapshot) {
+          knownSnapshot = { revision: update.revision, snapshot };
+          return snapshot;
+        }
+      } catch (error) {
+        if (!(error instanceof RemoteOperationError) || error.code !== "method-not-found") throw error;
+        conditionalRefresh = false;
+      }
+    }
+    return invoke(method, []);
+  };
+
   const loadSnapshot = async (method: "getSnapshot" | "refreshSnapshot"): Promise<AppSnapshot> => {
-    const snapshot = await invoke(method, []);
+    const snapshot = await fetchSnapshot(method);
     // Several live clients share browser preferences. Re-read changes made through another host.
     localSettings = { ...localSettings, ...readLocalSettings() };
     return {

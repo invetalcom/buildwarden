@@ -2181,6 +2181,18 @@ export interface ProjectSnapshot {
   loops: ProjectLoopListItem[];
 }
 
+const ACTIVE_COORDINATOR_STATUSES: ReadonlySet<OrchestrationStatus> = new Set<OrchestrationStatus>(["active", "waiting", "paused", "attention"]);
+
+/**
+ * `activeRuns` and `recentRuns` are views of a project's `runs`. The database derives them for each
+ * snapshot, and remote clients derive them again from a snapshot sent without them.
+ */
+export const deriveProjectRunLists = (runs: RunListItem[]): Pick<ProjectSnapshot, "activeRuns" | "recentRuns"> => ({
+  activeRuns: runs.filter((run) => ["queued", "preparing", "running"].includes(run.status)
+    || (run.orchestrationStatus != null && ACTIVE_COORDINATOR_STATUSES.has(run.orchestrationStatus))),
+  recentRuns: runs.slice(0, 12),
+});
+
 /** Complete persisted run; bounded snapshot previews cannot satisfy this contract. */
 export interface RunRecord extends Omit<RunListItem, "textIsPreview" | "promptIsPreview"> {
   textIsPreview?: false;
@@ -4083,6 +4095,21 @@ export interface AppSnapshot {
     costTrackingEnabled?: boolean;
   };
 }
+
+/** A project as a remote snapshot update sends it: without the run lists that derive from `runs`. */
+export type RemoteProjectSnapshot = Omit<ProjectSnapshot, "activeRuns" | "recentRuns">;
+
+/** Answer to `refreshSnapshotIfChanged`: the body is left out while the revision still matches. */
+export interface RemoteSnapshotUpdate {
+  revision: string;
+  snapshot: (Omit<AppSnapshot, "projects"> & { projects: RemoteProjectSnapshot[] }) | null;
+}
+
+/** Restores the snapshot a remote update was made from. */
+export const expandRemoteSnapshot = (snapshot: NonNullable<RemoteSnapshotUpdate["snapshot"]>): AppSnapshot => ({
+  ...snapshot,
+  projects: snapshot.projects.map((project) => ({ ...project, ...deriveProjectRunLists(project.runs) })),
+});
 
 export interface TokenUsageTotals {
   inputTokens: number;
@@ -6306,6 +6333,8 @@ export type RemoteOperationMap = {
   acknowledgeAttentionItems: DesktopApi["acknowledgeAttentionItems"];
   getSnapshot: DesktopApi["getSnapshot"];
   refreshSnapshot: DesktopApi["refreshSnapshot"];
+  /** Remote only: a fresh snapshot, or none when it still matches `knownRevision`. Older hosts lack it. */
+  refreshSnapshotIfChanged: (knownRevision: string | null) => Promise<RemoteSnapshotUpdate>;
   getNetworkProxySettings: DesktopApi["getNetworkProxySettings"];
   getUsageCostReport: DesktopApi["getUsageCostReport"];
   getSubscriptionLimits: DesktopApi["getSubscriptionLimits"];

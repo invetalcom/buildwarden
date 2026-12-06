@@ -132,6 +132,7 @@ describe("remote operation registry", () => {
       | "acknowledgeAttentionItems"
       | "getSnapshot"
       | "refreshSnapshot"
+      | "refreshSnapshotIfChanged"
       | "getNetworkProxySettings"
       | "getUsageCostReport"
       | "getSubscriptionLimits"
