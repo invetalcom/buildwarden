@@ -203,6 +203,7 @@ import { useSkillsSettings } from "./components/app/use-skills-settings";
 import {
   applyLiveChatToSnapshot,
   applyLiveRunEventToDetail,
+  isTerminalChatEvent,
   isTerminalRunEvent,
   readQueuedFollowUpsFromEvent,
   applyLiveRunToSnapshot,
@@ -695,7 +696,7 @@ export const App = () => {
     }
     if (event.chat) {
       setSnapshot((current) => applyLiveChatToSnapshot(current, event.chat!));
-    } else if (!event.step) {
+    } else if (!event.step || isTerminalChatEvent(event)) {
       scheduleSnapshotRefresh();
     }
   });

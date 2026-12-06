@@ -1294,12 +1294,17 @@ export const projectRemoteStreamEvent = (event: RemoteStreamEvent): RemoteStream
   if (event.event === "chat") {
     const payload = event.payload;
     if (!payload.step) return event;
-    const withoutChat = { ...payload };
-    delete withoutChat.chat;
+    const keepChat = payload.type === "status"
+      || payload.type === "error"
+      || payload.chat?.status === "completed"
+      || payload.chat?.status === "failed"
+      || payload.chat?.status === "cancelled";
+    const basePayload = { ...payload };
+    if (!keepChat) delete basePayload.chat;
     return {
       event: "chat",
       payload: {
-        ...withoutChat,
+        ...basePayload,
         content: "",
         metadata: projectRemoteMetadata(payload.metadata),
         step: projectRemoteStep(payload.step),

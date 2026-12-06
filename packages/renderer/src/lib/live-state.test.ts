@@ -5,6 +5,8 @@ import {
   applyLiveChatToSnapshot,
   applyLiveRunEventToDetail,
   applyLiveRunToSnapshot,
+  chatEventNeedsDetailRefresh,
+  isTerminalChatEvent,
   mergeOrderedRecords,
   runEventNeedsDetailRefresh,
 } from "./live-state";
@@ -160,5 +162,16 @@ describe("live remote state", () => {
     expect(runEventNeedsDetailRefresh({ ...event, step: undefined })).toBe(true);
     expect(runEventNeedsDetailRefresh({ ...event, type: "diff-updated" })).toBe(true);
     expect(runEventNeedsDetailRefresh({ ...event, title: "Run completed" })).toBe(true);
+  });
+
+  it("reloads chat detail on terminal step events when the host omits the chat row", () => {
+    const step = {} as NonNullable<ChatEvent["step"]>;
+    const chat = { id: "chat-1", status: "completed" } as ChatRecord;
+    expect(isTerminalChatEvent({ type: "status", title: "Chat completed" })).toBe(true);
+    expect(isTerminalChatEvent({ type: "error", title: "Chat failed" })).toBe(true);
+    expect(isTerminalChatEvent({ type: "output", title: "Agent output" })).toBe(false);
+    expect(chatEventNeedsDetailRefresh({ type: "output", title: "Agent output", step })).toBe(false);
+    expect(chatEventNeedsDetailRefresh({ type: "status", title: "Chat completed", step })).toBe(true);
+    expect(chatEventNeedsDetailRefresh({ type: "status", title: "Chat completed", step, chat })).toBe(false);
   });
 });

@@ -65,4 +65,53 @@ describe("useChatDetail", () => {
     expect(container.textContent).toBe("b:b-step:false:");
     expect(vi.mocked(client.getChatDetail).mock.calls.map(([id]) => id)).toEqual(["a", "b"]);
   });
+
+  it("transitions a running chat to completed on a terminal step event even when event.chat is omitted", async () => {
+    let status: "running" | "completed" = "running";
+    let emitChat!: (event: unknown) => void;
+    const client = {
+      getChatDetail: vi.fn(async (id: string) => ({
+        chat: { id, status },
+        steps: [step(id, `${id}-step`)],
+        historyPage: page,
+      }) as unknown as ChatDetail),
+      getEarlierChatHistory: vi.fn(),
+      onChatEvent: vi.fn((listener: (event: unknown) => void) => {
+        emitChat = listener;
+        return vi.fn();
+      }),
+    } as unknown as BuildWardenClient;
+    const Harness = () => {
+      const state = useChatDetail(client, "chat-1");
+      return <output>{state.detail?.chat.status ?? "none"}</output>;
+    };
+    container = document.createElement("div");
+    root = createRoot(container);
+    await act(async () => root?.render(<Harness />));
+    expect(container.textContent).toBe("running");
+
+    status = "completed";
+    await act(async () => {
+      emitChat({
+        runId: "chat-1",
+        chatId: "chat-1",
+        type: "status",
+        title: "Chat completed",
+        content: "",
+        createdAt: "2026-11-29T10:00:05.000Z",
+        step: {
+          id: "done-step",
+          chatId: "chat-1",
+          eventType: "status",
+          title: "Chat completed",
+          content: "Chat completed successfully.",
+          metadataJson: "{}",
+          createdAt: "2026-11-29T10:00:05.000Z",
+        },
+      });
+    });
+
+    expect(container.textContent).toBe("completed");
+    expect(vi.mocked(client.getChatDetail)).toHaveBeenCalledTimes(2);
+  });
 });

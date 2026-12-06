@@ -119,6 +119,8 @@ export {
   applyLiveChatToSnapshot,
   applyLiveRunEventToDetail,
   applyLiveRunToSnapshot,
+  chatEventNeedsDetailRefresh,
+  isTerminalChatEvent,
   mergeOrderedRecords,
   readQueuedFollowUpsFromEvent,
 } from "./lib/live-state";

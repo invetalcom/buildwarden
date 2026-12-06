@@ -21,7 +21,7 @@ import { ChatTranscript } from "./ChatTranscript";
 import { RunComposer } from "./RunComposer";
 import { useBuildWardenClient } from "../../lib/buildwarden-client";
 import { buildRunReasoningInput } from "./app-model";
-import { applyLiveChatEventToDetail, readQueuedFollowUpsFromEvent } from "../../lib/live-state";
+import { applyLiveChatEventToDetail, chatEventNeedsDetailRefresh, readQueuedFollowUpsFromEvent } from "../../lib/live-state";
 import { useChatFollowUpQueue } from "../../lib/use-chat-follow-up-queue";
 import { FollowUpQueuePanel } from "./FollowUpQueuePanel";
 import { useComposerDraft } from "../../lib/use-composer-draft";
@@ -144,7 +144,7 @@ export const RunChatPanel = ({ runId, projectId, defaultModelId, modelOptions, k
       if (event.step || event.chat || readQueuedFollowUpsFromEvent(event)) {
         setDetail((current) => current?.chat.id === event.chatId ? applyLiveChatEventToDetail(current, event) : current);
       }
-      if (!event.step && !readQueuedFollowUpsFromEvent(event)) void loadRunChat();
+      if (chatEventNeedsDetailRefresh(event)) void loadRunChat();
     });
     return unsubscribe;
   }, [buildwarden, chatIdRef, loadRunChat]);

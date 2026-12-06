@@ -98,9 +98,16 @@ export const applyLiveChatToSnapshot = (snapshot: AppSnapshot, chat: ChatRecord)
 export const isTerminalRunEvent = (event: Pick<RunEvent, "title">): boolean =>
   event.title === "Run completed" || event.title === "Run failed" || event.title === "Run cancelled";
 
+export const isTerminalChatEvent = (event: Pick<ChatEvent, "type" | "title">): boolean =>
+  event.title === "Chat completed" || event.title === "Chat failed" || event.title === "Chat cancelled" || event.type === "error";
+
 /** Most steps merge into the open detail, but validation rounds live outside the steps. */
 export const runEventNeedsDetailRefresh = (event: Pick<RunEvent, "type" | "title" | "step" | "metadata">): boolean =>
   !event.metadata?.sessionTitle && (!event.step || event.type === "diff-updated" || isTerminalRunEvent(event) || Boolean(event.metadata?.councilRoundId));
+
+/** Terminal chat events carry a step too; older hosts omit `event.chat`, so refresh on them as well. */
+export const chatEventNeedsDetailRefresh = (event: Pick<ChatEvent, "type" | "title" | "step" | "chat" | "metadata">): boolean =>
+  !event.metadata?.sessionTitle && !readQueuedFollowUpsFromEvent(event) && (!event.step || (!event.chat && isTerminalChatEvent(event)));
 
 export const applyLiveRunEventToDetail = (detail: RunDetail, event: RunEvent): RunDetail => ({
   ...(detail.workspaceSetup ? { workspaceSetup: detail.workspaceSetup } : {}),
