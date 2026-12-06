@@ -834,6 +834,9 @@ describe("run tool context", () => {
       'rg "--pre" sh README.md',
       "rg --p'r'e sh README.md",
       "rg --pre-glob '*.txt' README.md",
+      "rg -e -- --p'r'e=sh README.md",
+      'rg -e -- "--pre=sh" README.md',
+      "rg --regexp -- --p'r'e-glob='*.txt' README.md",
     ];
     for (const command of blockedRgCommands) {
       let asked = false;

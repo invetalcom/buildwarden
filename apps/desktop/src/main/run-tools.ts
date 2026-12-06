@@ -983,14 +983,18 @@ const tokenizeShellWords = (command: string, platform: NodeJS.Platform): string[
   return words;
 };
 
-/** Rejects `rg --pre` / `--pre-glob` (even when split across shell quotes/escapes) from auto-allowlisting. */
+/**
+ * Rejects `rg --pre` / `--pre-glob` (even when split across shell quotes/escapes) from
+ * auto-allowlisting. Scans every argument without stopping at `--`, because a preceding flag
+ * such as `-e` or `--regexp` can consume `--` as its option value while leaving later `--pre`
+ * flags active (matching the raw regex allowlist, which also requires approval for `--pre`
+ * anywhere in an `rg` command).
+ */
 const hasDisallowedRgPreFlag = (command: string, platform: NodeJS.Platform): boolean => {
   const words = tokenizeShellWords(command, platform);
   if ((words[0] ?? "").toLowerCase() !== "rg") return false;
   for (let index = 1; index < words.length; index += 1) {
-    const token = words[index]!;
-    if (token === "--") break;
-    const lower = token.toLowerCase();
+    const lower = words[index]!.toLowerCase();
     if (lower === "--pre" || lower.startsWith("--pre=") || lower === "--pre-glob" || lower.startsWith("--pre-glob=")) {
       return true;
     }
