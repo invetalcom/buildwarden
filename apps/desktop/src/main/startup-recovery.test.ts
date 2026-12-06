@@ -301,4 +301,71 @@ describe("startup recovery", () => {
     expect(reconcileSpy).toHaveBeenCalledOnce();
     expect(db.getCouncilRound(newRound.id).status).toBe("reviewing");
   });
+
+  it("skips council recovery even through council entry points when interrupted-session reconciliation failed", async () => {
+    const { db, controller, addRun } = await fixture();
+    const { run: orphan } = addRun("codex-cli", "Orphaned run");
+    db.updateRunStatus(orphan.id, "running");
+    const { run: completed, model } = addRun("codex-cli", "Completed run");
+    db.updateRunStatus(completed.id, "completed");
+
+    const staleRoundId = "stale-round-after-orphan-failure";
+    const now = new Date().toISOString();
+    db.saveCouncilRound({
+      id: staleRoundId,
+      runId: completed.id,
+      projectId: completed.projectId,
+      status: "reviewing",
+      kind: "text",
+      trigger: "manual",
+      createdAt: now,
+      updatedAt: now,
+      finishedAt: null,
+      deadlineAt: new Date(Date.now() + 60_000).toISOString(),
+      minReviews: 1,
+      autoApply: false,
+      authorModelId: model.id,
+      authorModelLabel: "Test",
+      subjectFingerprint: "text:stale",
+      reviews: [{
+        id: "stale-review",
+        modelId: model.id,
+        modelLabel: "Test",
+        providerLabel: "Codex",
+        effort: null,
+        status: "running",
+        childRunId: null,
+        attempts: 1,
+        repairRequested: false,
+        failureKind: null,
+        failureMessage: null,
+        findingCount: 0,
+        output: null,
+        inputTokens: 0,
+        outputTokens: 0,
+      }],
+      assessment: null,
+      assessmentError: null,
+      summary: null,
+      findings: [],
+      groups: [],
+      appliedGroupIds: [],
+      error: null,
+      stepId: null,
+    });
+
+    vi.spyOn(db, "updateRunStatus").mockImplementationOnce(() => {
+      throw new Error("database is locked");
+    });
+    await expect(controller.reconcileOrphanedActiveSessions()).rejects.toThrow("Could not cancel 1 interrupted run(s)");
+
+    const councilService = serviceOf(controller, "council").getCouncilService();
+    const reconcileSpy = vi.spyOn(councilService, "reconcileAfterRestart");
+
+    await controller.reconcileCouncilAfterRestart();
+    await expect(controller.startCouncil(completed.id)).rejects.toThrow("already being validated");
+
+    expect(reconcileSpy).not.toHaveBeenCalled();
+    expect(db.getCouncilRound(staleRoundId).status).toBe("reviewing");
+  });
 });

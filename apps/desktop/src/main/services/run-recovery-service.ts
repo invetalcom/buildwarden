@@ -22,11 +22,38 @@ export class RunRecoveryService extends AppService<
   | "turnState"
   | "workspaceGuard"
 > {
+  private orphanedSessionReconciliation: Promise<boolean> | null = null;
+  private orphanedSessionReconciliationFailed = false;
+
+  /**
+   * Waits for any in-flight startup orphan reconciliation and reports whether it is safe
+   * to run downstream recovery (such as council round reconciliation) that reads run statuses.
+   */
+  async canRunPostOrphanRecovery(): Promise<boolean> {
+    if (this.orphanedSessionReconciliation) {
+      return this.orphanedSessionReconciliation;
+    }
+    return !this.orphanedSessionReconciliationFailed;
+  }
+
   /**
    * Workers live only in memory; after a cold start the DB may still list runs/chats as queued/running.
    * Mark those rows terminal, reset worktree bookkeeping, and append an explanatory step.
    */
-  async reconcileOrphanedActiveSessions(): Promise<void> {
+  reconcileOrphanedActiveSessions(): Promise<void> {
+    this.orphanedSessionReconciliationFailed = false;
+    const run = this.reconcileOrphanedActiveSessionsInternal();
+    this.orphanedSessionReconciliation = run.then(
+      () => true,
+      () => {
+        this.orphanedSessionReconciliationFailed = true;
+        return false;
+      },
+    );
+    return run;
+  }
+
+  private async reconcileOrphanedActiveSessionsInternal(): Promise<void> {
     this.db.clearPendingSessionTitles();
     const activeStatuses: RunRecord["status"][] = ["queued", "preparing", "running"];
     this.services.followUps.reconcileInterruptedFollowUpDeliveries();

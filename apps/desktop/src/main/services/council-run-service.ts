@@ -47,6 +47,7 @@ export class CouncilRunService extends AppService<
   | "runDetails"
   | "runEvents"
   | "runLifecycle"
+  | "runRecovery"
   | "runTurns"
   | "runWorkerHost"
   | "settings"
@@ -160,6 +161,9 @@ export class CouncilRunService extends AppService<
   }
 
   async reconcileCouncilAfterRestart(): Promise<void> {
+    if (!(await this.services.runRecovery.canRunPostOrphanRecovery())) {
+      return;
+    }
     if (!this.startupReconciliation) {
       this.startupReconciliation = this.getCouncilService().reconcileAfterRestart().catch((error) => {
         this.startupReconciliation = null;
