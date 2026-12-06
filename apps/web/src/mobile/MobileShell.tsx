@@ -1,5 +1,5 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from "react";
-import { parseDesignScheme, type DeepLinkTarget } from "@buildwarden/shared";
+import { APP_SETTING_KEYS, parseDesignScheme, type DeepLinkTarget } from "@buildwarden/shared";
 import { applyDesignSchemeToDocument } from "@buildwarden/renderer/design-scheme";
 import type { BuildWardenClient } from "@buildwarden/renderer";
 import { DeepLinkNavigationContext, InstanceBadge, useInstanceContext, useResolveDeepLink, parseScopedId } from "@buildwarden/renderer";
@@ -142,7 +142,14 @@ export const MobileShell = ({
   const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
 
   const snapshot = snapshotStore.snapshot;
-  const designScheme = useMemo(() => parseDesignScheme(snapshot.settings), [snapshot.settings]);
+  // Keyed on the three settings the scheme reads: other settings changes must not restyle the document.
+  const rawScheme = snapshot.settings[APP_SETTING_KEYS.designScheme];
+  const rawUiTheme = snapshot.settings[APP_SETTING_KEYS.uiTheme];
+  const rawDarkMode = snapshot.settings[APP_SETTING_KEYS.darkMode];
+  const designScheme = useMemo(
+    () => parseDesignScheme({ [APP_SETTING_KEYS.designScheme]: rawScheme, [APP_SETTING_KEYS.uiTheme]: rawUiTheme, [APP_SETTING_KEYS.darkMode]: rawDarkMode }),
+    [rawScheme, rawUiTheme, rawDarkMode],
+  );
   const theme = designScheme.mode;
 
   useEffect(() => {

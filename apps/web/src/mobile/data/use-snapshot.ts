@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { AppSnapshot } from "@buildwarden/shared";
 import type { BuildWardenClient } from "@buildwarden/renderer";
-import { applyLiveChatToSnapshot, applyLiveRunToSnapshot, EMPTY_SNAPSHOT } from "@buildwarden/renderer/logic";
+import { applyLiveChatToSnapshot, applyLiveRunToSnapshot, EMPTY_SNAPSHOT, replaceEqualDeep } from "@buildwarden/renderer/logic";
 import { errorMessage } from "../lib/format";
 
 const REFRESH_DEBOUNCE_MS = 250;
@@ -44,7 +44,8 @@ export const useSnapshot = (client: BuildWardenClient): SnapshotStore => {
     try {
       const next = await client.refreshSnapshot();
       if (disposed.current) return;
-      setSnapshot(next);
+      // Keep unchanged projects, runs and settings by identity, so memoized screens skip them.
+      setSnapshot((current) => replaceEqualDeep(current, next));
       setLoaded(true);
       setError(null);
     } catch (caught) {

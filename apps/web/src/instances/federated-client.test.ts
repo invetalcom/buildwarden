@@ -89,11 +89,11 @@ describe("integrated multi-instance workspace", () => {
     await expect(client.updateRunOrganization(scopedId("a", "run"), { sectionId: scopedId("b", "section") }))
       .rejects.toThrow("same instance");
   });
-  it("reuses scoped records and ignores inbox-only publications", () => {
+  it("reuses scoped records and ignores publications that keep the snapshot", () => {
     const { client, workspace, entries, publish } = setup();
     const changed = vi.fn(); const dispose = client.onRunOrganizationChanged(changed);
     const before = workspace.snapshot("a").projects[0];
-    entries[0] = { ...entries[0], attention: [] }; publish();
+    entries[0] = { ...entries[0], lastSeen: 1 }; publish();
     expect(changed).not.toHaveBeenCalled();
     expect(workspace.snapshot("a").projects[0]).toBe(before);
     entries[0] = { ...entries[0], snapshot: rawSnapshot() }; publish();

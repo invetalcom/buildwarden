@@ -1,9 +1,10 @@
 import {
   REMOTE_ACCESS_PAIRING_PATH, REMOTE_ACCESS_SESSION_PATH,
-  type AppSnapshot, type AttentionItem, type BookmarkRecord, type ChatBookmarkRecord,
+  type AppSnapshot, type BookmarkRecord, type ChatBookmarkRecord,
   type RemoteAccessPairingExchangeResponse,
 } from "@buildwarden/shared";
 import { composerDraftStore, createRemoteBuildWardenClient, RemoteSessionExpiredError, type BuildWardenClient } from "@buildwarden/renderer";
+import { replaceEqualDeep } from "@buildwarden/renderer/logic";
 import {
   defaultInstanceName, readInstanceConnections, removeInstanceConnection, saveInstanceConnection,
   type InstanceConnection,
@@ -16,15 +17,15 @@ export interface ConnectedInstance {
   status: InstanceStatus;
   client: BuildWardenClient | null;
   snapshot: AppSnapshot | null;
-  attention: AttentionItem[];
   bookmarks: BookmarkRecord[];
   chatBookmarks: ChatBookmarkRecord[];
   bookmarksLoaded: boolean;
   lastSeen: number | null;
   error?: string;
-  attentionError?: string;
   bookmarksError?: string;
 }
+/** How long streamed steps may leave list details of a host's snapshot unrefreshed. */
+const STEP_REFRESH_INTERVAL_MS = 10_000;
 interface RegistryState { loaded: boolean; instances: ConnectedInstance[]; error?: string }
 interface Dependencies {
   read: typeof readInstanceConnections;
@@ -68,7 +69,7 @@ export class InstanceManager {
   }
   private find(id: string) { return this.state.instances.find((entry) => entry.connection.id === id); }
   private fresh(connection: InstanceConnection): ConnectedInstance {
-    return { connection, status: "connecting", client: null, snapshot: null, attention: [], bookmarks: [], chatBookmarks: [], bookmarksLoaded: false, lastSeen: null };
+    return { connection, status: "connecting", client: null, snapshot: null, bookmarks: [], chatBookmarks: [], bookmarksLoaded: false, lastSeen: null };
   }
   start = async () => {
     if (this.running) return;
@@ -121,9 +122,21 @@ export class InstanceManager {
   private listen(id: string, client: BuildWardenClient) {
     this.disposers.get(id)?.();
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let stepTimer: ReturnType<typeof setTimeout> | undefined;
     const refresh = () => { timer ??= setTimeout(() => { timer = undefined; void this.refresh(id); }, 500); };
-    const dispose = [client.onRunEvent(refresh), client.onChatEvent(refresh), client.onProjectTaskChanged(refresh), client.onProjectLoopChanged(refresh), client.onOrchestrationChanged(refresh), client.onRunForgeRequestChanged(refresh)];
-    this.disposers.set(id, () => { clearTimeout(timer); dispose.forEach((unsubscribe) => unsubscribe()); });
+    // A streamed step carries no list data (the host strips the run or chat summary from it), so
+    // it only makes list details such as previews a little older. Read those at most every few
+    // seconds, and not at all while the page is hidden: becoming visible refreshes every host.
+    const refreshAfterSteps = () => {
+      if (document.hidden) return;
+      stepTimer ??= setTimeout(() => { stepTimer = undefined; if (!document.hidden) void this.refresh(id); }, STEP_REFRESH_INTERVAL_MS);
+    };
+    const onActivity = (event: { step?: unknown; run?: unknown; chat?: unknown }) => {
+      if (event.step && !event.run && !event.chat) refreshAfterSteps();
+      else refresh();
+    };
+    const dispose = [client.onRunEvent(onActivity), client.onChatEvent(onActivity), client.onProjectTaskChanged(refresh), client.onProjectLoopChanged(refresh), client.onOrchestrationChanged(refresh), client.onRunForgeRequestChanged(refresh)];
+    this.disposers.set(id, () => { clearTimeout(timer); clearTimeout(stepTimer); dispose.forEach((unsubscribe) => unsubscribe()); });
   }
   refresh = (id: string, afterMutation = false): Promise<void> => {
     const previous = this.pending.get(id);
@@ -164,17 +177,12 @@ export class InstanceManager {
           this.update(id, { client });
           this.listen(id, client);
         }
-        const snapshot = await client.refreshSnapshot();
+        const fetched = await client.refreshSnapshot();
         if (!current() || this.find(id)?.status === "pairing-required") return;
         this.failures.delete(id);
+        // An unchanged snapshot keeps its identity, so views that compare it skip the reload.
+        const snapshot = replaceEqualDeep(this.find(id)?.snapshot ?? null, fetched);
         this.update(id, { snapshot, status: "online", lastSeen: Date.now(), error: undefined });
-        // Older hosts may not implement the inbox. A failed optional read must not hide projects.
-        try {
-          const attention = await client.getAttentionInbox();
-          if (current()) this.update(id, { attention, attentionError: undefined });
-        } catch (error) {
-          if (current()) this.update(id, { attentionError: `Attention inbox unavailable: ${String(error)}` });
-        }
       } catch (error) {
         if (!current()) return;
         const expired = error instanceof RemoteSessionExpiredError;

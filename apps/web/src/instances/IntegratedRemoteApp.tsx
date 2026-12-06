@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { BuildWardenClientProvider, Button, ErrorNotification, InstanceContextProvider, ModalDialog, RemoteHostProjectDialog, setActiveBuildWardenClient, parseScopedId, scopedId, type BuildWardenClient, type InstanceContextValue } from "@buildwarden/renderer";
 import { pairingDetailsFromFragment } from "../remote-pairing-code";
 import { InstanceManager } from "./instance-manager";
@@ -23,22 +23,29 @@ export const IntegratedRemoteApp = ({ children, standaloneNotifications = false 
   useEffect(() => { void manager.start(); return manager.stop; }, [manager]);
   useEffect(() => { setActiveBuildWardenClient(client); return () => setActiveBuildWardenClient(null); }, [client]);
   const connectionError = useConnectionError(registry.instances);
-  const context: InstanceContextValue = {
-    connectionError: manage ? undefined : connectionError,
+  const manageInstances = useCallback(() => setManage(true), []);
+  // The registry publishes after every host refresh; a context that only changes when what it
+  // shows changes keeps the whole app below it from re-rendering for each refresh.
+  const instanceKey = registry.instances.map((entry) => [entry.connection.id, entry.connection.name, entry.connection.hostOrigin, entry.status, Boolean(entry.client?.capabilities.mutations)].join("\u0000")).join("\u0001");
+  const instances = useMemo(() => registry.instances.map((entry) => ({ id: entry.connection.id, name: entry.connection.name,
+    label: registry.instances.some((other) => other.connection.id !== entry.connection.id && other.connection.name.toLocaleLowerCase() === entry.connection.name.toLocaleLowerCase()) ? `${entry.connection.name} · ${new URL(entry.connection.hostOrigin).host}` : entry.connection.name,
+    status: entry.status, readOnly: !entry.client?.capabilities.mutations,
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- instanceKey covers every field read here.
+  })), [instanceKey]);
+  const contextConnectionError = manage ? undefined : connectionError;
+  const context = useMemo<InstanceContextValue>(() => ({
+    connectionError: contextConnectionError,
     activeInstanceId: activeId,
-    instances: registry.instances.map((entry) => ({ id: entry.connection.id, name: entry.connection.name,
-      label: registry.instances.some((other) => other.connection.id !== entry.connection.id && other.connection.name.toLocaleLowerCase() === entry.connection.name.toLocaleLowerCase()) ? `${entry.connection.name} · ${new URL(entry.connection.hostOrigin).host}` : entry.connection.name,
-      status: entry.status, readOnly: !entry.client?.capabilities.mutations,
-    })),
+    instances,
     selectInstance: workspace.selectInstance,
-    manageInstances: () => setManage(true),
+    manageInstances,
     addProject: () => setAddProject(activeId),
     clientForEntity: (id) => workspace.client(parseScopedId(id)?.instanceId ?? activeId),
     // Shared links carry host-local IDs; ask each connected host directly and scope what it knows.
     deepLinkLookups: () => manager.getSnapshot().instances.flatMap((entry) => entry.client
       ? [{ client: entry.client, scope: (id: string) => scopedId(entry.connection.id, id) }]
       : []),
-  };
+  }), [activeId, contextConnectionError, instances, manageInstances, manager, workspace]);
   const settings = <InstanceSettings instances={registry.instances} manager={manager} hint={hint} showHeading={!initialized} onAddProject={(id) => { setAddProject(id); setManage(false); }} onPaired={() => setManage(false)} />;
   const notification = connectionError && !manage ? <ErrorNotification error={connectionError.message}
     onDismissError={connectionError.onDismiss}

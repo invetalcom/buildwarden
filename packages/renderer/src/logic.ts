@@ -119,6 +119,7 @@ export {
   mergeOrderedRecords,
   readQueuedFollowUpsFromEvent,
 } from "./lib/live-state";
+export { replaceEqualDeep } from "./lib/structural-sharing";
 export {
   buildRunForgeAgentPrompt,
   runForgeReadinessLabel,
