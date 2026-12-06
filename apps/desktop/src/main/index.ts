@@ -585,8 +585,37 @@ const bootstrap = async (): Promise<void> => {
   // Only critical orphan-status reconciliation blocks the first snapshot; heavier orchestration,
   // WAL checkpoint, backfill, council, and loop recovery run after first content is served.
   const criticalStartupReconciliation = reconcileCriticalStartupState(controller, logError);
+  let orchestrationStartupReconciliation: Promise<void> | null = null;
+  const ensureOrchestrationStartupReconciliation = (runsReconciled: boolean): Promise<void> => {
+    if (!runsReconciled) return Promise.resolve();
+    if (!orchestrationStartupReconciliation) {
+      orchestrationStartupReconciliation = Promise.resolve()
+        .then(() => controller.reconcileOrchestrationsAfterRestart())
+        .catch((error: unknown) => {
+          logError("Failed to reconcile orchestrations during startup.", { error });
+        });
+    }
+    return orchestrationStartupReconciliation;
+  };
+  const waitForOrchestrationStartupReconciliation = async (): Promise<void> => {
+    const runsReconciled = await criticalStartupReconciliation;
+    await ensureOrchestrationStartupReconciliation(runsReconciled);
+  };
   void Promise.all([criticalStartupReconciliation, afterFirstContent])
-    .then(([runsReconciled]) => reconcileDeferredStartupState(controller, logError, runsReconciled))
+    .then(([runsReconciled]) =>
+      reconcileDeferredStartupState(
+        {
+          migrateProjectBaseBranches: () => controller.migrateProjectBaseBranches(),
+          reconcileOrphanedActiveSessions: () => controller.reconcileOrphanedActiveSessions(),
+          reconcileOrchestrationsAfterRestart: () => ensureOrchestrationStartupReconciliation(runsReconciled),
+          startHistorySearchBackfill: () => controller.startHistorySearchBackfill(),
+          reconcileCouncilAfterRestart: () => controller.reconcileCouncilAfterRestart(),
+          resumeActiveProjectLoops: () => controller.resumeActiveProjectLoops(),
+        },
+        logError,
+        runsReconciled,
+      ),
+    )
     .finally(() => {
       controller.startAutomationScheduler();
       if (currentLaunch.kind === "serve") {
@@ -1313,7 +1342,10 @@ const bootstrap = async (): Promise<void> => {
   );
   remoteOperations.register(
     "decideOrchestrationAdoption",
-    (input) => controller.decideOrchestrationAdoption(input),
+    async (input) => {
+      await waitForOrchestrationStartupReconciliation();
+      return controller.decideOrchestrationAdoption(input);
+    },
     validateOrchestrationAdoption,
     ["run:operate", "git:write"],
     true,
@@ -2202,8 +2234,10 @@ const bootstrap = async (): Promise<void> => {
     controller.sendOrchestrationTaskMessage(input));
   ipcMain.handle(IPC_CHANNELS.retryOrchestrationTask, (_, taskId: string) =>
     controller.retryOrchestrationTask(taskId));
-  ipcMain.handle(IPC_CHANNELS.decideOrchestrationAdoption, (_, input) =>
-    controller.decideOrchestrationAdoption(input));
+  ipcMain.handle(IPC_CHANNELS.decideOrchestrationAdoption, async (_, input) => {
+    await waitForOrchestrationStartupReconciliation();
+    return controller.decideOrchestrationAdoption(input);
+  });
   ipcMain.handle(IPC_CHANNELS.refreshOrchestrationTeam, (_, coordinatorRunId: string) =>
     controller.refreshOrchestrationTeam(coordinatorRunId));
   ipcMain.handle(IPC_CHANNELS.addRunNote, (_, runId: string, input) => controller.addRunNote(runId, input));
