@@ -5,6 +5,7 @@ import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { resolve } from "node:path";
 import { katexWoff2OnlyPlugin } from "../../packages/renderer/vite/katex-woff2-only";
+import { mermaidLayoutSubsetPlugin } from "../../packages/renderer/vite/mermaid-layout-subset";
 import { shikiLanguageSubsetPlugin } from "../../packages/renderer/vite/shiki-language-subset";
 import { compressedSkillsCatalogPlugin } from "./vite/compressed-skills-catalog";
 
@@ -136,7 +137,7 @@ export default defineConfig({
   },
   renderer: {
     root: resolve(__dirname, "src/renderer"),
-    plugins: [shikiLanguageSubsetPlugin(), katexWoff2OnlyPlugin(), react(), tailwindcss()],
+    plugins: [shikiLanguageSubsetPlugin(), mermaidLayoutSubsetPlugin(), katexWoff2OnlyPlugin(), react(), tailwindcss()],
     build: {
       reportCompressedSize: false,
       // electron-vite leaves the renderer unminified by default; minified, the startup bundle is
