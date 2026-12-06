@@ -900,7 +900,9 @@ export async function copyPathFromWorktree(sourceRoot: string, targetRoot: strin
     const linkType = process.platform === "win32"
       ? ((await stat(sourcePath).catch(() => null))?.isDirectory() ? "junction" : "file")
       : undefined;
-    await symlink(linkTarget, targetPath, linkType);
+    // Rebase absolute internal links onto targetRoot so they stay valid after sourceRoot is removed.
+    const nextLinkTarget = isAbsolute(linkTarget) ? resolve(targetRoot, rel) : linkTarget;
+    await symlink(nextLinkTarget, targetPath, linkType);
     return;
   }
   if (sourceStat.isDirectory()) {

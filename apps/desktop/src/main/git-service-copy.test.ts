@@ -30,7 +30,7 @@ describe("copyPathFromWorktree symlink safety", () => {
     expect(existsSync(join(targetRoot, "node_modules"))).toBe(false);
   });
 
-  it("recreates internal directory links as links without infinite recursion on self-referential links", async () => {
+  it("rebases absolute internal links onto targetRoot so they remain valid after sourceRoot is removed", async () => {
     const sourceRoot = await makeTempDir();
     const targetRoot = await makeTempDir();
     await mkdir(join(sourceRoot, "nested"), { recursive: true });
@@ -38,9 +38,11 @@ describe("copyPathFromWorktree symlink safety", () => {
     await symlink(join(sourceRoot, "nested"), join(sourceRoot, "nested", "loop"), "junction");
 
     await copyPathFromWorktree(sourceRoot, targetRoot, "nested");
+    await rm(sourceRoot, { recursive: true, force: true });
 
     expect(await readFile(join(targetRoot, "nested", "file.txt"), "utf8")).toBe("hello\n");
     const copiedLinkStat = await lstat(join(targetRoot, "nested", "loop"));
     expect(copiedLinkStat.isSymbolicLink()).toBe(true);
+    expect(await readFile(join(targetRoot, "nested", "loop", "file.txt"), "utf8")).toBe("hello\n");
   });
 });
