@@ -77,9 +77,13 @@ export class RunEventLog extends AppService<"titles"> {
 
   emitEvent(rawEvent: RunEvent): void {
     const event = withStepContentPreview(withStoredAttachmentMetadata(rawEvent));
-    // Output steps don't change the list summary. Keep its object identity in
+    // Output and streaming tool-progress steps don't change the list summary. Keep its object identity in
     // clients and avoid reading the run row for every text replacement.
-    if (event.step?.eventType === "output" && !event.run && !event.metadata?.usageTotals) {
+    if (
+      (event.step?.eventType === "output" || event.step?.eventType === "tool-progress") &&
+      !event.run &&
+      !event.metadata?.usageTotals
+    ) {
       this.events.publish("run", event);
       return;
     }
@@ -88,7 +92,10 @@ export class RunEventLog extends AppService<"titles"> {
 
   emitChatEvent(chatId: string, rawEvent: Omit<ChatEvent, "chat" | "chatId">): void {
     const event = withStepContentPreview(withStoredAttachmentMetadata(rawEvent));
-    if (event.step?.eventType === "output" && !event.metadata?.usageTotals) {
+    if (
+      (event.step?.eventType === "output" || event.step?.eventType === "tool-progress") &&
+      !event.metadata?.usageTotals
+    ) {
       this.events.publish("chat", { ...event, chatId });
       return;
     }

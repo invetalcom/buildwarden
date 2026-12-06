@@ -70,6 +70,7 @@ import { buildVisibleConversationHistory } from "../../lib/context-window-estima
 import { ChatAttachmentPicker } from "./ChatAttachmentPicker";
 import { RunComposer } from "./RunComposer";
 import { useResponseCitation } from "../../lib/use-response-citation";
+import { useStableCallback } from "../../lib/use-stable-callback";
 import { selectedResponseCitation, type ResponseCitation } from "../../lib/response-citation";
 import { FollowUpQueuePanel } from "./FollowUpQueuePanel";
 import { describeFollowUpQueueNotice } from "./follow-up-queue-notice";
@@ -332,8 +333,6 @@ export const RunDetailPage = ({
   const [expandedReasoningStepIds, setExpandedReasoningStepIds] = useState<Record<string, boolean>>({});
   const [copiedStepId, setCopiedStepId] = useState<string | null>(null);
   const [recoveryConfirmOpen, setRecoveryConfirmOpen] = useState(false);
-  /** Once the user opens the terminal for this run, keep PTY + xterm mounted; toggling only hides the panel. */
-  const [runTerminalPinned, setRunTerminalPinned] = useState(false);
   const [runNotes, setRunNotes] = useState<RunNoteRecord[]>(runDetail.notes ?? []);
   const [noteDraft, setNoteDraft] = useState("");
   const [rewinding, setRewinding] = useState(false);
@@ -425,6 +424,7 @@ export const RunDetailPage = ({
   const closedNotes = useMemo(() => runNotes.filter((note) => note.status === "closed"), [runNotes]);
   const [selectedReviewModelId, setSelectedReviewModelId] = useState(runDetail.run.modelId);
   const [reviewPanel, setReviewPanel] = useState<ReviewPanelState>({ result: null, busy: false, error: null });
+  const diffReviewRequestRef = useRef(0);
   const restorablePromptStepId = useMemo(() => {
     if (runDetail.promptRestorePoints?.length) return null;
     const restorePoint = runDetail.latestPromptRestorePoint;
@@ -441,12 +441,16 @@ export const RunDetailPage = ({
   }, [orderedSteps, runDetail.latestPromptRestorePoint, runDetail.promptRestorePoints]);
 
   useEffect(() => {
+    diffReviewRequestRef.current += 1;
+    setReviewPanel({ result: null, busy: false, error: null });
+  }, [runDetail.run.id, runDetail.diff]);
+
+  useEffect(() => {
     const defaultModelId = modelOptions.some((option) => option.id === runDetail.run.modelId)
       ? runDetail.run.modelId
       : (modelOptions[0]?.id ?? "");
     setSelectedReviewModelId(defaultModelId);
-    setReviewPanel({ result: null, busy: false, error: null });
-  }, [modelOptions, runDetail.run.id, runDetail.run.modelId, runDetail.diff]);
+  }, [modelOptions, runDetail.run.id, runDetail.run.modelId]);
 
   useEffect(() => {
     setRecoveryConfirmOpen(false);
@@ -461,21 +465,26 @@ export const RunDetailPage = ({
 
   const runDiffReview = async () => {
     if (!canReviewDiff) return;
+    const requestId = diffReviewRequestRef.current + 1;
+    diffReviewRequestRef.current = requestId;
+    const targetRunId = runDetail.run.id;
     setReviewPanel((current) => ({
       ...current,
       busy: true,
       error: null,
     }));
     try {
-      const result = await buildwarden.analyzeRunDiff(runDetail.run.id, {
+      const result = await buildwarden.analyzeRunDiff(targetRunId, {
         modelId: selectedReviewModelId,
       });
+      if (diffReviewRequestRef.current !== requestId) return;
       setReviewPanel({
         result,
         busy: false,
         error: null,
       });
     } catch (error) {
+      if (diffReviewRequestRef.current !== requestId) return;
       setReviewPanel((current) => ({
         ...current,
         busy: false,
@@ -515,7 +524,6 @@ export const RunDetailPage = ({
   ]);
 
   useEffect(() => {
-    setRunTerminalPinned(false);
     setFilePanelTarget(null);
   }, [runDetail.run.id]);
 
@@ -553,12 +561,6 @@ export const RunDetailPage = ({
       onTogglePanel("agents");
     }
   }, [agentsPanelVisible, onTogglePanel, orchestrationTaskCount, runDetail.run.id]);
-
-  useEffect(() => {
-    if (showTerminal) {
-      setRunTerminalPinned(true);
-    }
-  }, [showTerminal]);
 
   useEffect(() => {
     if (!modelOptions.some((option) => option.id === selectedModelId)) {
@@ -1276,6 +1278,36 @@ export const RunDetailPage = ({
       : { flexBasis: `${splitPct}%`, flexShrink: 0 };
   }
 
+  const timelineRun = useMemo(
+    () => ({
+      ...runDetail.run,
+      orchestrationStatus: runDetail.orchestration?.orchestration.status ?? null,
+    }),
+    [runDetail.run, runDetail.orchestration?.orchestration.status],
+  );
+  const canForkFromStep = Boolean(
+    onForkRun && buildwarden.capabilities.gitMutations && runDetail.run.kind === "standard" && !runDetail.orchestration,
+  );
+  const handleForkFromStep = useStableCallback((stepId: string) => onForkRun?.(runDetail.run, stepId));
+  const handleLoadEarlierSteps = useStableCallback(() => onLoadEarlierHistory?.(runDetail.run.id));
+  const handleCopyStepContent = useStableCallback(copyStepContent);
+  const handleUndoRunToLastPrompt = useStableCallback(() => onUndoRunToLastPrompt(runDetail.run));
+  const handleCancelRunShell = useStableCallback((_run: unknown, toolCallId: string) =>
+    onCancelRunShell(runDetail.run, toolCallId),
+  );
+  const handlePreparePlanContinuation = useStableCallback(preparePlanContinuation);
+  const handleSubmitPlanFeedback = useStableCallback(submitPlanFeedback);
+  const handleSubmitUserInputAnswers = useStableCallback(
+    (_run: unknown, requestId: string, answers: RunUserInputAnswers) =>
+      buildwarden.respondToRunUserInput(runDetail.run.id, requestId, answers),
+  );
+  const handleToggleReasoningStep = useCallback((stepId: string) => {
+    setExpandedReasoningStepIds((current) => ({
+      ...current,
+      [stepId]: !current[stepId],
+    }));
+  }, []);
+
   const activityContent = (
     <>
     {!readOnly && onRewindRun && runDetail.run.kind === "standard" && !runDetail.orchestration && <RunRewindControls
@@ -1292,14 +1324,10 @@ export const RunDetailPage = ({
     <RunActivityTimeline
       responseNavigationRef={responseNavigationRef}
       onCiteResponse={citeResponse}
-      onForkFromStep={onForkRun && buildwarden.capabilities.gitMutations && runDetail.run.kind === "standard" && !runDetail.orchestration
-        ? (stepId) => onForkRun(runDetail.run, stepId) : undefined}
+      onForkFromStep={canForkFromStep ? handleForkFromStep : undefined}
       key={`activity:${runDetail.run.id}`}
       steps={timelineSteps}
-      run={{
-        ...runDetail.run,
-        orchestrationStatus: runDetail.orchestration?.orchestration.status ?? null,
-      }}
+      run={timelineRun}
       busy={busy}
       className={cn(
         "app-scrollbar min-h-0 flex-1 overflow-y-auto overflow-x-hidden pt-1 pr-10",
@@ -1310,7 +1338,7 @@ export const RunDetailPage = ({
       virtualized
       showBoundaryControls
       hasEarlierSteps={runDetail.historyPage?.hasMore === true && Boolean(onLoadEarlierHistory)}
-      onLoadEarlierSteps={onLoadEarlierHistory ? () => onLoadEarlierHistory(runDetail.run.id) : undefined}
+      onLoadEarlierSteps={onLoadEarlierHistory ? handleLoadEarlierSteps : undefined}
       endClassName={cn("shrink-0", showModifiedFilesSummary ? "h-2" : "h-px")}
       showLoading={isRunActive}
       readOnly={readOnly}
@@ -1320,21 +1348,14 @@ export const RunDetailPage = ({
       restorablePromptStepId={readOnly ? null : restorablePromptStepId}
       copiedStepId={copiedStepId}
       expandedReasoningStepIds={expandedReasoningStepIds}
-      onCopyStepContent={copyStepContent}
-      onUndoRunToLastPrompt={() => onUndoRunToLastPrompt(runDetail.run)}
-      onCancelRunShell={(_, toolCallId) => onCancelRunShell(runDetail.run, toolCallId)}
-      onPreparePlanContinuation={preparePlanContinuation}
-      onSubmitPlanFeedback={submitPlanFeedback}
-      onSubmitUserInputAnswers={(_, requestId: string, answers: RunUserInputAnswers) =>
-        buildwarden.respondToRunUserInput(runDetail.run.id, requestId, answers)
-      }
+      onCopyStepContent={handleCopyStepContent}
+      onUndoRunToLastPrompt={handleUndoRunToLastPrompt}
+      onCancelRunShell={handleCancelRunShell}
+      onPreparePlanContinuation={handlePreparePlanContinuation}
+      onSubmitPlanFeedback={handleSubmitPlanFeedback}
+      onSubmitUserInputAnswers={handleSubmitUserInputAnswers}
       onOpenWorkspaceFile={openRunFileReference}
-      onToggleReasoningStep={(stepId) =>
-        setExpandedReasoningStepIds((current) => ({
-          ...current,
-          [stepId]: !current[stepId],
-        }))
-      }
+      onToggleReasoningStep={handleToggleReasoningStep}
     />
     </>
   );
@@ -1796,9 +1817,9 @@ export const RunDetailPage = ({
                 />
               ) : null}
 
-              {/* Terminal panel */}
-              {showTerminal && activeSecondaryTab === "terminal" ? (
-                <div className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden">
+              {/* Terminal panel; stays mounted while enabled so switching secondary tabs avoids xterm re-init. */}
+              {showTerminal ? (
+                <div className={cn("h-full min-h-0 min-w-0 flex-col overflow-hidden", activeSecondaryTab === "terminal" ? "flex" : "hidden")}>
                   <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-[var(--ec-border)] px-3 py-2">
                     <div className="flex min-w-0 flex-1 items-center gap-2">
                       <div className="min-w-0">
@@ -1838,7 +1859,7 @@ export const RunDetailPage = ({
                           runId={runDetail.run.id}
                           cwd={workspacePath}
                           disabled={false}
-                          uiActive={showTerminal}
+                          uiActive={showTerminal && activeSecondaryTab === "terminal"}
                           openLinksInApp={terminalOpenLinksInApp}
                           onOpenUrlInApp={onOpenBrowserUrl}
                         />
@@ -1899,24 +1920,6 @@ export const RunDetailPage = ({
           </div>
         ) : null}
       </div>
-
-      {/* Keep PTY + xterm mounted after first open; toggling Terminal only hides the panel. */}
-      {!worktreeUnavailable && runTerminalPinned && !showTerminal ? (
-        <div className="pointer-events-none fixed left-[-12000px] top-0 z-0 h-[420px] w-[896px] opacity-0" aria-hidden>
-          <LazyPanelErrorBoundary label="terminal" fallback={null}>
-            <Suspense fallback={null}>
-              <RunTerminalWorkspace
-                runId={runDetail.run.id}
-                cwd={workspacePath}
-                disabled={false}
-                uiActive={false}
-                openLinksInApp={terminalOpenLinksInApp}
-                onOpenUrlInApp={onOpenBrowserUrl}
-              />
-            </Suspense>
-          </LazyPanelErrorBoundary>
-        </div>
-      ) : null}
 
       {/* Bottom: follow-up composer */}
       <div className="shrink-0 space-y-1 pt-0.5">

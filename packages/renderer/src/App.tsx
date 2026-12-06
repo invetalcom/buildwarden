@@ -408,6 +408,7 @@ export const App = () => {
   }, [runDetailsById]);
   const diffRefreshTimersRef = useRef<Partial<Record<string, ReturnType<typeof setTimeout>>>>({});
   const runDetailLoadTokenRef = useRef<Record<string, number>>({});
+  const handledSelectedRunLoadRef = useRef<string | null>(null);
   const diffLoadPromisesRef = useRef<Partial<Record<string, Promise<void>>>>({});
   const getCachedRunDetail = useCallback((runId: string): RunDetail | null => {
     const live = runDetailsByIdRef.current[runId];
@@ -626,8 +627,11 @@ export const App = () => {
       const result = await buildwarden.getStartupAutomationCatchUp();
       const items = Array.isArray(result) ? result : [];
       if (items.length === 0) {
-        await buildwarden.resolveStartupAutomationCatchUp([]);
         setStartupAutomationState({ status: "ready" });
+        // Release the automation scheduler in the background without holding up the UI.
+        void buildwarden.resolveStartupAutomationCatchUp([]).catch((caught) => {
+          console.warn("Could not release startup automation scheduler.", caught);
+        });
       } else {
         setStartupAutomationState({ status: "review", items });
       }
@@ -712,6 +716,29 @@ export const App = () => {
    * streaming snapshot refresh.
    */
   const snapshotProjectsRef = useLatestRef(snapshot.projects);
+  const loopAvailabilityGenRef = useRef<Record<string, number>>({});
+  const refreshProjectLoopAvailability = useCallback(
+    async (projectId: string, isDisposed?: () => boolean) => {
+      if (!buildwarden) {
+        return;
+      }
+      const generation = (loopAvailabilityGenRef.current[projectId] ?? 0) + 1;
+      loopAvailabilityGenRef.current[projectId] = generation;
+      try {
+        const availability = await buildwarden.getProjectLoopAvailability(projectId);
+        if (isDisposed?.() || loopAvailabilityGenRef.current[projectId] !== generation) {
+          return;
+        }
+        setLoopAvailabilityByProjectId((current) => ({
+          ...current,
+          [projectId]: availability,
+        }));
+      } catch {
+        /* project without resolvable remote: leave it unavailable */
+      }
+    },
+    [buildwarden],
+  );
   const loopAvailabilityProjectsKey = useMemo(
     () => snapshot.projects.map((entry) => `${entry.project.id}:${entry.project.kind}`).join("|"),
     [snapshot.projects],
@@ -720,27 +747,59 @@ export const App = () => {
     if (!buildwarden) {
       return;
     }
+    const gitProjects = snapshotProjectsRef.current.filter((entry) => entry.project.kind === "git");
+    const gitProjectIds = new Set(gitProjects.map((entry) => entry.project.id));
+    setLoopAvailabilityByProjectId((current) => {
+      let pruned = false;
+      const next: Record<string, ProjectLoopAvailability> = {};
+      for (const [projectId, availability] of Object.entries(current)) {
+        if (gitProjectIds.has(projectId)) {
+          next[projectId] = availability;
+        } else {
+          pruned = true;
+        }
+      }
+      return pruned ? next : current;
+    });
     let disposed = false;
     void (async () => {
-      const next: Record<string, ProjectLoopAvailability> = {};
-      for (const entry of snapshotProjectsRef.current) {
-        if (entry.project.kind !== "git") {
-          continue;
-        }
-        try {
-          next[entry.project.id] = await buildwarden.getProjectLoopAvailability(entry.project.id);
-        } catch {
-          /* project without resolvable remote: leave it unavailable */
-        }
-      }
-      if (!disposed) {
-        setLoopAvailabilityByProjectId(next);
-      }
+      const concurrency = 4;
+      let cursor = 0;
+      await Promise.all(
+        Array.from({ length: Math.min(concurrency, gitProjects.length) }, async () => {
+          while (!disposed) {
+            const index = cursor;
+            cursor += 1;
+            const entry = gitProjects[index];
+            if (!entry) break;
+            await refreshProjectLoopAvailability(entry.project.id, () => disposed);
+          }
+        }),
+      );
     })();
     return () => {
       disposed = true;
     };
-  }, [buildwarden, loopAvailabilityProjectsKey, projectPageTab, snapshotProjectsRef]);
+  }, [buildwarden, loopAvailabilityProjectsKey, refreshProjectLoopAvailability, snapshotProjectsRef]);
+
+  const previousProjectPageTabRef = useRef<ProjectPageTab>(projectPageTab);
+  useEffect(() => {
+    const previousTab = previousProjectPageTabRef.current;
+    previousProjectPageTabRef.current = projectPageTab;
+    if (!buildwarden || (projectPageTab !== "loops" && projectPageTab !== "reviews" && previousTab !== "settings")) {
+      return;
+    }
+    const activeProject =
+      snapshotProjectsRef.current.find((entry) => entry.project.id === runProjectId) ?? snapshotProjectsRef.current[0];
+    if (!activeProject || activeProject.project.kind !== "git") {
+      return;
+    }
+    let disposed = false;
+    void refreshProjectLoopAvailability(activeProject.project.id, () => disposed);
+    return () => {
+      disposed = true;
+    };
+  }, [buildwarden, projectPageTab, refreshProjectLoopAvailability, runProjectId, snapshotProjectsRef]);
 
   const loopEnabledProjectIds = useMemo(
     () =>
@@ -1490,10 +1549,10 @@ export const App = () => {
   }, [checkStartupDataRetention, snapshotLoaded]);
 
   useEffect(() => {
-    if (!snapshotLoaded || startupDataRetentionState.status !== "ready" || startupAutomationCheckStartedRef.current) return;
+    if (!snapshotLoaded || startupAutomationCheckStartedRef.current) return;
     startupAutomationCheckStartedRef.current = true;
     void checkStartupAutomations();
-  }, [checkStartupAutomations, snapshotLoaded, startupDataRetentionState.status]);
+  }, [checkStartupAutomations, snapshotLoaded]);
 
   useEffect(() => {
     if (buildwarden.capabilities.liveEvents) return;
@@ -1610,7 +1669,15 @@ export const App = () => {
   }, [buildwarden, projectPath, shouldCheckProjectFolderGitStatus]);
 
   useEffect(() => {
-    void loadRunDetail(selectedRunId);
+    if (!selectedRunId) {
+      handledSelectedRunLoadRef.current = null;
+      return;
+    }
+    if (handledSelectedRunLoadRef.current === selectedRunId) {
+      handledSelectedRunLoadRef.current = null;
+      return;
+    }
+    void loadRunDetail(selectedRunId).catch(() => undefined);
   }, [loadRunDetail, selectedRunId]);
 
   useEffect(() => {
@@ -1752,7 +1819,18 @@ export const App = () => {
     snapshot.settings[APP_SETTING_KEYS.consecutiveToolCallCollapseThreshold],
   );
   const recentRunDays = parseRecentRunDaysSetting(snapshot.settings[APP_SETTING_KEYS.recentRunDays]);
-  const designScheme = useMemo(() => parseDesignScheme(snapshot.settings), [snapshot.settings]);
+  const designSchemeSetting = snapshot.settings[APP_SETTING_KEYS.designScheme];
+  const uiThemeSetting = snapshot.settings[APP_SETTING_KEYS.uiTheme];
+  const darkModeSetting = snapshot.settings[APP_SETTING_KEYS.darkMode];
+  const designScheme = useMemo(
+    () =>
+      parseDesignScheme({
+        [APP_SETTING_KEYS.designScheme]: designSchemeSetting,
+        [APP_SETTING_KEYS.uiTheme]: uiThemeSetting,
+        [APP_SETTING_KEYS.darkMode]: darkModeSetting,
+      }),
+    [darkModeSetting, designSchemeSetting, uiThemeSetting],
+  );
   // A theme may hide the status bar. Its segments then render in place again (run header, composer, sidebar).
   const statusBarVisible = designScheme.customization?.layout?.statusBar !== false;
   // By default the sidebar runs to the bottom edge and the status bar sits beside it, under the page.
@@ -1832,10 +1910,25 @@ export const App = () => {
     [providerAccountById, snapshot.models],
   );
   const runModelLabel = (modelId: string) => snapshot.models.find((model) => model.id === modelId)?.displayName;
-  const modelsForEntity = (id: string) => {
-    const owner = parseScopedId(id)?.instanceId;
-    return owner ? configuredModelOptions.filter((model) => parseScopedId(model.id)?.instanceId === owner) : configuredModelOptions;
-  };
+  const modelsByInstanceId = useMemo(() => {
+    const grouped = new Map<string, typeof configuredModelOptions>();
+    for (const model of configuredModelOptions) {
+      const owner = parseScopedId(model.id)?.instanceId;
+      if (!owner) continue;
+      const list = grouped.get(owner);
+      if (list) list.push(model);
+      else grouped.set(owner, [model]);
+    }
+    return grouped;
+  }, [configuredModelOptions]);
+  const emptyModelOptions = useMemo<typeof configuredModelOptions>(() => [], []);
+  const modelsForEntity = useCallback(
+    (id: string) => {
+      const owner = parseScopedId(id)?.instanceId;
+      return owner ? (modelsByInstanceId.get(owner) ?? emptyModelOptions) : configuredModelOptions;
+    },
+    [configuredModelOptions, emptyModelOptions, modelsByInstanceId],
+  );
   const configuredChatModelOptions = configuredModelOptions.filter((model) => belongsToActiveInstance(model.id));
 
   const configuredIdeKinds = useMemo(() => {
@@ -2986,6 +3079,7 @@ export const App = () => {
       const nextProjectId = projectId ?? target?.project.project.id ?? runDetailsByIdRef.current[runId]?.run.projectId ?? "";
 
       setFocusedRunPane(paneId);
+      handledSelectedRunLoadRef.current = runId;
       setSelectedRunId(runId);
       selectedRunIdRef.current = runId;
       if (nextProjectId) {
@@ -3002,12 +3096,24 @@ export const App = () => {
         return;
       }
 
-      await enqueueNavigationEffects(async () => {
-        await buildwarden.activateRun(runId);
-        await loadSnapshot();
-      });
+      let activationError: unknown;
+      let activationFailed = false;
+      try {
+        await enqueueNavigationEffects(async () => {
+          await buildwarden.activateRun(runId);
+          await loadSnapshot();
+        });
+      } catch (caught) {
+        activationError = caught;
+        activationFailed = true;
+      }
       // Outside the queue: the diff summary can be slow and must not hold back later navigation.
+      // Runs after activation settles so checkout/workspace updates are reflected, while still
+      // loading detail if activation failed.
       await loadRunDetailForRun(runId);
+      if (activationFailed) {
+        throw activationError;
+      }
     },
     [buildwarden, enqueueNavigationEffects, getCachedRunDetail, loadRunDetailForRun, loadSnapshot, runDetailsByIdRef, selectedRunIdRef, snapshot.projects],
   );
@@ -3213,6 +3319,7 @@ export const App = () => {
     clearRunSelectionState(null);
   }, [clearRunSelectionState, queueLeaveSelectedRun]);
 
+  const chatDetailRef = useLatestRef(chatDetail);
   const openSettingsPage = useCallback(() => {
     if (!buildwarden.capabilities.settings && !instanceContext) return;
     setSettingsPreviousPage({
@@ -3223,12 +3330,12 @@ export const App = () => {
       projectPageTab,
       selectedBookmark,
       selectedChat,
-      chatDetail,
+      chatDetail: chatDetailRef.current,
       selectedRunId,
-      runDetail,
+      runDetail: runDetailRef.current,
       openRunPanes,
       focusedRunPane,
-      runDetailsById,
+      runDetailsById: runDetailsByIdRef.current,
     });
     queueLeaveSelectedRun();
     setSettingsOpen(true);
@@ -3244,7 +3351,7 @@ export const App = () => {
     instanceContext,
     allRunsSelected,
     bookmarksSelected,
-    chatDetail,
+    chatDetailRef,
     chatsSelected,
     clearRunSelectionState,
     focusedRunPane,
@@ -3252,8 +3359,8 @@ export const App = () => {
     openRunPanes,
     projectPageTab,
     queueLeaveSelectedRun,
-    runDetail,
-    runDetailsById,
+    runDetailRef,
+    runDetailsByIdRef,
     selectedBookmark,
     selectedChat,
     selectedRunId,
@@ -3521,6 +3628,7 @@ export const App = () => {
     // while loadRunDetail fetches the current state.
     const cachedDetail = getCachedRunDetail(runId);
     setRunDetailsById(cachedDetail ? { [runId]: cachedDetail } : {});
+    handledSelectedRunLoadRef.current = runId;
     setSelectedRunId(runId);
     selectedRunIdRef.current = runId;
     setRunDetail(cachedDetail);
@@ -3717,8 +3825,9 @@ export const App = () => {
   }, [buildwarden, focusRunPane, getShellApprovalTarget, handleRunSelect, openRunPanesRef]);
 
   const commandPaletteItems = useMemo<CommandPaletteItem[]>(
-    () =>
-      buildCommandPaletteItems({
+    () => {
+      if (!commandPaletteOpen) return [];
+      return buildCommandPaletteItems({
         snapshot,
         targetProjectId: runProjectId || selectedProject?.project.id || snapshot.projects[0]?.project.id || "",
         onSelectLanding: handleLandingSelect,
@@ -3742,8 +3851,10 @@ export const App = () => {
         if (item.id === "workspace-settings" || item.id === "workspace-new-run") return false;
         if (item.section !== "Project") return true;
         return snapshot.projects.some((entry) => item.id === `project-${entry.project.id}`);
-      }),
+      });
+    },
     [
+      commandPaletteOpen,
       handleAllRunsSelect,
       handleUsageSelect,
       usageCostTrackingEnabled,
@@ -5080,6 +5191,7 @@ export const App = () => {
               onOpenLoopRun={(runId) => void handleRunSelect(project.project.id, runId)}
               onLoopsChanged={loadSnapshot}
               onBranchesChanged={loadProjectBranches}
+              onForgeTokenChanged={() => void refreshProjectLoopAvailability(project.project.id)}
               onDeleteProject={() => void deleteProject(project.project.id)}
               onOpenProjectSettings={projectPageOnOpenProjectSettings}
               reviewRequestTarget={reviewRequestTarget?.projectId === project.project.id ? reviewRequestTarget : null}
@@ -5240,7 +5352,7 @@ export const App = () => {
     </>
   );
 
-  if (startupDataRetentionState.status !== "ready") {
+  if (startupDataRetentionState.status !== "ready" && startupDataRetentionState.status !== "checking") {
     const sidebarContrastStyle = { "--ec-sidebar-contrast-strength": `${sidebarContrastStrength}%` } as CSSProperties;
     return (
       <div
@@ -5271,7 +5383,7 @@ export const App = () => {
     );
   }
 
-  if (startupAutomationState.status !== "ready") {
+  if (startupAutomationState.status !== "ready" && startupAutomationState.status !== "checking") {
     return (
       <div
         className={cn("app-shell flex h-screen min-h-0 flex-col overflow-hidden", uiTheme === "light" ? "theme-light" : "theme-dark", sidebarContrastStrength > 0 && "sidebar-contrast")}

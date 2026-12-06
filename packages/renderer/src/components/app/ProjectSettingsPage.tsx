@@ -82,6 +82,7 @@ interface ProjectSettingsPageProps {
   onMaxRunTokensChange: (value: number) => void;
   onMcpServersChange: (value: ProjectMcpServerConfig[]) => void;
   onActiveIntegratedSkillIdsChange: (skillIds: string[]) => void | Promise<void>;
+  onForgeTokenChanged?: () => void;
   onDeleteProject: () => void | Promise<void>;
 }
 
@@ -218,6 +219,7 @@ export const ProjectSettingsPage = ({
   onMaxRunTokensChange,
   onMcpServersChange,
   onActiveIntegratedSkillIdsChange,
+  onForgeTokenChanged,
   onDeleteProject,
 }: ProjectSettingsPageProps) => {
   const buildwarden = useBuildWardenClient();
@@ -333,6 +335,7 @@ export const ProjectSettingsPage = ({
       setForgeStatus(status);
       setForgeToken("");
       setForgeMessage("Token saved.");
+      onForgeTokenChanged?.();
     } catch (error) {
       setForgeError(error instanceof Error ? error.message : "Could not save the token.");
     } finally {
@@ -353,6 +356,7 @@ export const ProjectSettingsPage = ({
       setForgeMonitorEnabled(false);
       setForgeMonitorIntervalMinutes("0");
       setForgeMessage("Token removed.");
+      onForgeTokenChanged?.();
     } catch (error) {
       setForgeError(error instanceof Error ? error.message : "Could not remove the token.");
     } finally {

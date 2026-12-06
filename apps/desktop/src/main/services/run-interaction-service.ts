@@ -29,6 +29,7 @@ const SHELL_APPROVAL_DECISION_MESSAGES: Record<string, { title: string; content:
 /** Handles approval and question requests of run workers. */
 export class RunInteractionService extends AppService<"activeWorkers" | "orchestration" | "orchestrationCoordinator" | "runEvents"> {
   private readonly runShellApprovalStepIds = new Map<string, string>();
+  private readonly runShellApprovalCommands = new Map<string, string>();
   private readonly runUserInputStepIds = new Map<string, string>();
   /** What each provider account's latest session reported about the installed agent. */
   /** Tool identity of open non-shell approval requests, keyed like {@link runShellApprovalStepIds}. */
@@ -51,15 +52,23 @@ export class RunInteractionService extends AppService<"activeWorkers" | "orchest
     requestedDecision: ShellApprovalDecision,
     options?: ShellApprovalRespondOptions,
   ): Promise<void> {
+    void options;
     const active = this.services.activeWorkers.runWorkers.get(runId);
     if (!active) {
       throw new Error("This run is no longer active.");
     }
 
+    const stepKey = this.shellApprovalStepKey(runId, requestId);
+    const approvalStepId = this.runShellApprovalStepIds.get(stepKey);
+    if (!approvalStepId) {
+      throw new Error("This approval request is no longer pending.");
+    }
+
     // An action with nothing specific to remember can only be allowed this once.
-    const onceOnly = this.runOnceOnlyApprovals.delete(this.shellApprovalStepKey(runId, requestId));
+    const onceOnly = this.runOnceOnlyApprovals.delete(stepKey);
     const decision: ShellApprovalDecision = onceOnly && requestedDecision !== "deny" ? "allow-once" : requestedDecision;
-    const approvalKey = this.runToolApprovalKeys.get(this.shellApprovalStepKey(runId, requestId));
+    const approvalKey = this.runToolApprovalKeys.get(stepKey);
+    const pendingCommand = this.runShellApprovalCommands.get(stepKey)?.trim();
     if (decision === "allow-always" && approvalKey) {
       // A tool approval is stored by tool identity, apart from shell patterns, so it can never
       // be matched against a shell command.
@@ -71,18 +80,20 @@ export class RunInteractionService extends AppService<"activeWorkers" | "orchest
         this.db.setSetting(APP_SETTING_KEYS.toolApprovalAllowlist, JSON.stringify(lists));
       }
     } else if (decision === "allow-always") {
-      const cmd = options?.command?.trim();
-      if (!cmd) {
+      // Always derive the saved allowlist rule from the server-recorded pending request, never caller input.
+      if (!pendingCommand) {
         throw new Error('A command is required when choosing "always allow" (save to settings).');
       }
-      const pattern = commandToExactShellPatternSource(cmd);
+      const pattern = commandToExactShellPatternSource(pendingCommand);
       const list = parseShellAllowlistExtraSetting(this.db.getSettings()[APP_SETTING_KEYS.shellAllowlistExtra]);
       if (!list.includes(pattern)) {
         list.push(pattern);
         this.db.setSetting(APP_SETTING_KEYS.shellAllowlistExtra, JSON.stringify(list));
       }
     }
-    this.runToolApprovalKeys.delete(this.shellApprovalStepKey(runId, requestId));
+    this.runToolApprovalKeys.delete(stepKey);
+    this.runShellApprovalCommands.delete(stepKey);
+    this.runShellApprovalStepIds.delete(stepKey);
 
     active.worker.postMessage({
       type: "shell-approval-response",
@@ -99,16 +110,10 @@ export class RunInteractionService extends AppService<"activeWorkers" | "orchest
       approvalRequestId: requestId,
       approvalResolutionMessage: content,
     };
-    const approvalStepId = this.runShellApprovalStepIds.get(this.shellApprovalStepKey(runId, requestId));
-    if (approvalStepId) {
-      this.db.updateRunStep(approvalStepId, {
-        title,
-        metadataJson: JSON.stringify(metadata),
-      });
-      this.runShellApprovalStepIds.delete(this.shellApprovalStepKey(runId, requestId));
-    } else {
-      await this.services.runEvents.appendRunEvent(runId, "approval-resolved", title, content, metadata);
-    }
+    this.db.updateRunStep(approvalStepId, {
+      title,
+      metadataJson: JSON.stringify(metadata),
+    });
     this.services.runEvents.emitEvent({
       runId,
       type: "approval-resolved",
@@ -221,9 +226,11 @@ export class RunInteractionService extends AppService<"activeWorkers" | "orchest
       payload.command,
       metadata,
     );
-    this.runShellApprovalStepIds.set(this.shellApprovalStepKey(run.id, payload.requestId), step.id);
-    if (approvalKey) this.runToolApprovalKeys.set(this.shellApprovalStepKey(run.id, payload.requestId), approvalKey);
-    if (payload.onceOnly === true) this.runOnceOnlyApprovals.add(this.shellApprovalStepKey(run.id, payload.requestId));
+    const stepKey = this.shellApprovalStepKey(run.id, payload.requestId);
+    this.runShellApprovalStepIds.set(stepKey, step.id);
+    this.runShellApprovalCommands.set(stepKey, payload.command);
+    if (approvalKey) this.runToolApprovalKeys.set(stepKey, approvalKey);
+    if (payload.onceOnly === true) this.runOnceOnlyApprovals.add(stepKey);
     this.services.runEvents.emitEvent({
       runId: run.id,
       type: "approval-requested",
@@ -318,6 +325,12 @@ export class RunInteractionService extends AppService<"activeWorkers" | "orchest
     for (const key of this.runShellApprovalStepIds.keys()) {
       if (key.startsWith(prefix)) {
         this.runShellApprovalStepIds.delete(key);
+        this.runShellApprovalCommands.delete(key);
+      }
+    }
+    for (const key of this.runShellApprovalCommands.keys()) {
+      if (key.startsWith(prefix)) {
+        this.runShellApprovalCommands.delete(key);
       }
     }
     for (const key of [...this.runToolApprovalKeys.keys(), ...this.runOnceOnlyApprovals]) {

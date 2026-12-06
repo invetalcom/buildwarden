@@ -550,7 +550,7 @@ type RunActivityTimelineProps = Readonly<{
   onToggleReasoningStep?: (stepId: string) => void;
 }>;
 
-export function RunActivityTimeline({
+export const RunActivityTimeline = memo(function RunActivityTimeline({
   steps,
   run,
   className,
@@ -858,4 +858,4 @@ export function RunActivityTimeline({
     </AgentWorklog>
     </ResponseCitationContext.Provider>
   );
-}
+});

@@ -446,6 +446,63 @@ describe("CouncilService", () => {
     expect(latest()).toMatchObject({ status: "cancelled", findings: [] });
   });
 
+  it("does not release a reviewer workspace when stopping the reviewer fails during cancellation", async () => {
+    const { service, host, children } = setup({ reviewers: [{ modelId: "gpt" }, { modelId: "claude" }] });
+    const round = await service.start("run");
+    vi.mocked(host.stopChild).mockRejectedValueOnce(new Error("database is locked"));
+
+    await service.cancel(round.id);
+
+    expect(host.stopChild).toHaveBeenCalledTimes(2);
+    expect(host.releaseChild).not.toHaveBeenCalledWith(children[0]!.id);
+    expect(host.releaseChild).toHaveBeenCalledWith(children[1]!.id);
+    expect(host.logError).toHaveBeenCalledWith(
+      expect.stringContaining("Could not stop a cancelled validation child"),
+      expect.any(Error),
+      expect.objectContaining({ roundId: round.id, childRunId: children[0]!.id }),
+    );
+  });
+
+  it("does not release an assessment workspace when stopping a timed-out assessment fails", async () => {
+    const { service, host, finishChild, childFor, latest } = setup({ reviewers: [{ modelId: "gpt" }], timeoutMinutes: 5 });
+    await service.start("run");
+    await finishChild(childFor("gpt").id, REPORT);
+    const assessmentChildId = childFor("author").id;
+    vi.mocked(host.releaseChild).mockClear();
+    vi.mocked(host.stopChild).mockRejectedValueOnce(new Error("database is locked"));
+
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+
+    expect(host.stopChild).toHaveBeenCalledWith(assessmentChildId);
+    expect(host.releaseChild).not.toHaveBeenCalledWith(assessmentChildId);
+    expect(latest()).toMatchObject({ status: "ready", assessmentError: "The assessment did not finish in time." });
+  });
+
+  it("retries stopping and releasing a child workspace after a transient stopChild failure", async () => {
+    const { service, host, children } = setup({ reviewers: [{ modelId: "gpt" }] });
+    const round = await service.start("run");
+    vi.mocked(host.stopChild).mockRejectedValueOnce(new Error("database is locked"));
+
+    await service.cancel(round.id);
+    expect(host.releaseChild).not.toHaveBeenCalledWith(children[0]!.id);
+
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(host.stopChild).toHaveBeenCalledTimes(2);
+    expect(host.releaseChild).toHaveBeenCalledWith(children[0]!.id);
+  });
+
+  it("releases a pending child workspace when onChildTerminal later confirms the child stopped", async () => {
+    const { service, host, children, finishChild } = setup({ reviewers: [{ modelId: "gpt" }] });
+    const round = await service.start("run");
+    vi.mocked(host.stopChild).mockRejectedValue(new Error("process still shutting down"));
+
+    await service.cancel(round.id);
+    expect(host.releaseChild).not.toHaveBeenCalledWith(children[0]!.id);
+
+    await finishChild(children[0]!.id, "", "cancelled");
+    expect(host.releaseChild).toHaveBeenCalledWith(children[0]!.id);
+  });
+
   describe("automatic validation", () => {
     it("runs for code runs with changes and never for ask runs", async () => {
       const code = setup({ autoRun: true });

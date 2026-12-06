@@ -485,8 +485,24 @@ export class ChatService extends AppService<
 
   async cancelChat(chatId: string): Promise<void> {
     const active = this.services.activeWorkers.chatWorkers.get(chatId);
-    if (active) await this.stopChatWorker(chatId, active);
-    else await this.cancelStartingChat(chatId);
+    if (active) {
+      await this.stopChatWorker(chatId, active);
+      return;
+    }
+    if (this.startingChats.has(chatId)) {
+      await this.cancelStartingChat(chatId);
+      return;
+    }
+    let chat: ChatRecord;
+    try {
+      chat = this.db.getChat(chatId);
+    } catch {
+      return;
+    }
+    if (["queued", "preparing", "running"].includes(chat.status)) {
+      await this.closeChatRequests(chatId);
+      await this.recordChatCancelled(chatId);
+    }
   }
 
   private async stopChatWorker(chatId: string, active: ActiveWorker): Promise<void> {

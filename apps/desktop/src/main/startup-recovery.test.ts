@@ -228,4 +228,222 @@ describe("startup recovery", () => {
     expect(controller.resumeActiveProjectLoops).not.toHaveBeenCalled();
     expect(log).toHaveBeenCalledOnce();
   });
+
+  it("reconciles council rounds once before starting a new round so deferred startup does not interrupt it", async () => {
+    const { db, controller, addRun } = await fixture();
+    const { run, model } = addRun("codex-cli", "Completed run");
+    db.updateRunStatus(run.id, "completed");
+    const staleRoundId = "stale-pre-restart-round";
+    const now = new Date().toISOString();
+    db.saveCouncilRound({
+      id: staleRoundId,
+      runId: run.id,
+      projectId: run.projectId,
+      status: "reviewing",
+      kind: "text",
+      trigger: "manual",
+      createdAt: now,
+      updatedAt: now,
+      finishedAt: null,
+      deadlineAt: new Date(Date.now() + 60_000).toISOString(),
+      minReviews: 1,
+      autoApply: false,
+      authorModelId: model.id,
+      authorModelLabel: "Test",
+      subjectFingerprint: "text:stale",
+      reviews: [{
+        id: "stale-review",
+        modelId: model.id,
+        modelLabel: "Test",
+        providerLabel: "Codex",
+        effort: null,
+        status: "running",
+        childRunId: null,
+        attempts: 1,
+        repairRequested: false,
+        failureKind: null,
+        failureMessage: null,
+        findingCount: 0,
+        output: null,
+        inputTokens: 0,
+        outputTokens: 0,
+      }],
+      assessment: null,
+      assessmentError: null,
+      summary: null,
+      findings: [],
+      groups: [],
+      appliedGroupIds: [],
+      error: null,
+      stepId: null,
+    });
+
+    const councilService = serviceOf(controller, "council").getCouncilService();
+    const reconcileSpy = vi.spyOn(councilService, "reconcileAfterRestart");
+    const newRound = {
+      ...db.getCouncilRound(staleRoundId),
+      id: "fresh-session-round",
+      status: "reviewing" as const,
+      subjectFingerprint: "text:fresh",
+    };
+    const startSpy = vi.spyOn(councilService, "start").mockImplementation(async () => {
+      // Pre-restart round must already be closed before start runs.
+      expect(db.getCouncilRound(staleRoundId).status).not.toBe("reviewing");
+      db.saveCouncilRound(newRound);
+      return newRound;
+    });
+
+    await controller.reconcileOrphanedActiveSessions();
+    await controller.startCouncil(run.id);
+    // Deferred startup now triggers reconcileCouncilAfterRestart after the new round is active.
+    await controller.reconcileCouncilAfterRestart();
+
+    expect(startSpy).toHaveBeenCalledWith(run.id);
+    expect(reconcileSpy).toHaveBeenCalledOnce();
+    expect(db.getCouncilRound(newRound.id).status).toBe("reviewing");
+  });
+
+  it("does not run council recovery before interrupted-session reconciliation has started", async () => {
+    const { db, controller, addRun } = await fixture();
+    const { run, model } = addRun("codex-cli", "Completed run");
+    db.updateRunStatus(run.id, "completed");
+
+    const staleRoundId = "stale-round-before-orphan-start";
+    const now = new Date().toISOString();
+    db.saveCouncilRound({
+      id: staleRoundId,
+      runId: run.id,
+      projectId: run.projectId,
+      status: "reviewing",
+      kind: "text",
+      trigger: "manual",
+      createdAt: now,
+      updatedAt: now,
+      finishedAt: null,
+      deadlineAt: new Date(Date.now() + 60_000).toISOString(),
+      minReviews: 1,
+      autoApply: false,
+      authorModelId: model.id,
+      authorModelLabel: "Test",
+      subjectFingerprint: "text:stale",
+      reviews: [{
+        id: "stale-review",
+        modelId: model.id,
+        modelLabel: "Test",
+        providerLabel: "Codex",
+        effort: null,
+        status: "running",
+        childRunId: null,
+        attempts: 1,
+        repairRequested: false,
+        failureKind: null,
+        failureMessage: null,
+        findingCount: 0,
+        output: null,
+        inputTokens: 0,
+        outputTokens: 0,
+      }],
+      assessment: null,
+      assessmentError: null,
+      summary: null,
+      findings: [],
+      groups: [],
+      appliedGroupIds: [],
+      error: null,
+      stepId: null,
+    });
+
+    const councilService = serviceOf(controller, "council").getCouncilService();
+    const reconcileSpy = vi.spyOn(councilService, "reconcileAfterRestart");
+
+    // Before reconcileOrphanedActiveSessions runs (e.g. while project migration is still in flight),
+    // council recovery must stay gated and leave pre-restart rounds untouched.
+    await controller.reconcileCouncilAfterRestart();
+    await expect(controller.startCouncil(run.id)).rejects.toThrow("already being validated");
+
+    expect(reconcileSpy).not.toHaveBeenCalled();
+    expect(db.getCouncilRound(staleRoundId).status).toBe("reviewing");
+  });
+
+  it("skips council recovery even through council entry points when interrupted-session reconciliation failed", async () => {
+    const { db, controller, addRun } = await fixture();
+    const { run: orphan } = addRun("codex-cli", "Orphaned run");
+    db.updateRunStatus(orphan.id, "running");
+    const { run: completed, model } = addRun("codex-cli", "Completed run");
+    db.updateRunStatus(completed.id, "completed");
+
+    const staleRoundId = "stale-round-after-orphan-failure";
+    const now = new Date().toISOString();
+    db.saveCouncilRound({
+      id: staleRoundId,
+      runId: completed.id,
+      projectId: completed.projectId,
+      status: "reviewing",
+      kind: "text",
+      trigger: "manual",
+      createdAt: now,
+      updatedAt: now,
+      finishedAt: null,
+      deadlineAt: new Date(Date.now() + 60_000).toISOString(),
+      minReviews: 1,
+      autoApply: false,
+      authorModelId: model.id,
+      authorModelLabel: "Test",
+      subjectFingerprint: "text:stale",
+      reviews: [{
+        id: "stale-review",
+        modelId: model.id,
+        modelLabel: "Test",
+        providerLabel: "Codex",
+        effort: null,
+        status: "running",
+        childRunId: null,
+        attempts: 1,
+        repairRequested: false,
+        failureKind: null,
+        failureMessage: null,
+        findingCount: 0,
+        output: null,
+        inputTokens: 0,
+        outputTokens: 0,
+      }],
+      assessment: null,
+      assessmentError: null,
+      summary: null,
+      findings: [],
+      groups: [],
+      appliedGroupIds: [],
+      error: null,
+      stepId: null,
+    });
+
+    vi.spyOn(db, "updateRunStatus").mockImplementationOnce(() => {
+      throw new Error("database is locked");
+    });
+    await expect(controller.reconcileOrphanedActiveSessions()).rejects.toThrow("Could not cancel 1 interrupted run(s)");
+
+    const councilService = serviceOf(controller, "council").getCouncilService();
+    const reconcileSpy = vi.spyOn(councilService, "reconcileAfterRestart");
+
+    await controller.reconcileCouncilAfterRestart();
+    await expect(controller.startCouncil(completed.id)).rejects.toThrow("already being validated");
+
+    expect(reconcileSpy).not.toHaveBeenCalled();
+    expect(db.getCouncilRound(staleRoundId).status).toBe("reviewing");
+  });
+
+  it("does not auto-start council validation before interrupted-session reconciliation has succeeded", async () => {
+    const { db, controller, addRun } = await fixture();
+    const { run } = addRun("codex-cli", "Completed run");
+    db.updateRunStatus(run.id, "completed");
+
+    const councilRunService = serviceOf(controller, "council");
+    const councilService = councilRunService.getCouncilService();
+    const autoStartSpy = vi.spyOn(councilService, "autoStart").mockResolvedValue(undefined);
+    const onRunTerminalSpy = vi.spyOn(councilService, "onRunTerminal").mockResolvedValue(false);
+
+    councilRunService.handleCouncilRunTerminal(run.id, true);
+    await vi.waitFor(() => expect(onRunTerminalSpy).toHaveBeenCalledWith(run.id));
+    expect(autoStartSpy).not.toHaveBeenCalled();
+  });
 });

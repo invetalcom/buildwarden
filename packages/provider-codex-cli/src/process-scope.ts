@@ -5,7 +5,7 @@ import { terminateAgentProcesses, type AgentShutdownScope } from "@buildwarden/a
 import { resolveCodexProcessLaunch } from "./configuration";
 
 const ownedProcessGroups = new WeakSet<ChildProcessWithoutNullStreams>();
-const terminations = new WeakMap<ChildProcessWithoutNullStreams, Promise<void>>();
+const terminations = new WeakMap<ChildProcessWithoutNullStreams, { scope: AgentShutdownScope; promise: Promise<void> }>();
 const TERMINATION_GRACE_MS = 1_000;
 
 /** Starts the Codex CLI; on Windows a `.cmd` shim or bare name goes through {@link resolveCodexProcessLaunch}. */
@@ -18,6 +18,8 @@ export function spawnCodexProcess(command: string, args: string[], options: Omit
     windowsHide: true,
     detached: process.platform !== "win32",
   });
+  // Guard against unhandled EPIPE if the child exits while a JSON-RPC message is being written.
+  child.stdin?.on("error", () => {});
   if (process.platform !== "win32") ownedProcessGroups.add(child);
   return markAgentProcess(child);
 }
@@ -82,11 +84,19 @@ async function terminate(child: ChildProcessWithoutNullStreams): Promise<void> {
  */
 export function terminateCodexProcess(child: ChildProcessWithoutNullStreams, scope: AgentShutdownScope = "tree"): Promise<void> {
   const existing = terminations.get(child);
-  if (existing) return existing;
+  if (existing) {
+    if (existing.scope === "tree" || scope === "agent") {
+      return existing.promise;
+    }
+    // Allow escalating an in-flight/completed "agent" shutdown to full "tree" termination.
+    const escalated = existing.promise.catch(() => undefined).then(() => terminate(child));
+    terminations.set(child, { scope: "tree", promise: escalated });
+    return escalated;
+  }
   const pending = scope === "agent" && child.pid !== undefined
     // Without a process list, end the whole tree rather than leave Codex running.
     ? terminateAgentProcesses(child.pid).then((ended) => ended ? undefined : terminate(child))
     : terminate(child);
-  terminations.set(child, pending);
+  terminations.set(child, { scope, promise: pending });
   return pending;
 }

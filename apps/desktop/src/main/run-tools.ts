@@ -1,6 +1,6 @@
 import { lstat, mkdir, readdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { createTwoFilesPatch, FILE_HEADERS_ONLY } from "diff";
 import { isTextLikeFileName, type HarnessToolContext, type RunMode, type RunToolCall, type RunToolDefinition, type RunToolName, type RunToolResult, type ShellApprovalDecision } from "@buildwarden/shared";
 import { compileShellAllowlistRegExes } from "./shell-allowlist";
@@ -364,15 +364,37 @@ const buildDisallowedShellOperatorsMessage = (command: string) => {
 type ShellScanState = { quote: "'" | '"' | null; escaped: boolean };
 type ShellScanResult = { state: ShellScanState; operator?: string };
 
-const scanShellCharacter = (state: ShellScanState, char: string, next: string | undefined): ShellScanResult => {
+const scanShellCharacter = (
+  state: ShellScanState,
+  char: string,
+  next: string | undefined,
+  platform: NodeJS.Platform,
+): ShellScanResult => {
+  if (char === "\n" || char === "\r") {
+    return { state, operator: char };
+  }
   if (state.escaped) {
     return { state: { ...state, escaped: false } };
   }
-  if (char === "\\") {
-    return { state: { ...state, escaped: true } };
+  const backslashEscapes = platform !== "win32";
+  if (state.quote === "'") {
+    // Neither POSIX shells nor PowerShell treat backslash as an escape inside single quotes.
+    return { state: { ...state, quote: char === "'" ? null : "'" } };
   }
-  if (state.quote) {
-    return { state: { ...state, quote: char === state.quote ? null : state.quote } };
+  if (state.quote === '"') {
+    if (backslashEscapes && char === "\\" && (next === '"' || next === "\\" || next === "$" || next === "`")) {
+      return { state: { ...state, escaped: true } };
+    }
+    if (char === "$" && next === "(") {
+      return { state, operator: "$(" };
+    }
+    if (char === "`") {
+      return { state, operator: char };
+    }
+    return { state: { ...state, quote: char === '"' ? null : '"' } };
+  }
+  if (backslashEscapes && char === "\\") {
+    return { state: { ...state, escaped: true } };
   }
   if (char === "'" || char === '"') {
     return { state: { ...state, quote: char } };
@@ -383,20 +405,29 @@ const scanShellCharacter = (state: ShellScanState, char: string, next: string | 
   if (char === "$" && next === "(") {
     return { state, operator: "$(" };
   }
-  if (["|", ";", ">", "<", "`"].includes(char)) {
+  if (["&", "|", ";", ">", "<", "`"].includes(char)) {
     return { state, operator: char };
   }
   return { state };
 };
 
-const findDisallowedShellOperator = (command: string): { operator: string; index: number } | null => {
+export const findDisallowedShellOperator = (
+  command: string,
+  platform: NodeJS.Platform = process.platform,
+): { operator: string; index: number } | null => {
   let state: ShellScanState = { quote: null, escaped: false };
   for (let index = 0; index < command.length; index += 1) {
-    const result = scanShellCharacter(state, command[index], command[index + 1]);
+    const result = scanShellCharacter(state, command[index]!, command[index + 1], platform);
     if (result.operator) {
       return { operator: result.operator, index };
     }
     state = result.state;
+  }
+  if (state.quote) {
+    return { operator: state.quote, index: command.length - 1 };
+  }
+  if (state.escaped) {
+    return { operator: "\\", index: command.length - 1 };
   }
   return null;
 };
@@ -931,24 +962,30 @@ const runSafeCommand = async (
     let settled = false;
     let raw = "";
     let throttleTimer: ReturnType<typeof setTimeout> | undefined;
+    let abortSettleTimer: ReturnType<typeof setTimeout> | undefined;
+    let killEscalationScheduled = false;
     let lastEmit = 0;
     let child: ReturnType<typeof spawn> | null = null;
 
-    const finish = (result: { content: string; metadata: Record<string, unknown> }) => {
-      if (settled) {
-        return;
-      }
-      settled = true;
-      if (throttleTimer) {
-        clearTimeout(throttleTimer);
-        throttleTimer = undefined;
-      }
-      options?.signal?.removeEventListener("abort", onAbort);
-      resolve(result);
+    const buildAbortedResult = () => {
+      const body = raw.trim();
+      const cancelledByUser = options?.signal?.reason === SHELL_ABORT_REASON_CANCELLED_BY_USER;
+      const message = cancelledByUser
+        ? "Command cancelled by user. The user manually stopped this run_shell command because it appeared stuck. Do not retry it automatically."
+        : "Command aborted.";
+      return {
+        content: truncate(body ? `${body}\n\n${message}` : message),
+        metadata: {
+          command: trimmed,
+          exitCode: null,
+          aborted: true,
+          ...(cancelledByUser ? { cancelledByUser: true } : {}),
+        },
+      };
     };
 
     const emitStream = (force: boolean) => {
-      if (!options?.onStream) {
+      if (settled || !options?.onStream) {
         return;
       }
       const now = Date.now();
@@ -971,23 +1008,102 @@ const runSafeCommand = async (
       options.onStream({ command: trimmed, accumulated });
     };
 
+    const appendChunk = (chunk: string | Buffer) => {
+      if (settled) {
+        return;
+      }
+      const text = typeof chunk === "string" ? chunk : chunk.toString("utf8");
+      raw += text;
+      if (raw.length > MAX_SHELL_STREAM_RAW_CHARS) {
+        raw = raw.slice(-MAX_SHELL_STREAM_RAW_CHARS);
+      }
+      emitStream(false);
+    };
+
+    const finish = (result: { content: string; metadata: Record<string, unknown> }) => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      if (throttleTimer) {
+        clearTimeout(throttleTimer);
+        throttleTimer = undefined;
+      }
+      if (abortSettleTimer) {
+        clearTimeout(abortSettleTimer);
+        abortSettleTimer = undefined;
+      }
+      options?.signal?.removeEventListener("abort", onAbort);
+      child?.stdout?.off("data", appendChunk);
+      child?.stderr?.off("data", appendChunk);
+      child?.stdout?.resume();
+      child?.stderr?.resume();
+      resolve(result);
+    };
+
+    const terminateShellTree = () => {
+      if (!child) return;
+      const pid = child.pid;
+      if (pid !== undefined && process.platform === "win32") {
+        execFile(
+          join(process.env.SystemRoot ?? "C:\\Windows", "System32", "taskkill.exe"),
+          ["/pid", String(pid), "/T", "/F"],
+          { windowsHide: true, timeout: 5_000 },
+          (error) => {
+            if (error) {
+              try { child?.kill("SIGKILL"); } catch { /* ignore */ }
+            }
+          },
+        );
+        return;
+      }
+      if (pid !== undefined && process.platform !== "win32") {
+        let groupSignalled = false;
+        try {
+          process.kill(-pid, "SIGTERM");
+          groupSignalled = true;
+        } catch {
+          try { child.kill("SIGTERM"); } catch { /* ignore */ }
+        }
+        // Keep the group SIGKILL escalation independent of shell "close": a SIGTERM-ignoring
+        // descendant that redirected stdio can outlive the shell's exit.
+        if (!killEscalationScheduled) {
+          killEscalationScheduled = true;
+          const escalationTimer = setTimeout(() => {
+            if (groupSignalled) {
+              try {
+                process.kill(-pid, "SIGKILL");
+                return;
+              } catch {
+                /* Group already exited (ESRCH) or unavailable; fall through only if leader is still alive. */
+              }
+            }
+            if (child && child.exitCode === null && child.signalCode === null) {
+              try { child.kill("SIGKILL"); } catch { /* ignore */ }
+            }
+          }, 750);
+          escalationTimer.unref?.();
+        }
+        return;
+      }
+      try { child.kill(); } catch { /* ignore */ }
+    };
+
     const onAbort = () => {
-      child?.kill();
+      terminateShellTree();
+      // If a grandchild holds stdout/stderr open and prevents "close", still unblock the run.
+      if (!abortSettleTimer) {
+        abortSettleTimer = setTimeout(() => {
+          abortSettleTimer = undefined;
+          emitStream(true);
+          finish(buildAbortedResult());
+        }, 2_000);
+        abortSettleTimer.unref?.();
+      }
     };
 
     if (options?.signal?.aborted) {
-      const cancelledByUser = options.signal.reason === SHELL_ABORT_REASON_CANCELLED_BY_USER;
-      finish({
-        content: cancelledByUser
-          ? "Command cancelled by user. The user manually stopped this run_shell command because it appeared stuck. Do not retry it automatically."
-          : "Command aborted.",
-        metadata: {
-          command: trimmed,
-          exitCode: null,
-          aborted: true,
-          ...(cancelledByUser ? { cancelledByUser: true } : {}),
-        },
-      });
+      finish(buildAbortedResult());
       return;
     }
 
@@ -998,18 +1114,10 @@ const runSafeCommand = async (
       env: buildAgentShellEnv(),
       stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,
+      detached: process.platform !== "win32",
     });
 
     options?.signal?.addEventListener("abort", onAbort);
-
-    const appendChunk = (chunk: string | Buffer) => {
-      const text = typeof chunk === "string" ? chunk : chunk.toString("utf8");
-      raw += text;
-      if (raw.length > MAX_SHELL_STREAM_RAW_CHARS) {
-        raw = raw.slice(-MAX_SHELL_STREAM_RAW_CHARS);
-      }
-      emitStream(false);
-    };
 
     child.stdout?.on("data", appendChunk);
     child.stderr?.on("data", appendChunk);

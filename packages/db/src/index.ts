@@ -770,8 +770,10 @@ export class BuildWardenDatabase {
       this.exec("pragma journal_mode = WAL");
       this.exec("pragma synchronous = NORMAL");
       this.exec("pragma wal_autocheckpoint = 1000");
-      // Keep sort spills and statement journals off the disk.
+      // Keep sort spills and statement journals off the disk, and size page cache + mmap modestly.
       this.exec("pragma temp_store = MEMORY");
+      this.exec("pragma cache_size = -16000");
+      this.exec("pragma mmap_size = 67108864");
       // A long reader can let the WAL grow far past the autocheckpoint size; shrink it back afterwards.
       this.exec(`pragma journal_size_limit = ${String(WAL_SIZE_LIMIT_BYTES)}`);
 
@@ -837,6 +839,11 @@ export class BuildWardenDatabase {
     if (!this.db) return;
     const database = this.db;
     try {
+      try {
+        this.exec("pragma optimize");
+      } catch {
+        /* best effort planner maintenance */
+      }
       this.checkpoint("truncate");
     } finally {
       try {
@@ -996,7 +1003,13 @@ export class BuildWardenDatabase {
 
   /** Checkpoints and truncates the WAL synchronously during process shutdown. */
   flushToDiskSync(): void {
-    if (this.db) this.checkpoint("truncate");
+    if (!this.db) return;
+    try {
+      this.exec("pragma optimize");
+    } catch {
+      /* best effort planner maintenance */
+    }
+    this.checkpoint("truncate");
   }
 
   /** Clears the database file and reinitializes with a fresh schema. Complete reset. */
@@ -1050,7 +1063,7 @@ export class BuildWardenDatabase {
         automations: this.listProjectAutomationItems(project.id, allRuns),
         insights: this.listProjectInsightSummaries(project.id),
         labThreads: this.listProjectLabThreadSummaries(project.id, allRuns),
-        loops: this.listProjectLoopListItems(project.id),
+        loops: this.listProjectLoopListItems(project.id, allRuns),
       } satisfies ProjectSnapshot;
     });
 
@@ -1434,10 +1447,14 @@ export class BuildWardenDatabase {
         when new.event_type in ${HISTORY_SEARCH_EVENT_TYPES} begin
           insert or ignore into history_index_queue (step_key) values ('${prefix}:' || new.id);
         end;
-        create trigger if not exists ${trigger}_update after update of content, title, event_type on ${table} begin
+        drop trigger if exists ${trigger}_update;
+        create trigger ${trigger}_update after update of content, title, event_type on ${table}
+        when new.event_type in ${HISTORY_SEARCH_EVENT_TYPES} or old.event_type in ${HISTORY_SEARCH_EVENT_TYPES} begin
           insert or ignore into history_index_queue (step_key) values ('${prefix}:' || new.id);
         end;
-        create trigger if not exists ${trigger}_delete after delete on ${table} begin
+        drop trigger if exists ${trigger}_delete;
+        create trigger ${trigger}_delete after delete on ${table}
+        when old.event_type in ${HISTORY_SEARCH_EVENT_TYPES} begin
           insert or ignore into history_index_queue (step_key) values ('${prefix}:' || old.id);
         end;
       `);
@@ -1875,16 +1892,31 @@ export class BuildWardenDatabase {
   }
 
   listProjectAutomationItems(projectId: string, projectRuns: RunListItem[]): ProjectAutomationListItem[] {
-    const runs = projectRuns.filter((run) => run.kind === "automation" && run.automationId);
-    return this.all<StoredProjectAutomationSummary>(
+    const automations = this.all<StoredProjectAutomationSummary>(
       `${PROJECT_AUTOMATION_SUMMARY_SELECT} where project_id = ? order by name collate nocase asc`,
       [projectId],
-    ).map((stored) => {
+    );
+    if (automations.length === 0) {
+      return [];
+    }
+
+    const runsByAutomationId = new Map<string, RunListItem[]>();
+    for (const run of projectRuns) {
+      if (run.kind !== "automation" || !run.automationId) continue;
+      const bucket = runsByAutomationId.get(run.automationId);
+      if (bucket) bucket.push(run);
+      else runsByAutomationId.set(run.automationId, [run]);
+    }
+
+    return automations.map((stored) => {
       const automation = this.hydrateProjectAutomationOptions(stored);
       return {
         automation,
-        runs: runs.filter((run) => run.automationId === automation.id),
-        workflowRuns: this.listAutomationWorkflowRuns({ automationId: automation.id, limit: AUTOMATION_WORKFLOW_RUNS_IN_LIST }),
+        runs: runsByAutomationId.get(automation.id) ?? [],
+        workflowRuns: this.listAutomationWorkflowRuns({
+          automationId: automation.id,
+          limit: AUTOMATION_WORKFLOW_RUNS_IN_LIST,
+        }),
       };
     });
   }
@@ -2795,7 +2827,7 @@ export class BuildWardenDatabase {
     return this.getProjectLoopUiReview(reviewId);
   }
 
-  listProjectLoopListItems(projectId: string): ProjectLoopListItem[] {
+  listProjectLoopListItems(projectId: string, preloadedRuns?: readonly RunListItem[]): ProjectLoopListItem[] {
     const loops = this.all<ProjectLoopListItem["loop"]>(
       `select id, project_id as projectId, name, status, base_branch as baseBranch,
        created_at as createdAt, updated_at as updatedAt from project_loops where project_id = ? order by created_at desc`,
@@ -2834,10 +2866,18 @@ export class BuildWardenDatabase {
       for (const row of reviewCounts) pendingReviewsByLoopId.set(row.loopId, Number(row.count));
     }
 
-    const runsById = new Map(
-      this.listRunsByIds(allIterations.flatMap((iteration) => (iteration.runId ? [iteration.runId] : [])), true)
-        .map((run) => [run.id, run] as const),
+    const runsById = new Map<string, RunListItem>();
+    for (const run of preloadedRuns ?? []) {
+      runsById.set(run.id, run);
+    }
+    const missingRunIds = allIterations.flatMap((iteration) =>
+      iteration.runId && !runsById.has(iteration.runId) ? [iteration.runId] : [],
     );
+    if (missingRunIds.length > 0) {
+      for (const run of this.listRunsByIds(missingRunIds, true)) {
+        runsById.set(run.id, run);
+      }
+    }
     return loops.map((loop) => {
       const iterations = iterationsByLoopId.get(loop.id) ?? [];
       const runs = iterations.flatMap((iteration) => {
@@ -3374,6 +3414,17 @@ export class BuildWardenDatabase {
       week: "date(e.created_at, 'localtime', '-6 days', 'weekday 1')",
       month: "strftime('%Y-%m', e.created_at, 'localtime')",
     }[bucketSize];
+    const conditions: string[] = [];
+    const params: unknown[] = [];
+    if (since !== null) {
+      conditions.push("e.created_at >= ?");
+      params.push(since);
+    }
+    if (exclude) {
+      conditions.push("not (e.created_at >= ? and e.created_at < ?)");
+      params.push(exclude.from, exclude.to);
+    }
+    const whereClause = conditions.length > 0 ? `where ${conditions.join(" and ")}` : "";
     return this.all<TokenUsageCostRow>(
       `select ${bucket} as bucket,
               e.project_id as projectId,
@@ -3387,11 +3438,10 @@ export class BuildWardenDatabase {
               coalesce(sum(e.reasoning_tokens), 0) as reasoningTokens
        from token_usage_events e
        left join projects p on p.id = e.project_id
-       where (? is null or e.created_at >= ?)
-         and not (? is not null and e.created_at >= ? and e.created_at < ?)
+       ${whereClause}
        group by bucket, e.project_id, e.provider_type, e.model_id
        order by bucket`,
-      [since, since, exclude?.from ?? null, exclude?.from ?? null, exclude?.to ?? null],
+      params,
     );
   }
 
@@ -3583,8 +3633,10 @@ export class BuildWardenDatabase {
   }
 
   deleteProviderAccount(providerAccountId: string): void {
-    this.run("delete from models where provider_account_id = ?", [providerAccountId]);
-    this.run("delete from provider_accounts where id = ?", [providerAccountId]);
+    this.transaction(() => {
+      this.run("delete from models where provider_account_id = ?", [providerAccountId]);
+      this.run("delete from provider_accounts where id = ?", [providerAccountId]);
+    });
   }
 
   getProviderAccount(id: string): ProviderAccountRecord {
@@ -4871,12 +4923,39 @@ export class BuildWardenDatabase {
     const row = this.first<{ count: number }>(
       `
       select
-        (select count(*) from runs where provider_account_id = ?) +
+        (select count(*) from runs where provider_account_id = ?
+          or model_id in (select id from models where provider_account_id = ?)) +
+        (select count(*) from chats where provider_account_id = ?
+          or model_id in (select id from models where provider_account_id = ?)) +
         (select count(*) from project_automations automation
           join models model on model.id = automation.model_id
+          where model.provider_account_id = ?) +
+        (select count(*) from project_insights insight
+          join models model on model.id = insight.model_id
+          where model.provider_account_id = ?) +
+        (select count(*) from project_lab_threads thread
+          where thread.implementation_model_id in (select id from models where provider_account_id = ?)
+            or thread.review_model_id in (select id from models where provider_account_id = ?)) +
+        (select count(*) from project_loops loop
+          where loop.runner_model_id in (select id from models where provider_account_id = ?)
+            or loop.review_model_id in (select id from models where provider_account_id = ?)) +
+        (select count(*) from orchestration_tasks task
+          join models model on model.id = task.model_id
           where model.provider_account_id = ?) as count
       `,
-      [providerAccountId, providerAccountId],
+      [
+        providerAccountId,
+        providerAccountId,
+        providerAccountId,
+        providerAccountId,
+        providerAccountId,
+        providerAccountId,
+        providerAccountId,
+        providerAccountId,
+        providerAccountId,
+        providerAccountId,
+        providerAccountId,
+      ],
     );
 
     return Number(row?.count ?? 0);
@@ -7140,6 +7219,10 @@ export class BuildWardenDatabase {
     this.ensureColumn("token_usage_events", "cache_read_tokens", "integer not null default 0");
     this.ensureColumn("token_usage_events", "cache_write_tokens", "integer not null default 0");
     this.ensureColumn("token_usage_events", "reasoning_tokens", "integer not null default 0");
+    this.exec(`
+      create index if not exists idx_token_usage_events_model on token_usage_events(provider_type, model_id);
+      drop index if exists idx_project_loop_iterations_loop_id;
+    `);
     this.ensureColumn("provider_session_runtime", "provider_account_id", "text");
     this.migrateRunPromptRestorePointsFromSettings();
     this.migrateProviderSessionAccounts();

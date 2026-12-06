@@ -84,7 +84,7 @@ import { createMainProcessErrorHandlers } from "./main-process-errors";
 import { loadRemoteAuthKey } from "./remote-auth-key";
 import { ElectronSecretStore } from "./secret-store";
 import { registerRunTerminalIpc } from "./run-terminal-ipc";
-import { reconcileStartupState } from "./startup-reconciliation";
+import { reconcileCriticalStartupState, reconcileDeferredStartupState } from "./startup-reconciliation";
 import type { DesktopPlatformServices } from "./desktop-platform-services";
 import { ElectronDesktopPlatformServices, isSafeExternalUrl } from "./electron-desktop-platform";
 import { isAppNavigationUrl, routeLeavingNavigation } from "./main-window-navigation";
@@ -566,11 +566,56 @@ const bootstrap = async (): Promise<void> => {
   );
   controllerRef.current = controller;
   hostBrowser.onEvent((event) => {
+    if (event.type === "frame") return;
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.webContents.send(IPC_CHANNELS.runBrowserEvent, event);
     }
   });
-  const startupReconciliation = reconcileStartupState(controller, logError)
+  // Settles shortly after the first snapshot is served, so the renderer can draw it before optional
+  // startup work (orchestration/loop reconciliation, Tailscale CLI, pull request checks) competes for CPU.
+  let markFirstSnapshotServed: () => void = () => undefined;
+  const afterFirstContent = headless ? Promise.resolve() : new Promise<void>((resolve) => {
+    const fallback = setTimeout(resolve, FIRST_CONTENT_FALLBACK_MS);
+    markFirstSnapshotServed = () => {
+      markFirstSnapshotServed = () => undefined;
+      clearTimeout(fallback);
+      setTimeout(resolve, FIRST_CONTENT_SETTLE_MS);
+    };
+  });
+  // Only critical orphan-status reconciliation blocks the first snapshot; heavier orchestration,
+  // WAL checkpoint, backfill, council, and loop recovery run after first content is served.
+  const criticalStartupReconciliation = reconcileCriticalStartupState(controller, logError);
+  let orchestrationStartupReconciliation: Promise<void> | null = null;
+  const ensureOrchestrationStartupReconciliation = (runsReconciled: boolean): Promise<void> => {
+    if (!runsReconciled) return Promise.resolve();
+    if (!orchestrationStartupReconciliation) {
+      orchestrationStartupReconciliation = Promise.resolve()
+        .then(() => controller.reconcileOrchestrationsAfterRestart())
+        .catch((error: unknown) => {
+          logError("Failed to reconcile orchestrations during startup.", { error });
+        });
+    }
+    return orchestrationStartupReconciliation;
+  };
+  const waitForOrchestrationStartupReconciliation = async (): Promise<void> => {
+    const runsReconciled = await criticalStartupReconciliation;
+    await ensureOrchestrationStartupReconciliation(runsReconciled);
+  };
+  void Promise.all([criticalStartupReconciliation, afterFirstContent])
+    .then(([runsReconciled]) =>
+      reconcileDeferredStartupState(
+        {
+          migrateProjectBaseBranches: () => controller.migrateProjectBaseBranches(),
+          reconcileOrphanedActiveSessions: () => controller.reconcileOrphanedActiveSessions(),
+          reconcileOrchestrationsAfterRestart: () => ensureOrchestrationStartupReconciliation(runsReconciled),
+          startHistorySearchBackfill: () => controller.startHistorySearchBackfill(),
+          reconcileCouncilAfterRestart: () => controller.reconcileCouncilAfterRestart(),
+          resumeActiveProjectLoops: () => controller.resumeActiveProjectLoops(),
+        },
+        logError,
+        runsReconciled,
+      ),
+    )
     .finally(() => {
       controller.startAutomationScheduler();
       if (currentLaunch.kind === "serve") {
@@ -608,6 +653,11 @@ const bootstrap = async (): Promise<void> => {
     hostEvents.publish("appSettingsChanged", undefined);
   };
 
+  const DESIGN_MENU_SETTING_KEYS = new Set<string>([
+    APP_SETTING_KEYS.designScheme,
+    APP_SETTING_KEYS.uiTheme,
+    APP_SETTING_KEYS.darkMode,
+  ]);
   const refreshAppMenu = () => {
     currentDesignScheme = parseDesignScheme(db.getSettings());
     writeCachedDesignScheme(currentDesignScheme);
@@ -619,6 +669,11 @@ const bootstrap = async (): Promise<void> => {
       onDesignSchemeChange: (schemeId) => void applySelectedDesignScheme(schemeId),
     });
     applyWindowTheme(currentDesignScheme);
+  };
+  const refreshAppMenuIfNeeded = (key: string) => {
+    if (DESIGN_MENU_SETTING_KEYS.has(key)) {
+      refreshAppMenu();
+    }
   };
   refreshAppMenu();
   designChanged.notify = () => {
@@ -642,25 +697,14 @@ const bootstrap = async (): Promise<void> => {
     }
     logError("Remote operation failed.", { method, requestId, error });
   }, db);
-  // Settles shortly after the first snapshot is served, so the renderer can draw it before optional
-  // startup work (Tailscale CLI, pull request checks) competes for the CPU. Without a window, at once.
-  let markFirstSnapshotServed: () => void = () => undefined;
-  const afterFirstContent = headless ? Promise.resolve() : new Promise<void>((resolve) => {
-    const fallback = setTimeout(resolve, FIRST_CONTENT_FALLBACK_MS);
-    markFirstSnapshotServed = () => {
-      markFirstSnapshotServed = () => undefined;
-      clearTimeout(fallback);
-      setTimeout(resolve, FIRST_CONTENT_SETTLE_MS);
-    };
-  });
   remoteOperations.register("getSnapshot", async () => {
-    await startupReconciliation;
+    await criticalStartupReconciliation;
     const snapshot = await controller.getSnapshot();
     markFirstSnapshotServed();
     return snapshot;
   }, validateNoRemoteArgs);
   remoteOperations.register("refreshSnapshot", async () => {
-    await startupReconciliation;
+    await criticalStartupReconciliation;
     const snapshot = await controller.refreshSnapshot();
     markFirstSnapshotServed();
     return snapshot;
@@ -687,11 +731,20 @@ const bootstrap = async (): Promise<void> => {
   remoteOperations.register("getRunVerification", (runId) => controller.getRunVerification(runId), validateSingleRemoteStringArg);
   remoteOperations.register("verifyRunRevision", (runId) => controller.verifyRunRevision(runId), validateSingleRemoteStringArg, "run:operate", true);
   remoteOperations.register("getCouncilRounds", (runId) => controller.getCouncilRounds(runId), validateSingleRemoteStringArg);
-  remoteOperations.register("startCouncil", (runId) => controller.startCouncil(runId), validateSingleRemoteStringArg, "run:operate", true);
-  remoteOperations.register("cancelCouncil", (roundId) => controller.cancelCouncil(roundId), validateSingleRemoteStringArg, "run:operate", true);
+  remoteOperations.register("startCouncil", async (runId) => {
+    await criticalStartupReconciliation;
+    return controller.startCouncil(runId);
+  }, validateSingleRemoteStringArg, "run:operate", true);
+  remoteOperations.register("cancelCouncil", async (roundId) => {
+    await criticalStartupReconciliation;
+    return controller.cancelCouncil(roundId);
+  }, validateSingleRemoteStringArg, "run:operate", true);
   remoteOperations.register(
     "applyCouncilFindings",
-    (roundId, groupIds) => controller.applyCouncilFindings(roundId, groupIds),
+    async (roundId, groupIds) => {
+      await criticalStartupReconciliation;
+      return controller.applyCouncilFindings(roundId, groupIds);
+    },
     (args): args is [string, string[]] => args.length === 2 && typeof args[0] === "string" && validateRemoteStringArray(args[1]),
     "run:operate",
     true,
@@ -1289,7 +1342,10 @@ const bootstrap = async (): Promise<void> => {
   );
   remoteOperations.register(
     "decideOrchestrationAdoption",
-    (input) => controller.decideOrchestrationAdoption(input),
+    async (input) => {
+      await waitForOrchestrationStartupReconciliation();
+      return controller.decideOrchestrationAdoption(input);
+    },
     validateOrchestrationAdoption,
     ["run:operate", "git:write"],
     true,
@@ -1560,7 +1616,7 @@ const bootstrap = async (): Promise<void> => {
     defineRemoteArgsValidator<"setProjectRevisionVerificationPolicy">((args) => args.length === 2 && typeof args[0] === "string" && typeof args[1] === "boolean"), "admin", true);
   remoteOperations.register("setAppSetting", async (key, value) => {
     await controller.setAppSetting(key, value);
-    refreshAppMenu();
+    refreshAppMenuIfNeeded(key);
   }, validateAppSetting, "admin", true);
   remoteOperations.register("saveNetworkProxySettings", (input) => controller.saveNetworkProxySettings(input), validateNetworkProxySettings, "admin", true);
   remoteOperations.register("saveProjectForgeAuthToken", async (projectId, token) => {
@@ -1581,7 +1637,7 @@ const bootstrap = async (): Promise<void> => {
 
   remoteOperations.register("getTerminalSettings", () => controller.getTerminalSettings(), validateNoRemoteArgs);
   remoteOperations.register("runTerminalList", async (runId) => {
-    await controller.getRunDetail(runId);
+    db.getRun(runId);
     return hostTerminal.list(runId);
   }, validateSingleRemoteStringArg, "terminal:operate");
   remoteOperations.register("runTerminalStart", async (input) => {
@@ -1923,10 +1979,19 @@ const bootstrap = async (): Promise<void> => {
   ipcMain.handle(IPC_CHANNELS.commitRun, (_, runId: string, message: string) => controller.commitRun(runId, message));
   ipcMain.handle(IPC_CHANNELS.suggestCommitMessage, (_, runId: string) => controller.suggestCommitMessage(runId));
   ipcMain.handle(IPC_CHANNELS.analyzeRunDiff, (_, runId: string, options) => controller.analyzeRunDiff(runId, options));
-  ipcMain.handle(IPC_CHANNELS.startCouncil, (_, runId: string) => controller.startCouncil(runId));
+  ipcMain.handle(IPC_CHANNELS.startCouncil, async (_, runId: string) => {
+    await criticalStartupReconciliation;
+    return controller.startCouncil(runId);
+  });
   ipcMain.handle(IPC_CHANNELS.getCouncilRounds, (_, runId: string) => controller.getCouncilRounds(runId));
-  ipcMain.handle(IPC_CHANNELS.cancelCouncil, (_, roundId: string) => controller.cancelCouncil(roundId));
-  ipcMain.handle(IPC_CHANNELS.applyCouncilFindings, (_, roundId: string, groupIds: string[]) => controller.applyCouncilFindings(roundId, groupIds));
+  ipcMain.handle(IPC_CHANNELS.cancelCouncil, async (_, roundId: string) => {
+    await criticalStartupReconciliation;
+    return controller.cancelCouncil(roundId);
+  });
+  ipcMain.handle(IPC_CHANNELS.applyCouncilFindings, async (_, roundId: string, groupIds: string[]) => {
+    await criticalStartupReconciliation;
+    return controller.applyCouncilFindings(roundId, groupIds);
+  });
   ipcMain.handle(IPC_CHANNELS.fetchProjectPrMrDiff, (_, projectId: string, input) => controller.fetchProjectPrMrDiff(projectId, input));
   ipcMain.handle(IPC_CHANNELS.analyzeProjectPrMrDiff, (_, projectId: string, input) =>
     controller.analyzeProjectPrMrDiff(projectId, input),
@@ -2105,7 +2170,7 @@ const bootstrap = async (): Promise<void> => {
     controller.getAppSettings(Array.isArray(keys) ? keys.filter((key): key is string => typeof key === "string") : []));
   ipcMain.handle(IPC_CHANNELS.setAppSetting, async (_, key: string, value: string) => {
     await controller.setAppSetting(key, value);
-    refreshAppMenu();
+    refreshAppMenuIfNeeded(key);
     if (key === APP_SETTING_KEYS.remoteAccessEnabled || key === APP_SETTING_KEYS.remoteAccessTailscaleEnabled || key === APP_SETTING_KEYS.remoteAccessExposure) {
       await syncRemoteAccessServer();
     }
@@ -2169,8 +2234,10 @@ const bootstrap = async (): Promise<void> => {
     controller.sendOrchestrationTaskMessage(input));
   ipcMain.handle(IPC_CHANNELS.retryOrchestrationTask, (_, taskId: string) =>
     controller.retryOrchestrationTask(taskId));
-  ipcMain.handle(IPC_CHANNELS.decideOrchestrationAdoption, (_, input) =>
-    controller.decideOrchestrationAdoption(input));
+  ipcMain.handle(IPC_CHANNELS.decideOrchestrationAdoption, async (_, input) => {
+    await waitForOrchestrationStartupReconciliation();
+    return controller.decideOrchestrationAdoption(input);
+  });
   ipcMain.handle(IPC_CHANNELS.refreshOrchestrationTeam, (_, coordinatorRunId: string) =>
     controller.refreshOrchestrationTeam(coordinatorRunId));
   ipcMain.handle(IPC_CHANNELS.addRunNote, (_, runId: string, input) => controller.addRunNote(runId, input));
@@ -2386,40 +2453,57 @@ const bootstrap = async (): Promise<void> => {
     event.preventDefault();
     if (appShutdownStarted) return;
     appShutdownStarted = true;
-    const agentShutdown = controller.stopAgentWorkers();
+
+    const runShutdownStep = async (label: string, step: () => Promise<unknown> | void, timeoutMs = 5_000) => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        await Promise.race([
+          Promise.resolve().then(step),
+          new Promise<void>((_, reject) => {
+            timer = setTimeout(() => reject(new Error(`${label} timed out after ${timeoutMs}ms.`)), timeoutMs);
+            timer.unref?.();
+          }),
+        ]);
+      } catch (error) {
+        logWarn(`${label} did not finish cleanly during shutdown.`, { error });
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+    };
 
     void (async () => {
-      await remoteAccessSync.catch((error) => {
-        logWarn("Remote access synchronization did not finish cleanly during shutdown.", { error });
-      });
-      await controlServer?.stop();
-      controller.stopProviderCliUpdateChecks();
-      await controller.stopRunForgeDiscovery();
-      await controller.stopRevisionVerifications();
-      await agentShutdown;
-      await disposeWorktreeDiffWorker();
-      if (remoteAccessServer) {
-        try {
-          await remoteAccessServer.stop();
-          remoteAccessServer = null;
-        } catch (error) {
-          logWarn("Remote access server did not stop cleanly.", { error });
-        }
-      }
-      hostTerminal.disposeAll();
-      hostBrowser.disposeAll();
-      activeHostBrowser = null;
-      for (const state of projectForgeMonitorStates.values()) {
-        clearInterval(state.timer);
-      }
-      projectForgeMonitorStates.clear();
       try {
-        db.flushToDiskSync();
-      } catch (error) {
-        logError("Failed to flush database during shutdown.", { error });
+        const agentShutdown = Promise.resolve().then(() => controller.stopAgentWorkers());
+        await runShutdownStep("Remote access synchronization", () => remoteAccessSync);
+        await runShutdownStep("Terminal control server", () => controlServer?.stop());
+        await runShutdownStep("Provider CLI update checks", () => controller.stopProviderCliUpdateChecks());
+        await runShutdownStep("Run forge discovery", () => controller.stopRunForgeDiscovery());
+        await runShutdownStep("Revision verifications", () => controller.stopRevisionVerifications());
+        await runShutdownStep("Agent workers", () => agentShutdown, 20_000);
+        await runShutdownStep("Worktree diff worker", () => disposeWorktreeDiffWorker());
+        if (remoteAccessServer) {
+          const serverToStop = remoteAccessServer;
+          remoteAccessServer = null;
+          await runShutdownStep("Remote access server", () => serverToStop.stop());
+        }
+        await runShutdownStep("Host terminals", () => hostTerminal.disposeAll());
+        await runShutdownStep("Host browser views", () => {
+          hostBrowser.disposeAll();
+          activeHostBrowser = null;
+        });
+        for (const state of projectForgeMonitorStates.values()) {
+          clearInterval(state.timer);
+        }
+        projectForgeMonitorStates.clear();
+        try {
+          db.flushToDiskSync();
+        } catch (error) {
+          logError("Failed to flush database during shutdown.", { error });
+        }
+      } finally {
+        appShutdownComplete = true;
+        app.quit();
       }
-      appShutdownComplete = true;
-      app.quit();
     })();
   });
 

@@ -348,6 +348,7 @@ export const CORE_SCHEMA_SQL = `
         record_json text not null
       );
       create index if not exists idx_automation_workflow_runs_automation on automation_workflow_runs(automation_id, created_at);
+      create index if not exists idx_automation_workflow_runs_automation_desc on automation_workflow_runs(automation_id, created_at desc, id desc);
       create index if not exists idx_automation_workflow_runs_status on automation_workflow_runs(status);
 
       create table if not exists project_insights (
@@ -472,7 +473,6 @@ export const CORE_SCHEMA_SQL = `
       create index if not exists idx_project_loops_project_id on project_loops(project_id);
       create index if not exists idx_project_loops_runner_model_id on project_loops(runner_model_id);
       create index if not exists idx_project_loops_review_model_id on project_loops(review_model_id);
-      create index if not exists idx_project_loop_iterations_loop_id on project_loop_iterations(loop_id, iteration_index);
       create unique index if not exists idx_project_loop_iterations_loop_index_unique on project_loop_iterations(loop_id, iteration_index);
       create index if not exists idx_project_loop_events_loop_id on project_loop_events(loop_id, created_at);
       create index if not exists idx_project_loop_ui_reviews_loop_id on project_loop_ui_reviews(loop_id, created_at);
@@ -487,10 +487,15 @@ export const CORE_SCHEMA_SQL = `
       create index if not exists idx_runs_status on runs(status);
       create index if not exists idx_runs_parent_run_id on runs(parent_run_id);
       create index if not exists idx_runs_root_run_id on runs(root_run_id);
+      create index if not exists idx_run_steps_run_id on run_steps(run_id);
       create index if not exists idx_run_steps_run_created_at on run_steps(run_id, created_at);
+      create index if not exists idx_run_rewind_archives_run_id on run_rewind_archives(run_id);
       create index if not exists idx_run_notes_run_status_updated on run_notes(run_id, status, updated_at desc);
       create index if not exists idx_queued_follow_ups_owner on queued_follow_ups(owner_kind, owner_id, position);
+      create index if not exists idx_chat_steps_chat_id on chat_steps(chat_id);
       create index if not exists idx_chat_steps_chat_created_at on chat_steps(chat_id, created_at);
+      create index if not exists idx_bookmark_steps_bookmark_created on bookmark_steps(bookmark_id, created_at);
+      create index if not exists idx_chat_bookmark_steps_bookmark_created on chat_bookmark_steps(chat_bookmark_id, created_at);
       create index if not exists idx_chats_model_id on chats(model_id);
       create index if not exists idx_project_tasks_project_updated on project_tasks(project_id, updated_at desc);
       create index if not exists idx_project_insights_model_id on project_insights(model_id);

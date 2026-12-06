@@ -188,7 +188,26 @@ export const RunChatPanel = ({ runId, projectId, defaultModelId, modelOptions, k
     [visibleSteps],
   );
 
+  const hasTranscript = visibleSteps.length > 0 || isChatActive;
+  const pinnedToBottomRef = useRef(true);
+
   useEffect(() => {
+    pinnedToBottomRef.current = true;
+  }, [runId]);
+
+  useEffect(() => {
+    const container = transcriptRef.current;
+    if (!container) return;
+    const handleScroll = () => {
+      const distanceFromBottom = container.scrollHeight - container.scrollTop - container.clientHeight;
+      pinnedToBottomRef.current = distanceFromBottom <= 72;
+    };
+    container.addEventListener("scroll", handleScroll, { passive: true });
+    return () => container.removeEventListener("scroll", handleScroll);
+  }, [runId, hasTranscript]);
+
+  useEffect(() => {
+    if (!pinnedToBottomRef.current) return;
     transcriptEndRef.current?.scrollIntoView({ block: "end" });
   }, [transcriptScrollKey, isChatActive]);
 
@@ -221,6 +240,7 @@ export const RunChatPanel = ({ runId, projectId, defaultModelId, modelOptions, k
         draft.clearSubmitted(draft);
         return;
       }
+      pinnedToBottomRef.current = true;
       const chat = await buildwarden.createRunChat(runId, {
         prompt: trimmed,
         modelId: selectedModelId,

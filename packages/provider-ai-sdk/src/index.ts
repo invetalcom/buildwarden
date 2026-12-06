@@ -358,6 +358,7 @@ const withProviderRetry = async <T>(
   signal: AbortSignal,
   onChunk: (chunk: HarnessRunChunk) => void,
   operation: () => Promise<T> | T,
+  canRetry: () => boolean = () => true,
 ): Promise<T> =>
   pRetry(
     async () => {
@@ -367,7 +368,7 @@ const withProviderRetry = async <T>(
       try {
         return await operation();
       } catch (error) {
-        if (signal.aborted || !shouldRetryProviderRequest(error)) {
+        if (signal.aborted || !canRetry() || !shouldRetryProviderRequest(error)) {
           throw new AbortError(extractProviderErrorText(error) || "Aborted");
         }
         throw error;
@@ -1601,6 +1602,7 @@ class AiSdkRunStreamState {
   private streamedText = "";
   private activeOutputText = "";
   private emittedAssistantOutput = false;
+  private emittedOutputRevision = 0;
   private activeReasoningStreamId: string | null = null;
   private activeReasoningText = "";
   private completedReasoningTranscript = "";
@@ -1618,6 +1620,10 @@ class AiSdkRunStreamState {
 
   get outputText(): string {
     return this.streamedText;
+  }
+
+  get outputRevision(): number {
+    return this.emittedOutputRevision;
   }
 
   /** The agent's last message, which is the turn's answer. `outputText` runs all messages together. */
@@ -1878,6 +1884,7 @@ class AiSdkRunStreamState {
   private emitOutput(value: string, streamId = this.streamOutId): void {
     // A message of only whitespace is no answer, so it must not replace the last one.
     if (value.trim()) this.lastOutput = { streamId, value };
+    this.emittedOutputRevision += 1;
     this.onChunk({
       type: "message",
       title: "Agent output",
@@ -1887,6 +1894,7 @@ class AiSdkRunStreamState {
   }
 
   private emitReasoning(): void {
+    this.emittedOutputRevision += 1;
     this.onChunk({
       type: "message",
       title: "Reasoning",
@@ -1940,12 +1948,22 @@ export const buildAiSdkStartingMessages = (
   return messages;
 };
 
+/** Tools whose execution has no external side effects and can safely be replayed if a step fails before checkpointing. */
+const READ_ONLY_RETRYABLE_TOOL_NAMES = new Set([
+  "read_file",
+  "list_files",
+  "search_repo",
+  "update_plan",
+  "buildwarden_load_skill",
+  "buildwarden_read_skill_resource",
+]);
+
 const createAiSdkRunTools = (
   input: RunExecutionRequest,
   toolContext: HarnessToolContext,
   isChat: boolean,
   onChunk: (chunk: HarnessRunChunk) => void,
-  mutationState: { successfulCalls: number },
+  mutationState: { successfulCalls: number; sideEffectCalls: number },
 ): ToolSet => {
   const runTools: ToolSet = Object.fromEntries(
     toolContext.tools.map((runTool) => [
@@ -1963,6 +1981,9 @@ const createAiSdkRunTools = (
             metadata: { toolName: runTool.name, arguments: parsedArgs, callId },
           });
 
+          if (!READ_ONLY_RETRYABLE_TOOL_NAMES.has(runTool.name)) {
+            mutationState.sideEffectCalls += 1;
+          }
           const result = await toolContext.executeTool({ id: callId, name: runTool.name, arguments: parsedArgs });
           if (
             result.ok &&
@@ -2099,7 +2120,7 @@ export class AiSdkHarnessAdapter implements HarnessAdapter {
     let accumulatedUsage: RunTokenUsage = { inputTokens: 0, outputTokens: 0 };
     let completedToolRounds = 0;
 
-    const mutationState = { successfulCalls: 0 };
+    const mutationState = { successfulCalls: 0, sideEffectCalls: 0 };
     const runTools = createAiSdkRunTools(input, toolContext, isChat, onChunk, mutationState);
     // A chat offers skills and the app's theme tools; its questions go through request_user_input below.
     const chatSkillTools = Object.fromEntries(Object.entries(runTools).filter(([name]) => name === "buildwarden_load_skill" || name === "buildwarden_read_skill_resource" || isThemeToolName(name)));
@@ -2111,6 +2132,7 @@ export class AiSdkHarnessAdapter implements HarnessAdapter {
         inputSchema: jsonSchema<{ questions: RunUserInputRequest["questions"] }>(USER_INPUT_TOOL_SCHEMA),
         execute: async ({ questions }) => {
           signal.throwIfAborted();
+          mutationState.sideEffectCalls += 1;
           return { answers: await requestInput({ questions: parseUserInputQuestions(questions), title: "Question" }) };
         },
       });
@@ -2121,102 +2143,119 @@ export class AiSdkHarnessAdapter implements HarnessAdapter {
     const streamOutId = crypto.randomUUID();
     const streamState = new AiSdkRunStreamState(onChunk, streamOutId);
 
-    const { instructions: promptInstructions, messages: promptMessages } = splitSystemMessagesIntoInstructions(
-      startingMessages as Array<Record<string, unknown>>,
-    );
-    const requestInstructions = promptInstructions
-      ? buildInstructionsForFamily(providerFamily, promptInstructions)
-      : undefined;
     let maxSteps: number = MODE_POLICIES[input.mode].maxToolRounds;
     if (isChat) maxSteps = Object.keys(tools).length > 0 ? 6 : 1;
-    const result = await withProviderRetry(isChat ? "chat request" : "agent run", signal, onChunk, () =>
-      streamText({
-        model,
-        ...(requestInstructions ? { instructions: requestInstructions as never } : {}),
-        messages: promptMessages as never,
-        ...(Object.keys(tools).length > 0 ? { tools } : {}),
-        ...(providerOptions ? { providerOptions: providerOptions as never } : {}),
-        stopWhen: stepCountIs(maxSteps),
-        abortSignal: signal,
-        prepareStep: ({ messages: stepMessages }) => {
-          const currentMessages = stepMessages as unknown as Array<Record<string, unknown>>;
-          const pruneResult = pruneOldToolOutputs(currentMessages);
-          if (pruneResult.prunedToolOutputs > 0) {
+    let attemptOutputRevision = 0;
+    let attemptSideEffectSnapshot = 0;
+    const result = await withProviderRetry(
+      isChat ? "chat request" : "agent run",
+      signal,
+      onChunk,
+      async () => {
+        attemptOutputRevision = streamState.outputRevision;
+        attemptSideEffectSnapshot = mutationState.sideEffectCalls;
+        const { instructions: attemptInstructions, messages: attemptMessages } = splitSystemMessagesIntoInstructions(
+          persistedMessages as Array<Record<string, unknown>>,
+        );
+        const requestInstructions = attemptInstructions
+          ? buildInstructionsForFamily(providerFamily, attemptInstructions)
+          : undefined;
+        const remainingSteps = Math.max(1, maxSteps - completedToolRounds);
+        const streamResult = streamText({
+          model,
+          ...(requestInstructions ? { instructions: requestInstructions as never } : {}),
+          messages: attemptMessages as never,
+          ...(Object.keys(tools).length > 0 ? { tools } : {}),
+          ...(providerOptions ? { providerOptions: providerOptions as never } : {}),
+          maxRetries: 2,
+          stopWhen: stepCountIs(remainingSteps),
+          abortSignal: signal,
+          prepareStep: ({ messages: stepMessages }) => {
+            const currentMessages = stepMessages as unknown as Array<Record<string, unknown>>;
+            const pruneResult = pruneOldToolOutputs(currentMessages);
+            if (pruneResult.prunedToolOutputs > 0) {
+              onChunk({
+                type: "status",
+                value: `Compacted ${String(pruneResult.prunedToolOutputs)} old tool output${
+                  pruneResult.prunedToolOutputs === 1 ? "" : "s"
+                } (~${String(Math.round(pruneResult.prunedChars / APPROX_CHARS_PER_TOKEN))} tokens) to conserve context.`,
+                metadata: { silent: true },
+              });
+            }
+            const nextMessages =
+              providerFamily === "anthropic" ? applyAnthropicCacheBreakpoints(pruneResult.messages) : pruneResult.messages;
+            if (nextMessages === currentMessages) {
+              return undefined;
+            }
+            return { messages: nextMessages as never };
+          },
+          onStepEnd: async (stepResult) => {
+            accumulatedUsage = addUsage(accumulatedUsage, normalizeAiSdkTokenUsage(stepResult.usage, input.modelConfig));
+
+            streamState.emitStepReasoning(stepResult.reasoningText);
+            streamState.emitStepText(stepResult.text);
+
+            const responseMessages = ((stepResult.response as { messages?: Array<Record<string, unknown>> })?.messages ?? []).map((message) => ({
+              ...message,
+            }));
+            if (responseMessages.length > 0) {
+              persistedMessages.push(...responseMessages);
+            }
+
+            latestResponseId = String((stepResult.response as { id?: string }).id ?? latestResponseId ?? "");
+            // Routers such as OpenRouter answer with the model that served the step.
+            const servedModel = (stepResult.response as { modelId?: string } | undefined)?.modelId?.trim();
+            if (servedModel && servedModel !== reportedServedModel) {
+              reportedServedModel = servedModel;
+              onChunk(buildExecutedModelChunk(servedModel));
+            }
+
+            if (!isChat && stepResult.toolCalls.length > 0) {
+              completedToolRounds += 1;
+              attemptOutputRevision = streamState.outputRevision;
+              attemptSideEffectSnapshot = mutationState.sideEffectCalls;
+              onChunk({
+                type: "status",
+                title: "Checkpoint updated",
+                value: `Completed tool round with ${stepResult.toolCalls.length} tool call${stepResult.toolCalls.length === 1 ? "" : "s"}.`,
+                metadata: {
+                  silent: true,
+                  checkpoint: true,
+                  resumeCheckpoint: {
+                    messages: persistedMessages,
+                    round: stepResult.stepNumber + 1,
+                    memo: `Completed tool round with ${stepResult.toolCalls.length} tool call${stepResult.toolCalls.length === 1 ? "" : "s"}.`,
+                  },
+                },
+              });
+            }
+
+            for (const part of stepResult.content as Array<Record<string, unknown>>) {
+              streamState.collectContainerFileReferences(part);
+              streamState.collectUrlSource(part);
+            }
+
+            for (const file of stepResult.files) {
+              streamState.rememberGeneratedFile(file);
+            }
+
             onChunk({
               type: "status",
-              value: `Compacted ${String(pruneResult.prunedToolOutputs)} old tool output${
-                pruneResult.prunedToolOutputs === 1 ? "" : "s"
-              } (~${String(Math.round(pruneResult.prunedChars / APPROX_CHARS_PER_TOKEN))} tokens) to conserve context.`,
-              metadata: { silent: true },
-            });
-          }
-          const nextMessages =
-            providerFamily === "anthropic" ? applyAnthropicCacheBreakpoints(pruneResult.messages) : pruneResult.messages;
-          if (nextMessages === currentMessages) {
-            return undefined;
-          }
-          return { messages: nextMessages as never };
-        },
-        onStepEnd: async (stepResult) => {
-          accumulatedUsage = addUsage(accumulatedUsage, normalizeAiSdkTokenUsage(stepResult.usage, input.modelConfig));
-
-          streamState.emitStepReasoning(stepResult.reasoningText);
-          streamState.emitStepText(stepResult.text);
-
-          const responseMessages = ((stepResult.response as { messages?: Array<Record<string, unknown>> })?.messages ?? []).map((message) => ({
-            ...message,
-          }));
-          if (responseMessages.length > 0) {
-            persistedMessages.push(...responseMessages);
-          }
-
-          latestResponseId = String((stepResult.response as { id?: string }).id ?? latestResponseId ?? "");
-          // Routers such as OpenRouter answer with the model that served the step.
-          const servedModel = (stepResult.response as { modelId?: string } | undefined)?.modelId?.trim();
-          if (servedModel && servedModel !== reportedServedModel) {
-            reportedServedModel = servedModel;
-            onChunk(buildExecutedModelChunk(servedModel));
-          }
-
-          if (!isChat && stepResult.toolCalls.length > 0) {
-            completedToolRounds += 1;
-            onChunk({
-              type: "status",
-              title: "Checkpoint updated",
-              value: `Completed tool round with ${stepResult.toolCalls.length} tool call${stepResult.toolCalls.length === 1 ? "" : "s"}.`,
+              value: "Usage updated.",
               metadata: {
                 silent: true,
-                checkpoint: true,
-                resumeCheckpoint: {
-                  messages: persistedMessages,
-                  round: stepResult.stepNumber + 1,
-                  memo: `Completed tool round with ${stepResult.toolCalls.length} tool call${stepResult.toolCalls.length === 1 ? "" : "s"}.`,
-                },
+                usageTotals: accumulatedUsage,
               },
             });
-          }
-
-          for (const part of stepResult.content as Array<Record<string, unknown>>) {
-            streamState.collectContainerFileReferences(part);
-            streamState.collectUrlSource(part);
-          }
-
-          for (const file of stepResult.files) {
-            streamState.rememberGeneratedFile(file);
-          }
-
-          onChunk({
-            type: "status",
-            value: "Usage updated.",
-            metadata: {
-              silent: true,
-              usageTotals: accumulatedUsage,
-            },
-          });
-        },
-      }),
+          },
+        });
+        await streamState.process(streamResult.stream as AsyncIterable<Record<string, unknown>>);
+        return streamResult;
+      },
+      () =>
+        streamState.outputRevision === attemptOutputRevision &&
+        mutationState.sideEffectCalls === attemptSideEffectSnapshot,
     );
-    await streamState.process(result.stream as AsyncIterable<Record<string, unknown>>);
 
     if (openAiChatTools) {
       let index = streamState.attachments.length + 1;

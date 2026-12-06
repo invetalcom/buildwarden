@@ -103,6 +103,7 @@ interface ProjectPageProps {
   onOpenLoopRun: (runId: string) => void;
   onLoopsChanged: () => void | Promise<void>;
   onBranchesChanged: () => void | Promise<void>;
+  onForgeTokenChanged?: () => void;
   onDeleteProject: () => void | Promise<void>;
   onOpenProjectSettings: () => void | Promise<void>;
   reviewRequestTarget?: { url: string; requestId: number } | null;
@@ -211,7 +212,9 @@ export const ProjectPage = ({
   loopAvailability,
   onOpenLoopRun,
   onLoopsChanged,
-  onBranchesChanged, onDeleteProject,
+  onBranchesChanged,
+  onForgeTokenChanged,
+  onDeleteProject,
   onOpenProjectSettings,
   reviewRequestTarget = null,
   chats = NO_CHATS,
@@ -420,6 +423,7 @@ export const ProjectPage = ({
           onMaxRunTokensChange={onMaxRunTokensChange}
           onMcpServersChange={onMcpServersChange}
           onActiveIntegratedSkillIdsChange={onActiveIntegratedSkillIdsChange}
+          onForgeTokenChanged={onForgeTokenChanged}
           onDeleteProject={onDeleteProject}
         />
       ) : null}

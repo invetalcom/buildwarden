@@ -84,10 +84,25 @@ export class HostTerminalService implements HostTerminal {
   private readonly dataListeners = new Set<(event: HostTerminalDataEvent) => void>();
   private readonly exitListeners = new Set<(event: HostTerminalExitEvent) => void>();
 
-  constructor(private readonly ptySpawn: PtySpawn | null = loadPtySpawn(), private readonly readDefaultShell: () => TerminalShell = () => "auto") {}
+  private ptySpawn: PtySpawn | null | undefined;
+
+  constructor(
+    ptySpawn?: PtySpawn | null,
+    private readonly readDefaultShell: () => TerminalShell = () => "auto",
+  ) {
+    this.ptySpawn = ptySpawn;
+  }
+
+  private resolvePtySpawn(): PtySpawn | null {
+    if (this.ptySpawn === undefined) {
+      this.ptySpawn = loadPtySpawn();
+    }
+    return this.ptySpawn;
+  }
 
   start(input: RunTerminalStartInput): RunTerminalStartResult {
-    if (!this.ptySpawn) {
+    const ptySpawn = this.resolvePtySpawn();
+    if (!ptySpawn) {
       return {
         ok: false,
         error:
@@ -122,7 +137,7 @@ export class HostTerminalService implements HostTerminal {
     let shellFile = "";
     for (const { file, args } of candidates) {
       try {
-        proc = this.ptySpawn(file, args, {
+        proc = ptySpawn(file, args, {
           name: "xterm-256color", cols: 80, rows: 24, cwd,
           env: process.env as Record<string, string>, encoding: "utf8",
           ...(process.platform === "win32" ? { useConpty: true } : {}),

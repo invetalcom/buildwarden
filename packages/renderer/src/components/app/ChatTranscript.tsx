@@ -1,4 +1,4 @@
-import { forwardRef, useCallback, useMemo, useRef, useState, type Ref } from "react";
+import { forwardRef, memo, useCallback, useMemo, useRef, useState, type Ref } from "react";
 import { ResponseCitationContext } from "../../lib/response-citation-context";
 import { revealRenderedResponse, type ResponseCitation } from "../../lib/response-citation";
 import {
@@ -56,7 +56,7 @@ export const collapseChatSubagentEntries = (entries: ChatTranscriptEntry[]): Cha
   return out;
 };
 
-export const ChatTranscript = forwardRef<
+export const ChatTranscript = memo(forwardRef<
   HTMLDivElement,
   {
     items: ChatTranscriptItem[];
@@ -153,6 +153,6 @@ export const ChatTranscript = forwardRef<
       </ResponseCitationContext.Provider>
     );
   },
-);
+));
 
 ChatTranscript.displayName = "ChatTranscript";

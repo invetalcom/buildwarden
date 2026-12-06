@@ -229,6 +229,7 @@ export type ClaudeCodeSlashCommand = {
 export type ClaudeCodeProcessLaunch = {
   command: string;
   args: string[];
+  windowsVerbatimArguments?: boolean;
 };
 
 const asString = (value: unknown): string | undefined => (typeof value === "string" ? value : undefined);
@@ -321,19 +322,33 @@ const resolveClaudeCodeConfig = (config: Record<string, unknown> | undefined): C
 
 type LaunchArgParserState = { current: string; quote: '"' | "'" | null; escaping: boolean };
 
-const consumeLaunchArgChar = (state: LaunchArgParserState, char: string, args: string[]): void => {
+const consumeLaunchArgChar = (
+  state: LaunchArgParserState,
+  char: string,
+  next: string | undefined,
+  args: string[],
+): void => {
   if (state.escaping) {
     state.current += char;
     state.escaping = false;
     return;
   }
-  if (char === "\\") {
-    state.escaping = true;
+  if (state.quote === "'") {
+    if (char === "'") state.quote = null;
+    else state.current += char;
     return;
   }
-  if (state.quote) {
-    if (char === state.quote) state.quote = null;
+  if (state.quote === '"') {
+    if (char === "\\" && next === '"') {
+      state.escaping = true;
+      return;
+    }
+    if (char === '"') state.quote = null;
     else state.current += char;
+    return;
+  }
+  if (char === "\\" && (next === '"' || next === "'" || (process.platform !== "win32" && next !== undefined && (next === "\\" || /\s/.test(next))))) {
+    state.escaping = true;
     return;
   }
   if (char === '"' || char === "'") {
@@ -348,13 +363,14 @@ const consumeLaunchArgChar = (state: LaunchArgParserState, char: string, args: s
   state.current += char;
 };
 
-const splitLaunchArgs = (value: string): string[] => {
+export const splitLaunchArgs = (value: string): string[] => {
   const args: string[] = [];
   const state: LaunchArgParserState = { current: "", quote: null, escaping: false };
 
-  for (const char of value) {
-    consumeLaunchArgChar(state, char, args);
+  for (let index = 0; index < value.length; index += 1) {
+    consumeLaunchArgChar(state, value[index]!, value[index + 1], args);
   }
+  if (state.escaping) state.current += "\\";
   if (state.current) args.push(state.current);
   return args;
 };
@@ -448,9 +464,13 @@ export const resolveClaudeCodeProcessLaunch = (binaryPath: string, args: string[
   const isCommandShim = /\.(?:cmd|bat)$/i.test(binaryPath);
   if (!hasPathSeparator || isCommandShim) {
     const command = hasPathSeparator ? quoteWindowsShellArg(binaryPath) : binaryPath;
+    const commandLine = [command, ...args.map(quoteWindowsShellArg)].join(" ");
     return {
       command: process.env.ComSpec || "cmd.exe",
-      args: ["/d", "/s", "/c", [command, ...args.map(quoteWindowsShellArg)].join(" ")],
+      // cmd /s /c strips the first and last quote from the command string when both are present,
+      // so wrap the full command line in outer quotes to preserve quotes on spaced paths and args.
+      args: ["/d", "/s", "/c", `"${commandLine}"`],
+      windowsVerbatimArguments: true,
     };
   }
 
@@ -513,10 +533,11 @@ export const getClaudeCodeAvailableModelsForVersion = (version: string | null): 
     };
   });
 
-const readClaudeVersionOutput = (command: string, args: string[], timeoutMs: number): Promise<string> =>
+const readClaudeVersionOutput = (launch: ClaudeCodeProcessLaunch, timeoutMs: number): Promise<string> =>
   new Promise((resolve, reject) => {
-    const child = spawn(command, args, {
+    const child = spawn(launch.command, launch.args, {
       windowsHide: true,
+      ...(launch.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
     });
     let stdout = "";
     let stderr = "";
@@ -635,7 +656,7 @@ export const listAvailableModelsWithClaudeCode = async (
   }
   const { binaryPath } = resolveClaudeCodeConfig(config);
   const launch = resolveClaudeCodeProcessLaunch(binaryPath, ["--version"]);
-  const version = parseClaudeCodeVersion(await readClaudeVersionOutput(launch.command, launch.args, 4_000));
+  const version = parseClaudeCodeVersion(await readClaudeVersionOutput(launch, 4_000));
   return getClaudeCodeAvailableModelsForVersion(version);
 };
 
@@ -756,7 +777,14 @@ export async function readClaudeSubscription(input: {
           spawnClaudeCodeProcess: (options: Parameters<NonNullable<ClaudeAgentOptions["spawnClaudeCodeProcess"]>>[0]) => {
             const args = options.args[0] === binaryPath ? options.args.slice(1) : options.args;
             const launch = resolveClaudeCodeProcessLaunch(binaryPath, args);
-            return spawn(launch.command, launch.args, { cwd: options.cwd, env: options.env, signal: options.signal, stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
+            return spawn(launch.command, launch.args, {
+              cwd: options.cwd,
+              env: options.env,
+              signal: options.signal,
+              stdio: ["pipe", "pipe", "pipe"],
+              windowsHide: true,
+              ...(launch.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
+            });
           },
         } : {}),
         settingSources: ["user"], settings: { disableAllHooks: true }, tools: [], allowedTools: [], mcpServers: {},
@@ -768,7 +796,7 @@ export async function readClaudeSubscription(input: {
     const init = await q.initializationResult();
     const usage = await q.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true });
     const launch = resolveClaudeCodeProcessLaunch(binaryPath, ["--version"]);
-    const version = await readClaudeVersionOutput(launch.command, launch.args, 4_000).then(parseClaudeCodeVersion).catch(() => null);
+    const version = await readClaudeVersionOutput(launch, 4_000).then(parseClaudeCodeVersion).catch(() => null);
     return { account: init.account, usage, version };
   } finally {
     clearTimeout(timeout);
@@ -3023,6 +3051,7 @@ export function assertClaudeCodeAvailable(config: Record<string, unknown> | unde
     timeout: 4_000,
     encoding: "utf8",
     windowsHide: true,
+    ...(launch.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
   });
   if (result.error) {
     throw new Error(`Could not start Claude Code (${result.error.message}).`);
@@ -3203,7 +3232,7 @@ export async function generateUtilityTextWithClaudeCode(
         persistSession: false,
         tools: [],
         mcpServers: {},
-        strictMcpConfig: true,
+        ...(hasClaudeManagedMcpConfig() ? {} : { strictMcpConfig: true }),
         permissionMode: "dontAsk",
         canUseTool: async () => ({ behavior: "deny", message: "Text generation uses only the supplied context." }),
         maxTurns: 3,

@@ -18,7 +18,10 @@ export interface ComputePrMrDiffResult {
   headRef: string;
 }
 
-const normalizeWebBaseForCompare = (value: string) => value.trim().replace(/\/$/, "").toLowerCase();
+const PR_MR_GIT_TIMEOUT_MS = 60_000;
+
+const normalizeWebBaseForCompare = (value: string) =>
+  value.trim().replace(/^https?:\/\//i, "").replace(/\/$/, "").toLowerCase();
 
 /** Parses a GitHub PR or GitLab MR URL from the browser. */
 export function parsePrMrBrowserUrl(urlString: string): ParsedPrMrLink | null {
@@ -157,14 +160,17 @@ const fetchRequestHead = async (git: SimpleGit, parsed: ParsedPrMrUrl, headRef: 
  */
 export async function computePrMrDiffViaFetch(
   repoPath: string,
-  options: { prMrUrl: string; baseBranch?: string },
+  options: { prMrUrl: string; baseBranch?: string; timeoutMs?: number },
 ): Promise<ComputePrMrDiffResult> {
   const parsed = parsePrMrBrowserUrl(options.prMrUrl);
   if (!parsed) {
     throw new Error("Could not parse a GitHub pull request or GitLab merge request URL.");
   }
 
-  const git = simpleGit(repoPath);
+  const git = simpleGit({
+    baseDir: repoPath,
+    timeout: { block: options.timeoutMs ?? PR_MR_GIT_TIMEOUT_MS },
+  });
   await validatePrMrOrigin(git, parsed);
   const headRef = `refs/buildwarden/pr-mr-${parsed.provider}-${parsed.number}`;
   let baseRef = "";

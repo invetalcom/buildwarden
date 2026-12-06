@@ -43,6 +43,7 @@ type HostBrowserSession = {
   frameCapturePending: boolean;
   lastFrameHash: string;
   lastFrameAt: number;
+  unchangedFrameCount: number;
   frameSequence: number;
   owner: "unclaimed" | "agent" | "human";
   controlGeneration: number;
@@ -109,6 +110,7 @@ const viewportBounds = (viewport: RunBrowserViewport): Rectangle => ({
 
 export class HostBrowserService {
   private readonly sessions = new Map<string, HostBrowserSession>();
+  private readonly downloadGuardedSessions = new WeakSet<object>();
   private readonly sessionCreations = new Map<string, Promise<HostBrowserSession>>();
   private readonly pendingRemoteSubscribers = new Map<string, number>();
   private readonly listeners = new Set<(event: RunBrowserEvent) => void>();
@@ -326,6 +328,7 @@ export class HostBrowserService {
       frameCapturePending: false,
       lastFrameHash: "",
       lastFrameAt: 0,
+      unchangedFrameCount: 0,
       frameSequence: 0,
       owner: "unclaimed",
       controlGeneration: 0,
@@ -527,7 +530,10 @@ export class HostBrowserService {
     });
     contents.session.setPermissionCheckHandler(() => false);
     contents.session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
-    contents.session.on("will-download", (_event, item) => item.cancel());
+    if (!this.downloadGuardedSessions.has(contents.session)) {
+      this.downloadGuardedSessions.add(contents.session);
+      contents.session.on("will-download", (_event, item) => item.cancel());
+    }
     contents.setWindowOpenHandler(({ url }) => {
       try {
         const normalized = normalizeRunBrowserUrl(url);
@@ -656,13 +662,23 @@ export class HostBrowserService {
 
   private requestRemoteFrame(session: HostBrowserSession, immediate = false): void {
     if (session.remoteSubscribers <= 0 || session.view.webContents.isDestroyed()) return;
+    if (immediate) {
+      session.unchangedFrameCount = 0;
+    }
     if (session.frameCaptureInFlight) {
       session.frameCapturePending ||= immediate;
       return;
     }
     if (session.frameTimer) clearTimeout(session.frameTimer);
+    const intervalMs = immediate
+      ? 125
+      : session.unchangedFrameCount >= 12
+        ? 1_000
+        : session.unchangedFrameCount >= 4
+          ? 500
+          : 125;
     const elapsed = Date.now() - session.lastFrameAt;
-    const delay = Math.max(0, 125 - elapsed);
+    const delay = Math.max(0, intervalMs - elapsed);
     session.frameTimer = setTimeout(() => {
       session.frameTimer = null;
       void this.captureRemoteFrame(session);
@@ -686,6 +702,7 @@ export class HostBrowserService {
       const hash = createHash("sha256").update(jpeg).digest("hex");
       if (hash !== session.lastFrameHash) {
         session.lastFrameHash = hash;
+        session.unchangedFrameCount = 0;
         const outputSize = image.getSize();
         this.emit({
           type: "frame",
@@ -699,6 +716,8 @@ export class HostBrowserService {
             dataBase64: jpeg.toString("base64"),
           },
         });
+      } else {
+        session.unchangedFrameCount += 1;
       }
     } catch (error) {
       this.emitError(session.runId, error instanceof Error ? error.message : "Could not capture a remote browser frame.");
@@ -713,6 +732,7 @@ export class HostBrowserService {
     session.frameTimer = null;
     session.frameCapturePending = false;
     session.lastFrameHash = "";
+    session.unchangedFrameCount = 0;
   }
 
   private async capturePage(session: HostBrowserSession) {
