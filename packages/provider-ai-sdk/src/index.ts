@@ -358,6 +358,7 @@ const withProviderRetry = async <T>(
   signal: AbortSignal,
   onChunk: (chunk: HarnessRunChunk) => void,
   operation: () => Promise<T> | T,
+  canRetry: () => boolean = () => true,
 ): Promise<T> =>
   pRetry(
     async () => {
@@ -367,7 +368,7 @@ const withProviderRetry = async <T>(
       try {
         return await operation();
       } catch (error) {
-        if (signal.aborted || !shouldRetryProviderRequest(error)) {
+        if (signal.aborted || !canRetry() || !shouldRetryProviderRequest(error)) {
           throw new AbortError(extractProviderErrorText(error) || "Aborted");
         }
         throw error;
@@ -1620,6 +1621,10 @@ class AiSdkRunStreamState {
     return this.streamedText;
   }
 
+  get hasEmittedOutput(): boolean {
+    return this.emittedAssistantOutput || this.activeReasoningText.length > 0 || this.completedReasoningTranscript.length > 0;
+  }
+
   /** The agent's last message, which is the turn's answer. `outputText` runs all messages together. */
   get answerText(): string {
     return this.lastOutput?.value ?? "";
@@ -2121,102 +2126,119 @@ export class AiSdkHarnessAdapter implements HarnessAdapter {
     const streamOutId = crypto.randomUUID();
     const streamState = new AiSdkRunStreamState(onChunk, streamOutId);
 
-    const { instructions: promptInstructions, messages: promptMessages } = splitSystemMessagesIntoInstructions(
-      startingMessages as Array<Record<string, unknown>>,
-    );
-    const requestInstructions = promptInstructions
-      ? buildInstructionsForFamily(providerFamily, promptInstructions)
-      : undefined;
     let maxSteps: number = MODE_POLICIES[input.mode].maxToolRounds;
     if (isChat) maxSteps = Object.keys(tools).length > 0 ? 6 : 1;
-    const result = await withProviderRetry(isChat ? "chat request" : "agent run", signal, onChunk, () =>
-      streamText({
-        model,
-        ...(requestInstructions ? { instructions: requestInstructions as never } : {}),
-        messages: promptMessages as never,
-        ...(Object.keys(tools).length > 0 ? { tools } : {}),
-        ...(providerOptions ? { providerOptions: providerOptions as never } : {}),
-        stopWhen: stepCountIs(maxSteps),
-        abortSignal: signal,
-        prepareStep: ({ messages: stepMessages }) => {
-          const currentMessages = stepMessages as unknown as Array<Record<string, unknown>>;
-          const pruneResult = pruneOldToolOutputs(currentMessages);
-          if (pruneResult.prunedToolOutputs > 0) {
+    let attemptOutputSnapshot = false;
+    let attemptMutationSnapshot = 0;
+    const result = await withProviderRetry(
+      isChat ? "chat request" : "agent run",
+      signal,
+      onChunk,
+      async () => {
+        attemptOutputSnapshot = streamState.hasEmittedOutput;
+        attemptMutationSnapshot = mutationState.successfulCalls;
+        const { instructions: attemptInstructions, messages: attemptMessages } = splitSystemMessagesIntoInstructions(
+          persistedMessages as Array<Record<string, unknown>>,
+        );
+        const requestInstructions = attemptInstructions
+          ? buildInstructionsForFamily(providerFamily, attemptInstructions)
+          : undefined;
+        const remainingSteps = Math.max(1, maxSteps - completedToolRounds);
+        const streamResult = streamText({
+          model,
+          ...(requestInstructions ? { instructions: requestInstructions as never } : {}),
+          messages: attemptMessages as never,
+          ...(Object.keys(tools).length > 0 ? { tools } : {}),
+          ...(providerOptions ? { providerOptions: providerOptions as never } : {}),
+          maxRetries: 2,
+          stopWhen: stepCountIs(remainingSteps),
+          abortSignal: signal,
+          prepareStep: ({ messages: stepMessages }) => {
+            const currentMessages = stepMessages as unknown as Array<Record<string, unknown>>;
+            const pruneResult = pruneOldToolOutputs(currentMessages);
+            if (pruneResult.prunedToolOutputs > 0) {
+              onChunk({
+                type: "status",
+                value: `Compacted ${String(pruneResult.prunedToolOutputs)} old tool output${
+                  pruneResult.prunedToolOutputs === 1 ? "" : "s"
+                } (~${String(Math.round(pruneResult.prunedChars / APPROX_CHARS_PER_TOKEN))} tokens) to conserve context.`,
+                metadata: { silent: true },
+              });
+            }
+            const nextMessages =
+              providerFamily === "anthropic" ? applyAnthropicCacheBreakpoints(pruneResult.messages) : pruneResult.messages;
+            if (nextMessages === currentMessages) {
+              return undefined;
+            }
+            return { messages: nextMessages as never };
+          },
+          onStepEnd: async (stepResult) => {
+            accumulatedUsage = addUsage(accumulatedUsage, normalizeAiSdkTokenUsage(stepResult.usage, input.modelConfig));
+
+            streamState.emitStepReasoning(stepResult.reasoningText);
+            streamState.emitStepText(stepResult.text);
+
+            const responseMessages = ((stepResult.response as { messages?: Array<Record<string, unknown>> })?.messages ?? []).map((message) => ({
+              ...message,
+            }));
+            if (responseMessages.length > 0) {
+              persistedMessages.push(...responseMessages);
+            }
+
+            latestResponseId = String((stepResult.response as { id?: string }).id ?? latestResponseId ?? "");
+            // Routers such as OpenRouter answer with the model that served the step.
+            const servedModel = (stepResult.response as { modelId?: string } | undefined)?.modelId?.trim();
+            if (servedModel && servedModel !== reportedServedModel) {
+              reportedServedModel = servedModel;
+              onChunk(buildExecutedModelChunk(servedModel));
+            }
+
+            if (!isChat && stepResult.toolCalls.length > 0) {
+              completedToolRounds += 1;
+              attemptOutputSnapshot = streamState.hasEmittedOutput;
+              attemptMutationSnapshot = mutationState.successfulCalls;
+              onChunk({
+                type: "status",
+                title: "Checkpoint updated",
+                value: `Completed tool round with ${stepResult.toolCalls.length} tool call${stepResult.toolCalls.length === 1 ? "" : "s"}.`,
+                metadata: {
+                  silent: true,
+                  checkpoint: true,
+                  resumeCheckpoint: {
+                    messages: persistedMessages,
+                    round: stepResult.stepNumber + 1,
+                    memo: `Completed tool round with ${stepResult.toolCalls.length} tool call${stepResult.toolCalls.length === 1 ? "" : "s"}.`,
+                  },
+                },
+              });
+            }
+
+            for (const part of stepResult.content as Array<Record<string, unknown>>) {
+              streamState.collectContainerFileReferences(part);
+              streamState.collectUrlSource(part);
+            }
+
+            for (const file of stepResult.files) {
+              streamState.rememberGeneratedFile(file);
+            }
+
             onChunk({
               type: "status",
-              value: `Compacted ${String(pruneResult.prunedToolOutputs)} old tool output${
-                pruneResult.prunedToolOutputs === 1 ? "" : "s"
-              } (~${String(Math.round(pruneResult.prunedChars / APPROX_CHARS_PER_TOKEN))} tokens) to conserve context.`,
-              metadata: { silent: true },
-            });
-          }
-          const nextMessages =
-            providerFamily === "anthropic" ? applyAnthropicCacheBreakpoints(pruneResult.messages) : pruneResult.messages;
-          if (nextMessages === currentMessages) {
-            return undefined;
-          }
-          return { messages: nextMessages as never };
-        },
-        onStepEnd: async (stepResult) => {
-          accumulatedUsage = addUsage(accumulatedUsage, normalizeAiSdkTokenUsage(stepResult.usage, input.modelConfig));
-
-          streamState.emitStepReasoning(stepResult.reasoningText);
-          streamState.emitStepText(stepResult.text);
-
-          const responseMessages = ((stepResult.response as { messages?: Array<Record<string, unknown>> })?.messages ?? []).map((message) => ({
-            ...message,
-          }));
-          if (responseMessages.length > 0) {
-            persistedMessages.push(...responseMessages);
-          }
-
-          latestResponseId = String((stepResult.response as { id?: string }).id ?? latestResponseId ?? "");
-          // Routers such as OpenRouter answer with the model that served the step.
-          const servedModel = (stepResult.response as { modelId?: string } | undefined)?.modelId?.trim();
-          if (servedModel && servedModel !== reportedServedModel) {
-            reportedServedModel = servedModel;
-            onChunk(buildExecutedModelChunk(servedModel));
-          }
-
-          if (!isChat && stepResult.toolCalls.length > 0) {
-            completedToolRounds += 1;
-            onChunk({
-              type: "status",
-              title: "Checkpoint updated",
-              value: `Completed tool round with ${stepResult.toolCalls.length} tool call${stepResult.toolCalls.length === 1 ? "" : "s"}.`,
+              value: "Usage updated.",
               metadata: {
                 silent: true,
-                checkpoint: true,
-                resumeCheckpoint: {
-                  messages: persistedMessages,
-                  round: stepResult.stepNumber + 1,
-                  memo: `Completed tool round with ${stepResult.toolCalls.length} tool call${stepResult.toolCalls.length === 1 ? "" : "s"}.`,
-                },
+                usageTotals: accumulatedUsage,
               },
             });
-          }
-
-          for (const part of stepResult.content as Array<Record<string, unknown>>) {
-            streamState.collectContainerFileReferences(part);
-            streamState.collectUrlSource(part);
-          }
-
-          for (const file of stepResult.files) {
-            streamState.rememberGeneratedFile(file);
-          }
-
-          onChunk({
-            type: "status",
-            value: "Usage updated.",
-            metadata: {
-              silent: true,
-              usageTotals: accumulatedUsage,
-            },
-          });
-        },
-      }),
+          },
+        });
+        await streamState.process(streamResult.stream as AsyncIterable<Record<string, unknown>>);
+        return streamResult;
+      },
+      () =>
+        streamState.hasEmittedOutput === attemptOutputSnapshot &&
+        mutationState.successfulCalls === attemptMutationSnapshot,
     );
-    await streamState.process(result.stream as AsyncIterable<Record<string, unknown>>);
 
     if (openAiChatTools) {
       let index = streamState.attachments.length + 1;
