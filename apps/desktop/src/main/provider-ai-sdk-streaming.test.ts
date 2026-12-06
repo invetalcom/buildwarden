@@ -207,4 +207,70 @@ describe.each(["ai-sdk", "openrouter"] as const)("%s assistant output segments",
     }, () => undefined, new AbortController().signal);
     expect(result.summary).toBe("All done.");
   });
+
+  it("does not retry after partial assistant text is emitted in a step following a completed tool round", async () => {
+    const encoder = new TextEncoder();
+    const partialThenFailResponse = () => {
+      let emitted = false;
+      return new Response(
+        new ReadableStream({
+          async pull(controller) {
+            if (!emitted) {
+              emitted = true;
+              const event = {
+                id: "chatcmpl-partial",
+                object: "chat.completion.chunk",
+                created: 0,
+                model: "test",
+                choices: [{ index: 0, delta: { role: "assistant", content: "Partial answer " }, finish_reason: null }],
+              };
+              controller.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`));
+              return;
+            }
+            await new Promise((resolve) => setTimeout(resolve, 15));
+            controller.error(new Error("network connection timed out"));
+          },
+        }),
+        { status: 200, headers: { "content-type": "text/event-stream" } },
+      );
+    };
+
+    const fetchMock = vi.fn()
+      .mockImplementationOnce(async () => completion(["Inspecting."], 1, true))
+      .mockImplementationOnce(async () => partialThenFailResponse())
+      .mockImplementationOnce(async () => completion(["Duplicate answer."], 3, false));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const chunks: HarnessRunChunk[] = [];
+    await expect(
+      new AiSdkHarnessAdapter().run(
+        {
+          runId: "no-retry-after-partial",
+          worktreePath: process.cwd(),
+          mode: "code",
+          prompt: "Inspect",
+          providerType,
+          modelId: "test",
+          apiKey: "test",
+          apiBaseUrl: "https://model.example.invalid/v1",
+          config: { providerFamily: "openai-compatible" },
+        },
+        {
+          tools: [
+            {
+              name: "read_file",
+              description: "Read a file",
+              inputSchema: { type: "object", properties: { path: { type: "string" } }, required: ["path"] },
+            },
+          ],
+          executeTool: vi.fn(async (call) => ({ toolCallId: call.id, name: call.name, ok: true, content: "ok" })),
+        },
+        (chunk) => { chunks.push(chunk); },
+        new AbortController().signal,
+      ),
+    ).rejects.toThrow(/timed out/i);
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(chunks.some((c) => c.value === "Duplicate answer.")).toBe(false);
+  });
 });

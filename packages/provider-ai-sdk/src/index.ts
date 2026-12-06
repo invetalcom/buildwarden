@@ -1602,6 +1602,7 @@ class AiSdkRunStreamState {
   private streamedText = "";
   private activeOutputText = "";
   private emittedAssistantOutput = false;
+  private emittedOutputRevision = 0;
   private activeReasoningStreamId: string | null = null;
   private activeReasoningText = "";
   private completedReasoningTranscript = "";
@@ -1621,8 +1622,8 @@ class AiSdkRunStreamState {
     return this.streamedText;
   }
 
-  get hasEmittedOutput(): boolean {
-    return this.emittedAssistantOutput || this.activeReasoningText.length > 0 || this.completedReasoningTranscript.length > 0;
+  get outputRevision(): number {
+    return this.emittedOutputRevision;
   }
 
   /** The agent's last message, which is the turn's answer. `outputText` runs all messages together. */
@@ -1883,6 +1884,7 @@ class AiSdkRunStreamState {
   private emitOutput(value: string, streamId = this.streamOutId): void {
     // A message of only whitespace is no answer, so it must not replace the last one.
     if (value.trim()) this.lastOutput = { streamId, value };
+    this.emittedOutputRevision += 1;
     this.onChunk({
       type: "message",
       title: "Agent output",
@@ -1892,6 +1894,7 @@ class AiSdkRunStreamState {
   }
 
   private emitReasoning(): void {
+    this.emittedOutputRevision += 1;
     this.onChunk({
       type: "message",
       title: "Reasoning",
@@ -2128,14 +2131,14 @@ export class AiSdkHarnessAdapter implements HarnessAdapter {
 
     let maxSteps: number = MODE_POLICIES[input.mode].maxToolRounds;
     if (isChat) maxSteps = Object.keys(tools).length > 0 ? 6 : 1;
-    let attemptOutputSnapshot = false;
+    let attemptOutputRevision = 0;
     let attemptMutationSnapshot = 0;
     const result = await withProviderRetry(
       isChat ? "chat request" : "agent run",
       signal,
       onChunk,
       async () => {
-        attemptOutputSnapshot = streamState.hasEmittedOutput;
+        attemptOutputRevision = streamState.outputRevision;
         attemptMutationSnapshot = mutationState.successfulCalls;
         const { instructions: attemptInstructions, messages: attemptMessages } = splitSystemMessagesIntoInstructions(
           persistedMessages as Array<Record<string, unknown>>,
@@ -2195,7 +2198,7 @@ export class AiSdkHarnessAdapter implements HarnessAdapter {
 
             if (!isChat && stepResult.toolCalls.length > 0) {
               completedToolRounds += 1;
-              attemptOutputSnapshot = streamState.hasEmittedOutput;
+              attemptOutputRevision = streamState.outputRevision;
               attemptMutationSnapshot = mutationState.successfulCalls;
               onChunk({
                 type: "status",
@@ -2236,7 +2239,7 @@ export class AiSdkHarnessAdapter implements HarnessAdapter {
         return streamResult;
       },
       () =>
-        streamState.hasEmittedOutput === attemptOutputSnapshot &&
+        streamState.outputRevision === attemptOutputRevision &&
         mutationState.successfulCalls === attemptMutationSnapshot,
     );
 
