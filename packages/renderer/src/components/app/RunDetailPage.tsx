@@ -575,7 +575,7 @@ export const RunDetailPage = ({
 
   useEffect(() => {
     setModifiedFilesExpanded(false);
-  }, [runDetail.run.id, runDetail.run.updatedAt]);
+  }, [runDetail.run.id]);
 
   // Keep the active secondary tab in sync with panel visibility changes
   useEffect(() => {

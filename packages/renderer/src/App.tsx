@@ -1029,11 +1029,12 @@ export const App = () => {
       });
 
       const forgeEventCount = forgeRequestEventsRef.current[runId]?.count ?? 0;
+      const isRunStillOpen = () => selectedRunIdRef.current === runId || runIdIsOpenInPanes(openRunPanesRef.current, runId);
       let fast: RunDetail;
       try {
         fast = keepForgeRequestEventsSince(runId, forgeEventCount, await buildwarden.getRunDetail(runId));
       } catch (caught) {
-        if (runDetailLoadTokenRef.current[runId] === loadToken) {
+        if (runDetailLoadTokenRef.current[runId] === loadToken && isRunStillOpen()) {
           setRunDetailLoadErrors((current) => ({ ...current, [runId]: formatAppErrorMessage(caught, "Could not load this run.") }));
           if (diffSummaryLoadGenerationRef.current[runId] === summaryGeneration) {
             mergeRunDetailForRun(runId, (previous) => ({
@@ -1045,7 +1046,7 @@ export const App = () => {
         }
         throw caught;
       }
-      if (runDetailLoadTokenRef.current[runId] !== loadToken) {
+      if (runDetailLoadTokenRef.current[runId] !== loadToken || !isRunStillOpen()) {
         return;
       }
       const summaryLoadIsCurrent = diffSummaryLoadGenerationRef.current[runId] === summaryGeneration;
@@ -1065,10 +1066,11 @@ export const App = () => {
       if (!summaryLoadIsCurrent) return;
 
       const refreshSummary = async () => {
+        if (!isRunStillOpen()) return;
         try {
           const summaryResult = await buildwarden.getRunWorktreeDiffSummary(runId);
           if (diffSummaryLoadGenerationRef.current[runId] !== summaryGeneration) return;
-          if (runDetailLoadTokenRef.current[runId] !== loadToken) return;
+          if (runDetailLoadTokenRef.current[runId] !== loadToken || !isRunStillOpen()) return;
           mergeRunDetailForRun(runId, (previous) => ({
             ...previous,
             diffSummary: summaryResult.summary,
@@ -1077,14 +1079,14 @@ export const App = () => {
           }));
         } catch {
           if (diffSummaryLoadGenerationRef.current[runId] !== summaryGeneration) return;
-          if (runDetailLoadTokenRef.current[runId] !== loadToken) return;
+          if (runDetailLoadTokenRef.current[runId] !== loadToken || !isRunStillOpen()) return;
           mergeRunDetailForRun(runId, (previous) => ({ ...previous, diffSummary: undefined, diffSummaryPending: false }));
         }
       };
       const summaryRefresh = refreshSummary();
       if (options?.waitForDiffSummary !== false) await summaryRefresh;
     },
-    [buildwarden, clearDiffRefreshTimer, keepForgeRequestEventsSince, mergeRunDetailForRun, replaceRunDetailForRun, runDetailsByIdRef],
+    [buildwarden, clearDiffRefreshTimer, keepForgeRequestEventsSince, mergeRunDetailForRun, openRunPanesRef, replaceRunDetailForRun, runDetailsByIdRef, selectedRunIdRef],
   );
 
   const loadRunDetail = useCallback(
@@ -1318,6 +1320,11 @@ export const App = () => {
 
     for (const runId of deletedIds) {
       delete diffSummaryLoadGenerationRef.current[runId];
+      delete diffLoadGenerationRef.current[runId];
+      delete runDetailLoadTokenRef.current[runId];
+      delete forgeRequestEventsRef.current[runId];
+      delete runForgeViewRefreshedAtRef.current[runId];
+      runSidePanelMemoryRef.current.delete(runId);
       clearDiffRefreshTimer(runId);
       const refreshTimer = runDetailRefreshTimersRef.current[runId];
       if (refreshTimer !== undefined) {
@@ -3072,9 +3079,10 @@ export const App = () => {
     selectedRunIdRef.current = nextSelectedRunId;
     setRunDetail(null);
     setOpenRunPanes({});
+    openRunPanesRef.current = {};
     setFocusedRunPane("left");
     setRunDetailsById({});
-  }, [selectedRunIdRef]);
+  }, [openRunPanesRef, selectedRunIdRef]);
 
   const setFocusedRunSelection = useCallback(
     async (paneId: RunPaneId, runId: string, projectId?: string) => {
@@ -3385,6 +3393,7 @@ export const App = () => {
       setSelectedRunId(settingsPreviousPage.selectedRunId);
       setRunDetail(settingsPreviousPage.runDetail);
       setOpenRunPanes(settingsPreviousPage.openRunPanes);
+      openRunPanesRef.current = settingsPreviousPage.openRunPanes;
       setFocusedRunPane(settingsPreviousPage.focusedRunPane);
       setRunDetailsById(settingsPreviousPage.runDetailsById);
       // Run detail reports whether validation is available, and only the selected run reloads by itself.
@@ -3408,7 +3417,7 @@ export const App = () => {
     setAllRunsSelected(false);
     setBookmarksSelected(false);
     setChatsSelected(false);
-  }, [instanceContext, loadRunDetailForRun, snapshot.selectedProjectId, seedChatDetail, selectedRunIdRef, setFocusedRunSelection, settingsPreviousPage]);
+  }, [instanceContext, loadRunDetailForRun, openRunPanesRef, snapshot.selectedProjectId, seedChatDetail, selectedRunIdRef, setFocusedRunSelection, settingsPreviousPage]);
 
   const toggleUiTheme = useCallback(
     () =>
@@ -3626,6 +3635,7 @@ export const App = () => {
     setSelectedChat(null);
     setRunProjectId(projectId);
     setOpenRunPanes({ left: runId });
+    openRunPanesRef.current = { left: runId };
     setFocusedRunPane("left");
     // Seed from the recent-run cache so reopening a run renders immediately
     // while loadRunDetail fetches the current state.
@@ -3648,7 +3658,7 @@ export const App = () => {
     Promise.all([enqueueNavigationEffects(runActivateAndSnapshot), loadRunDetail(runId)]).catch((caught) => {
       setError(caught instanceof Error ? caught.message : "Unexpected error");
     });
-  }, [buildwarden, enqueueNavigationEffects, getCachedRunDetail, leaveSelectedRun, loadRunDetail, scheduleSnapshotRefresh, selectedRunId, selectedRunIdRef]);
+  }, [buildwarden, enqueueNavigationEffects, getCachedRunDetail, leaveSelectedRun, loadRunDetail, openRunPanesRef, scheduleSnapshotRefresh, selectedRunId, selectedRunIdRef]);
 
   const reviewChildRun = useCallback((projectId: string, childRunId: string) => {
     updateRunWorkspaceLayout(childRunId, (current) => ({
@@ -5514,6 +5524,10 @@ export const App = () => {
           )}
         >
         <section className={cn("w-full", sectionLayoutClassName)}>
+          <LazyPanelErrorBoundary
+            key={settingsOpen ? "settings" : isAgentRunDetailView ? `run:${selectedRunId ?? ""}` : isChatDetailView ? `chat:${selectedChat?.id ?? ""}` : isProjectWorkspaceView ? `project:${selectedProject?.project.id ?? ""}` : isAllRunsView ? "all-runs" : isBookmarkDetailView ? `bookmark:${selectedBookmark?.id ?? ""}` : isBookmarkListView ? "bookmarks" : isChatListView ? "chats" : "home"}
+            label="page"
+          >
           <Suspense
             fallback={
               <div className="flex min-h-[200px] flex-1 items-center justify-center">
@@ -5530,6 +5544,7 @@ export const App = () => {
           </RunToolCallCollapseThresholdProvider>
 
           </Suspense>
+          </LazyPanelErrorBoundary>
         </section>
         </main>
         </div>

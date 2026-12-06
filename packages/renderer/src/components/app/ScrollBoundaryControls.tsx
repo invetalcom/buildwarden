@@ -68,8 +68,15 @@ export const ScrollBoundaryControls = ({
     observeChildren();
     const mutationObserver = typeof MutationObserver === "undefined"
       ? null
-      : new MutationObserver(() => {
-          observeChildren();
+      : new MutationObserver((mutations) => {
+          for (const mutation of mutations) {
+            for (const node of Array.from(mutation.addedNodes)) {
+              if (node instanceof Element) resizeObserver?.observe(node);
+            }
+            for (const node of Array.from(mutation.removedNodes)) {
+              if (node instanceof Element) resizeObserver?.unobserve(node);
+            }
+          }
           scheduleUpdate();
         });
     mutationObserver?.observe(element, { childList: true });

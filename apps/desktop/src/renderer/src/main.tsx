@@ -5,6 +5,7 @@ import {
   applyDesignSchemeToDocument,
   BuildWardenClientProvider,
   createElectronBuildWardenClient,
+  LazyPanelErrorBoundary,
   readCachedBrowserDesignScheme,
   setActiveBuildWardenClient,
 } from "@buildwarden/renderer";
@@ -17,8 +18,10 @@ setActiveBuildWardenClient(buildwardenClient);
 
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <React.StrictMode>
-    <BuildWardenClientProvider client={buildwardenClient}>
-      <App />
-    </BuildWardenClientProvider>
+    <LazyPanelErrorBoundary label="application">
+      <BuildWardenClientProvider client={buildwardenClient}>
+        <App />
+      </BuildWardenClientProvider>
+    </LazyPanelErrorBoundary>
   </React.StrictMode>,
 );
