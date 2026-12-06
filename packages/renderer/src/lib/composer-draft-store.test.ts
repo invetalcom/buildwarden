@@ -125,6 +125,19 @@ describe("persistent composer drafts", () => {
     expect(composerDraftKey("a:b", "run", "c")).not.toBe(composerDraftKey("a", "run", "b:c"));
   });
 
+  it("keeps the attachment lists of a draft when only its prompt changes", async () => {
+    const store = createStore();
+    store.setFiles(key, [new File(["notes"], "notes.txt", { type: "text/plain" })]);
+    await settled(store);
+    const before = store.getSnapshot(key);
+    store.setPrompt(key, "typing");
+    const after = store.getSnapshot(key);
+    expect(after.prompt).toBe("typing");
+    expect(after.files).toBe(before.files);
+    expect(after.captures).toBe(before.captures);
+    expect(after.attachmentIds).toBe(before.attachmentIds);
+  });
+
   it("restores file bytes, names, types, and timestamps after a fresh store and database connection", async () => {
     const store = createStore();
     const files = [new File([new Uint8Array([0, 255, 13, 10])], "image.png", { type: "image/png", lastModified: 1234 }), new File(["notes"], "notes.txt", { type: "text/plain", lastModified: 4567 })];
