@@ -2386,40 +2386,57 @@ const bootstrap = async (): Promise<void> => {
     event.preventDefault();
     if (appShutdownStarted) return;
     appShutdownStarted = true;
-    const agentShutdown = controller.stopAgentWorkers();
+
+    const runShutdownStep = async (label: string, step: () => Promise<unknown> | void, timeoutMs = 5_000) => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        await Promise.race([
+          Promise.resolve().then(step),
+          new Promise<void>((_, reject) => {
+            timer = setTimeout(() => reject(new Error(`${label} timed out after ${timeoutMs}ms.`)), timeoutMs);
+            timer.unref?.();
+          }),
+        ]);
+      } catch (error) {
+        logWarn(`${label} did not finish cleanly during shutdown.`, { error });
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+    };
 
     void (async () => {
-      await remoteAccessSync.catch((error) => {
-        logWarn("Remote access synchronization did not finish cleanly during shutdown.", { error });
-      });
-      await controlServer?.stop();
-      controller.stopProviderCliUpdateChecks();
-      await controller.stopRunForgeDiscovery();
-      await controller.stopRevisionVerifications();
-      await agentShutdown;
-      await disposeWorktreeDiffWorker();
-      if (remoteAccessServer) {
-        try {
-          await remoteAccessServer.stop();
-          remoteAccessServer = null;
-        } catch (error) {
-          logWarn("Remote access server did not stop cleanly.", { error });
-        }
-      }
-      hostTerminal.disposeAll();
-      hostBrowser.disposeAll();
-      activeHostBrowser = null;
-      for (const state of projectForgeMonitorStates.values()) {
-        clearInterval(state.timer);
-      }
-      projectForgeMonitorStates.clear();
       try {
-        db.flushToDiskSync();
-      } catch (error) {
-        logError("Failed to flush database during shutdown.", { error });
+        const agentShutdown = Promise.resolve().then(() => controller.stopAgentWorkers());
+        await runShutdownStep("Remote access synchronization", () => remoteAccessSync);
+        await runShutdownStep("Terminal control server", () => controlServer?.stop());
+        await runShutdownStep("Provider CLI update checks", () => controller.stopProviderCliUpdateChecks());
+        await runShutdownStep("Run forge discovery", () => controller.stopRunForgeDiscovery());
+        await runShutdownStep("Revision verifications", () => controller.stopRevisionVerifications());
+        await runShutdownStep("Agent workers", () => agentShutdown, 10_000);
+        await runShutdownStep("Worktree diff worker", () => disposeWorktreeDiffWorker());
+        if (remoteAccessServer) {
+          const serverToStop = remoteAccessServer;
+          remoteAccessServer = null;
+          await runShutdownStep("Remote access server", () => serverToStop.stop());
+        }
+        await runShutdownStep("Host terminals", () => hostTerminal.disposeAll());
+        await runShutdownStep("Host browser views", () => {
+          hostBrowser.disposeAll();
+          activeHostBrowser = null;
+        });
+        for (const state of projectForgeMonitorStates.values()) {
+          clearInterval(state.timer);
+        }
+        projectForgeMonitorStates.clear();
+        try {
+          db.flushToDiskSync();
+        } catch (error) {
+          logError("Failed to flush database during shutdown.", { error });
+        }
+      } finally {
+        appShutdownComplete = true;
+        app.quit();
       }
-      appShutdownComplete = true;
-      app.quit();
     })();
   });
 
