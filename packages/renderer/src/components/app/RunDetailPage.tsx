@@ -332,8 +332,6 @@ export const RunDetailPage = ({
   const [expandedReasoningStepIds, setExpandedReasoningStepIds] = useState<Record<string, boolean>>({});
   const [copiedStepId, setCopiedStepId] = useState<string | null>(null);
   const [recoveryConfirmOpen, setRecoveryConfirmOpen] = useState(false);
-  /** Once the user opens the terminal for this run, keep PTY + xterm mounted; toggling only hides the panel. */
-  const [runTerminalPinned, setRunTerminalPinned] = useState(false);
   const [runNotes, setRunNotes] = useState<RunNoteRecord[]>(runDetail.notes ?? []);
   const [noteDraft, setNoteDraft] = useState("");
   const [rewinding, setRewinding] = useState(false);
@@ -515,7 +513,6 @@ export const RunDetailPage = ({
   ]);
 
   useEffect(() => {
-    setRunTerminalPinned(false);
     setFilePanelTarget(null);
   }, [runDetail.run.id]);
 
@@ -553,12 +550,6 @@ export const RunDetailPage = ({
       onTogglePanel("agents");
     }
   }, [agentsPanelVisible, onTogglePanel, orchestrationTaskCount, runDetail.run.id]);
-
-  useEffect(() => {
-    if (showTerminal) {
-      setRunTerminalPinned(true);
-    }
-  }, [showTerminal]);
 
   useEffect(() => {
     if (!modelOptions.some((option) => option.id === selectedModelId)) {
@@ -1796,9 +1787,9 @@ export const RunDetailPage = ({
                 />
               ) : null}
 
-              {/* Terminal panel */}
-              {showTerminal && activeSecondaryTab === "terminal" ? (
-                <div className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden">
+              {/* Terminal panel; stays mounted while enabled so switching secondary tabs avoids xterm re-init. */}
+              {showTerminal ? (
+                <div className={cn("h-full min-h-0 min-w-0 flex-col overflow-hidden", activeSecondaryTab === "terminal" ? "flex" : "hidden")}>
                   <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-[var(--ec-border)] px-3 py-2">
                     <div className="flex min-w-0 flex-1 items-center gap-2">
                       <div className="min-w-0">
@@ -1838,7 +1829,7 @@ export const RunDetailPage = ({
                           runId={runDetail.run.id}
                           cwd={workspacePath}
                           disabled={false}
-                          uiActive={showTerminal}
+                          uiActive={showTerminal && activeSecondaryTab === "terminal"}
                           openLinksInApp={terminalOpenLinksInApp}
                           onOpenUrlInApp={onOpenBrowserUrl}
                         />
@@ -1899,24 +1890,6 @@ export const RunDetailPage = ({
           </div>
         ) : null}
       </div>
-
-      {/* Keep PTY + xterm mounted after first open; toggling Terminal only hides the panel. */}
-      {!worktreeUnavailable && runTerminalPinned && !showTerminal ? (
-        <div className="pointer-events-none fixed left-[-12000px] top-0 z-0 h-[420px] w-[896px] opacity-0" aria-hidden>
-          <LazyPanelErrorBoundary label="terminal" fallback={null}>
-            <Suspense fallback={null}>
-              <RunTerminalWorkspace
-                runId={runDetail.run.id}
-                cwd={workspacePath}
-                disabled={false}
-                uiActive={false}
-                openLinksInApp={terminalOpenLinksInApp}
-                onOpenUrlInApp={onOpenBrowserUrl}
-              />
-            </Suspense>
-          </LazyPanelErrorBoundary>
-        </div>
-      ) : null}
 
       {/* Bottom: follow-up composer */}
       <div className="shrink-0 space-y-1 pt-0.5">
