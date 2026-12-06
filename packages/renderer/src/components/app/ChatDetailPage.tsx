@@ -14,7 +14,8 @@ import {
 } from "@buildwarden/shared";
 import { Bookmark, BookmarkCheck } from "lucide-react";
 import { readFilesAsChatPayloads } from "../../lib/read-chat-attachments";
-import { buildVisibleConversationHistory } from "../../lib/context-window-estimate";
+import { buildVisibleConversationHistory, CONTEXT_HISTORY_INTERVAL_MS } from "../../lib/context-window-estimate";
+import { useThrottledValue } from "../../lib/use-throttled-value";
 import { ChatAttachmentPicker } from "./ChatAttachmentPicker";
 import { isVisibleChatStep } from "../../lib/chat-transcript";
 import { ChatTranscript } from "./ChatTranscript";
@@ -218,7 +219,8 @@ export const ChatDetailPage = ({
     ?? models.find((model) => model.id === chat.modelId)?.displayName
     ?? null;
   const latestUserMessageOptions = useMemo(() => getLatestUserMessageOptions(steps), [steps]);
-  const contextHistoryText = useMemo(() => buildVisibleConversationHistory(steps), [steps]);
+  const historySteps = useThrottledValue(steps, CONTEXT_HISTORY_INTERVAL_MS);
+  const contextHistoryText = useMemo(() => buildVisibleConversationHistory(historySteps), [historySteps]);
   const transcriptItems = useMemo(() => activityEntries.map(({ step }) => step), [activityEntries]);
   const pinnedToBottomRef = useRef(true);
 

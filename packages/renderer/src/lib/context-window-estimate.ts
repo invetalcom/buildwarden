@@ -1,4 +1,4 @@
-import { CHAT_ATTACHMENT_LIMITS, isTextLikeFileName } from "@buildwarden/shared";
+import { CHAT_ATTACHMENT_LIMITS, isTextLikeFileName, type RunTokenUsage } from "@buildwarden/shared";
 
 const IMAGE_ATTACHMENT_TOKENS = 1_200;
 const PDF_ATTACHMENT_TOKENS = 2_200;
@@ -133,6 +133,16 @@ export const estimateContextWindow = ({
     remainingPercent: Math.max(0, 100 - usedPercent),
   };
 };
+
+/** Whether the provider reported the context use; the badge then shows it and needs no estimate. */
+export const hasReportedContextUsage = (tokenUsage: Partial<RunTokenUsage> | null | undefined): boolean => {
+  const used = tokenUsage?.usedTokens ?? tokenUsage?.lastUsedTokens;
+  const max = tokenUsage?.maxTokens;
+  return typeof used === "number" && used >= 0 && typeof max === "number" && max > 0;
+};
+
+/** The history text is rebuilt from every step; while a session streams, once per second is enough for an estimate. */
+export const CONTEXT_HISTORY_INTERVAL_MS = 1_000;
 
 export const buildVisibleConversationHistory = (
   steps: Array<{ eventType: string; title: string; content: string; metadataJson: string }>,
