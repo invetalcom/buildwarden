@@ -566,6 +566,7 @@ const bootstrap = async (): Promise<void> => {
   );
   controllerRef.current = controller;
   hostBrowser.onEvent((event) => {
+    if (event.type === "frame") return;
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.webContents.send(IPC_CHANNELS.runBrowserEvent, event);
     }
