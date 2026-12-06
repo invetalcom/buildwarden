@@ -74,6 +74,7 @@ export class CouncilRunService extends AppService<
   }
 
   private councilService?: CouncilService;
+  private startupReconciliation: Promise<void> | null = null;
 
   getCouncilService(): CouncilService {
     return this.councilService ??= new CouncilService(this.db, {
@@ -133,6 +134,7 @@ export class CouncilRunService extends AppService<
   }
 
   async startCouncil(runId: string): Promise<CouncilRound> {
+    await this.reconcileCouncilAfterRestart();
     return this.getCouncilService().start(runId);
   }
 
@@ -148,22 +150,31 @@ export class CouncilRunService extends AppService<
   }
 
   async cancelCouncil(roundId: string): Promise<CouncilRound> {
+    await this.reconcileCouncilAfterRestart();
     return this.getCouncilService().cancel(roundId);
   }
 
   async applyCouncilFindings(roundId: string, groupIds: string[]): Promise<CouncilRound> {
+    await this.reconcileCouncilAfterRestart();
     return this.getCouncilService().applyFindings(roundId, groupIds);
   }
 
   async reconcileCouncilAfterRestart(): Promise<void> {
-    await this.getCouncilService().reconcileAfterRestart();
+    if (!this.startupReconciliation) {
+      this.startupReconciliation = this.getCouncilService().reconcileAfterRestart().catch((error) => {
+        this.startupReconciliation = null;
+        throw error;
+      });
+    }
+    await this.startupReconciliation;
   }
 
   /** Runs after a turn ends. Validation problems are logged and never touch the finished run. */
   handleCouncilRunTerminal(runId: string, startEligible: boolean): void {
     const service = this.getCouncilService();
     service.restoreRunMode(runId);
-    void service.onRunTerminal(runId)
+    void this.reconcileCouncilAfterRestart()
+      .then(() => service.onRunTerminal(runId))
       .then((wasApplyTurn) => (wasApplyTurn || !startEligible ? undefined : service.autoStart(runId)))
       .catch((error: unknown) => this.logControllerError("Could not update validation after a run finished.", error, { runId }));
   }

@@ -228,4 +228,77 @@ describe("startup recovery", () => {
     expect(controller.resumeActiveProjectLoops).not.toHaveBeenCalled();
     expect(log).toHaveBeenCalledOnce();
   });
+
+  it("reconciles council rounds once before starting a new round so deferred startup does not interrupt it", async () => {
+    const { db, controller, addRun } = await fixture();
+    const { run, model } = addRun("codex-cli", "Completed run");
+    db.updateRunStatus(run.id, "completed");
+    const staleRoundId = "stale-pre-restart-round";
+    const now = new Date().toISOString();
+    db.saveCouncilRound({
+      id: staleRoundId,
+      runId: run.id,
+      projectId: run.projectId,
+      status: "reviewing",
+      kind: "text",
+      trigger: "manual",
+      createdAt: now,
+      updatedAt: now,
+      finishedAt: null,
+      deadlineAt: new Date(Date.now() + 60_000).toISOString(),
+      minReviews: 1,
+      autoApply: false,
+      authorModelId: model.id,
+      authorModelLabel: "Test",
+      subjectFingerprint: "text:stale",
+      reviews: [{
+        id: "stale-review",
+        modelId: model.id,
+        modelLabel: "Test",
+        providerLabel: "Codex",
+        effort: null,
+        status: "running",
+        childRunId: null,
+        attempts: 1,
+        repairRequested: false,
+        failureKind: null,
+        failureMessage: null,
+        findingCount: 0,
+        output: null,
+        inputTokens: 0,
+        outputTokens: 0,
+      }],
+      assessment: null,
+      assessmentError: null,
+      summary: null,
+      findings: [],
+      groups: [],
+      appliedGroupIds: [],
+      error: null,
+      stepId: null,
+    });
+
+    const councilService = serviceOf(controller, "council").getCouncilService();
+    const reconcileSpy = vi.spyOn(councilService, "reconcileAfterRestart");
+    const newRound = {
+      ...db.getCouncilRound(staleRoundId),
+      id: "fresh-session-round",
+      status: "reviewing" as const,
+      subjectFingerprint: "text:fresh",
+    };
+    const startSpy = vi.spyOn(councilService, "start").mockImplementation(async () => {
+      // Pre-restart round must already be closed before start runs.
+      expect(db.getCouncilRound(staleRoundId).status).not.toBe("reviewing");
+      db.saveCouncilRound(newRound);
+      return newRound;
+    });
+
+    await controller.startCouncil(run.id);
+    // Deferred startup now triggers reconcileCouncilAfterRestart after the new round is active.
+    await controller.reconcileCouncilAfterRestart();
+
+    expect(startSpy).toHaveBeenCalledWith(run.id);
+    expect(reconcileSpy).toHaveBeenCalledOnce();
+    expect(db.getCouncilRound(newRound.id).status).toBe("reviewing");
+  });
 });
