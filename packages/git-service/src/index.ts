@@ -1,8 +1,8 @@
 import { existsSync, mkdirSync, realpathSync } from "node:fs";
-import { access, copyFile, lstat, mkdtemp, readdir, rm, stat, symlink, unlink, utimes, writeFile } from "node:fs/promises";
+import { access, copyFile, lstat, mkdtemp, readdir, readlink, rm, stat, symlink, unlink, utimes, writeFile } from "node:fs/promises";
 import { execFile } from "node:child_process";
 import { tmpdir } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { GitPluginError, simpleGit, type SimpleGit, type StatusResult } from "simple-git";
 import { promisify } from "node:util";
 import {
@@ -865,10 +865,27 @@ async function applyWorktreePatch(worktreePath: string, patchText: string, optio
   }
 }
 
-async function copyPathFromWorktree(sourceRoot: string, targetRoot: string, relativePath: string): Promise<void> {
+export async function copyPathFromWorktree(sourceRoot: string, targetRoot: string, relativePath: string): Promise<void> {
   const sourcePath = join(sourceRoot, relativePath);
   const targetPath = join(targetRoot, relativePath);
-  const sourceStat = await stat(sourcePath);
+  const sourceStat = await lstat(sourcePath);
+  if (sourceStat.isSymbolicLink()) {
+    const linkTarget = await readlink(sourcePath);
+    const resolvedTarget = resolve(dirname(sourcePath), linkTarget);
+    const normalizedSourceRoot = resolve(sourceRoot);
+    const rel = relative(normalizedSourceRoot, resolvedTarget);
+    // Never walk or copy through links escaping the source worktree (e.g. linked node_modules junctions).
+    if (rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
+      return;
+    }
+    mkdirSync(dirname(targetPath), { recursive: true });
+    await rm(targetPath, { recursive: true, force: true });
+    const linkType = process.platform === "win32"
+      ? ((await stat(sourcePath).catch(() => null))?.isDirectory() ? "junction" : "file")
+      : undefined;
+    await symlink(linkTarget, targetPath, linkType);
+    return;
+  }
   if (sourceStat.isDirectory()) {
     mkdirSync(targetPath, { recursive: true });
     const entries = await readdir(sourcePath);
