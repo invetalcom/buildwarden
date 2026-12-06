@@ -1,5 +1,5 @@
 import { describeFollowUpQueueNotice, FollowUpQueuePanel, summarizeProcesses, useComposerDraft, useOwnedProcesses, RunVerificationPanel, RunEmbeddedBrowser, RunBrowserPreviewTile, BrowserElementAttachmentPreview, browserElementPayloadsForProvider, validateBrowserElementCaptureAddition, copyDeepLink } from "@buildwarden/renderer";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ResponseCitationContext, revealRenderedResponse, useResponseCitation } from "@buildwarden/renderer/response-content";
 import {
   councilHasCurrentResults,
@@ -120,6 +120,7 @@ export const RunDetailScreen = ({ runId, segment }: { runId: string; segment: Ru
   const chatDraft = useComposerDraft("run-chat", runId, { active: activeSegment === "chat" });
   const promptInputRef = useRef<HTMLTextAreaElement>(null);
   const chatTranscriptRef = useRef<HTMLDivElement>(null);
+  const revealChatResponse = useCallback((stepId: string) => revealRenderedResponse(chatTranscriptRef.current, stepId), []);
   const citeRunResponse = useResponseCitation(draft, promptInputRef, action.busy || !client.capabilities.runMutations);
   const citeChatResponse = useResponseCitation(chatDraft, promptInputRef, action.busy || !client.capabilities.chatMutations);
   const runChatStore = useChatDetail(client, activeSegment === "chat" ? matchingRunChat?.chat.id ?? null : null);
@@ -354,7 +355,7 @@ export const RunDetailScreen = ({ runId, segment }: { runId: string; segment: Ru
       ) : null}
 
       {activeSegment === "chat" ? (
-        <ResponseCitationContext.Provider value={(stepId) => revealRenderedResponse(chatTranscriptRef.current, stepId)}>
+        <ResponseCitationContext.Provider value={revealChatResponse}>
         <div ref={chatTranscriptRef} className="m-scroll flex-1 py-2">
           {chatError ? <InlineError message={chatError} /> : null}
           {runChatStore.error ? <InlineError message={runChatStore.error} onRetry={() => void runChatStore.reload()} /> : null}

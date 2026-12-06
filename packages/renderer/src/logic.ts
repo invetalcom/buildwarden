@@ -65,6 +65,7 @@ export {
   deriveRunSubagents,
   describeActivityDetail,
   describeToolTarget,
+  getActivityEntryKey,
   getLatestPlanDecisionText,
   isRunCompletionStatus,
   readUserInputAnswers,

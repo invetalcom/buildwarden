@@ -1,3 +1,4 @@
+import { memo, useLayoutEffect, useRef } from "react";
 import { ProviderBrandIcon } from "@buildwarden/renderer/icons";
 import { InstanceBadge } from "@buildwarden/renderer";
 import { GitBranch, GitPullRequest, MessageCircleQuestion } from "lucide-react";
@@ -7,7 +8,10 @@ import { relativeTime, runTitle } from "../lib/format";
 import { RunStatusPill } from "./StatusPill";
 import { mobileForgeColor } from "../lib/forge";
 
-export const RunListRow = ({
+/** The age label each run's row last showed, so a snapshot still refreshes "5m ago" labels. */
+const rowAge = new WeakMap<RunListItem["run"], string>();
+
+const RunListRowView = ({
   item,
   showProject = true,
   onOpen,
@@ -18,11 +22,16 @@ export const RunListRow = ({
 }) => {
   const { run, project } = item;
   const attention = needsAttention(run);
+  const age = relativeTime(run.lastUserInputAt ?? run.updatedAt);
+  rowAge.set(run, age);
+  // Screens pass a new handler every render; the row reads the latest one when tapped.
+  const openRef = useRef(onOpen);
+  useLayoutEffect(() => { openRef.current = onOpen; });
 
   return (
     <button
       type="button"
-      onClick={() => onOpen(run.id)}
+      onClick={() => openRef.current(run.id)}
       className="m-tap flex w-full flex-col gap-1 border-b border-[var(--ec-border)] px-4 py-2.5 text-left transition active:bg-[var(--ec-hover)]"
     >
       <div className="flex items-start gap-2">
@@ -30,7 +39,7 @@ export const RunListRow = ({
           {runTitle(run)}
         </span>
         <span className="shrink-0 pt-0.5 text-[11px] text-[var(--ec-faint)]">
-          {relativeTime(run.lastUserInputAt ?? run.updatedAt)}
+          {age}
         </span>
       </div>
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -64,3 +73,13 @@ export const RunListRow = ({
     </button>
   );
 };
+
+/**
+ * Lists are rebuilt for every snapshot, with a new item per run. A row re-renders only when its run
+ * record (kept by identity when unchanged), the project name it shows, or its age label changes.
+ */
+export const RunListRow = memo(RunListRowView, (previous, next) =>
+  previous.item.run === next.item.run
+  && relativeTime(previous.item.run.lastUserInputAt ?? previous.item.run.updatedAt) === rowAge.get(previous.item.run)
+  && previous.showProject === next.showProject
+  && (!next.showProject || previous.item.project.project.name === next.item.project.project.name));

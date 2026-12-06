@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import { LoadingBar, Spinner, ToolResultImages } from "@buildwarden/renderer";
 import { CouncilAppliedFindings } from "@buildwarden/renderer/response-content";
 import { ResponseCitationActions, ResponseCitationContext, revealRenderedResponse, type ResponseCitation } from "@buildwarden/renderer/response-content";
@@ -16,7 +16,9 @@ import {
   buildActivityEntries,
   describeActivityDetail,
   describeToolTarget,
+  getActivityEntryKey,
   getStoredAttachmentMessageContent,
+  replaceEqualDeep,
   type ActivityEntry,
   type RunActivityStep,
   type SingleActivityEntry,
@@ -87,7 +89,7 @@ const Collapsible = ({ summary, children, defaultOpen = false }: { summary: Reac
   );
 };
 
-const SingleRow = ({
+const SingleRowView = ({
   entry,
   isFinalResponse = false,
   onCiteResponse,
@@ -187,7 +189,7 @@ const SingleRow = ({
   );
 };
 
-const ToolRow = ({ entry }: { entry: Extract<SingleActivityEntry, { kind: "tool" }> }) => {
+const ToolRowView = ({ entry }: { entry: Extract<SingleActivityEntry, { kind: "tool" }> }) => {
   const call = entry.callMetadata ?? {};
   const result = entry.resultMetadata ?? {};
   const toolName = (call.toolName ?? result.toolName ?? entry.callStep?.title ?? "tool") as string;
@@ -266,7 +268,11 @@ const CouncilStatusRow = ({ content, status }: { content: string; status: unknow
   );
 };
 
-const EntryView = ({ entry, finalResponseStepId, onCiteResponse }: { entry: ActivityEntry; finalResponseStepId: string | null; onCiteResponse?: (citation: ResponseCitation) => void }) => {
+// Rows re-render only when their entry changes: the timeline keeps unchanged entries by identity.
+const SingleRow = memo(SingleRowView);
+const ToolRow = memo(ToolRowView);
+
+const EntryViewBase = ({ entry, finalResponseStepId, onCiteResponse }: { entry: ActivityEntry; finalResponseStepId: string | null; onCiteResponse?: (citation: ResponseCitation) => void }): ReactElement | null => {
   switch (entry.kind) {
     case "single":
       return <SingleRow entry={entry} isFinalResponse={entry.step.id === finalResponseStepId} onCiteResponse={onCiteResponse} />;
@@ -313,7 +319,7 @@ const EntryView = ({ entry, finalResponseStepId, onCiteResponse }: { entry: Acti
           >
             <div className="flex flex-col border-l border-[var(--ec-border)] pl-1">
               {entry.entries.map((nested, index) => (
-                <EntryView key={index} entry={nested} finalResponseStepId={finalResponseStepId} onCiteResponse={onCiteResponse} />
+                <EntryView key={getActivityEntryKey(nested, index)} entry={nested} finalResponseStepId={finalResponseStepId} onCiteResponse={onCiteResponse} />
               ))}
             </div>
           </Collapsible>
@@ -321,6 +327,8 @@ const EntryView = ({ entry, finalResponseStepId, onCiteResponse }: { entry: Acti
       );
   }
 };
+
+const EntryView = memo(EntryViewBase);
 
 export const ActivityTimeline = ({
   detail,
@@ -358,7 +366,15 @@ export const ActivityTimeline = ({
   const summary = detail.run.summary?.trim() ?? "";
   const showSummary = Boolean(summary) && !summaryDuplicatesTranscript(summary, steps);
 
-  const visible = entries.slice(Math.max(0, entries.length - limit));
+  // Each new step rebuilds the entries; keep those that did not change by identity, so their rows
+  // skip rendering instead of re-rendering the whole visible page for every streamed step.
+  const previousVisible = useRef<ActivityEntry[]>([]);
+  const visible = useMemo(() => {
+    const next = replaceEqualDeep(previousVisible.current, entries.slice(Math.max(0, entries.length - limit)));
+    previousVisible.current = next;
+    return next;
+  }, [entries, limit]);
+  const revealResponse = useCallback((stepId: string) => revealRenderedResponse(scrollRef.current, stepId), []);
   const hidden = entries.length - visible.length;
 
   useEffect(() => {
@@ -400,7 +416,7 @@ export const ActivityTimeline = ({
   }
 
   return (
-    <ResponseCitationContext.Provider value={(stepId) => revealRenderedResponse(scrollRef.current, stepId)}>
+    <ResponseCitationContext.Provider value={revealResponse}>
     <div ref={scrollRef} className="m-scroll flex flex-col py-2" onScroll={onScroll}>
       {hidden > 0 ? (
         <button
@@ -422,7 +438,8 @@ export const ActivityTimeline = ({
         </button>
       ) : null}
       {visible.map((entry, index) => (
-        <EntryView key={`${index}-${entry.kind}`} entry={entry} finalResponseStepId={finalResponseStepId} onCiteResponse={onCiteResponse} />
+        // Keyed by the entry's first step, not its position: the page slides as steps arrive.
+        <EntryView key={getActivityEntryKey(entry, index)} entry={entry} finalResponseStepId={finalResponseStepId} onCiteResponse={onCiteResponse} />
       ))}
       {/* Neutral, not green: the green callout means "the agent's final answer", and this card only
           appears in the rare case where the stored summary says something different. */}

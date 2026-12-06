@@ -1,5 +1,5 @@
 import { sessionTitle } from "@buildwarden/shared";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { describeFollowUpQueueNotice, FollowUpQueuePanel, useComposerDraft, copyDeepLink } from "@buildwarden/renderer";
 import { type ChatAttachmentPayload, type ChatStepRecord, type FollowUpDelivery, type FollowUpQueueAction } from "@buildwarden/shared";
 import { Bookmark, BookmarkCheck, Link2, MoreHorizontal, Trash2 } from "lucide-react";
@@ -38,6 +38,7 @@ export const ChatDetailScreen = ({ chatId }: { chatId: string }) => {
   });
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const transcriptRef = useRef<HTMLDivElement | null>(null);
+  const revealResponse = useCallback((stepId: string) => revealRenderedResponse(transcriptRef.current, stepId), []);
   const promptInputRef = useRef<HTMLTextAreaElement>(null);
   const citeResponse = useResponseCitation(draft, promptInputRef, action.busy || !client.capabilities.chatMutations);
   const suppressNextAutoScrollRef = useRef(false);
@@ -116,7 +117,7 @@ export const ChatDetailScreen = ({ chatId }: { chatId: string }) => {
       {loading && !detail ? (
         <CenteredSpinner label="Loading chat" />
       ) : (
-        <ResponseCitationContext.Provider value={(stepId) => revealRenderedResponse(transcriptRef.current, stepId)}>
+        <ResponseCitationContext.Provider value={revealResponse}>
         <div ref={transcriptRef} className="m-scroll m-screen-enter flex-1 py-2">
           {detail?.historyPage?.hasMore ? (
             <button
