@@ -66,6 +66,8 @@ it("shows a visual reply's page instead of the text that names it", async () => 
   const frame = container.querySelector("iframe");
   expect(frame?.getAttribute("srcdoc")).toBe("<p>Kanban card</p>");
   expect(frame?.getAttribute("sandbox")).toBe("allow-scripts");
+  // Citations scroll to their source by this id.
+  expect(frame?.closest("[data-response-id]")?.getAttribute("data-response-id")).toBe("visual");
   expect(container.textContent).not.toContain("[Visual reply shown to the user");
 
   // Without a client (as in isolated views) the row keeps its text.

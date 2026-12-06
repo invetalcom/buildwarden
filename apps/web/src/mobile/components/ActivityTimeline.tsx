@@ -154,11 +154,12 @@ const SingleRowView = ({
     );
   }
 
-  // A page the agent showed with buildwarden_show_visual. The step's text only names it.
+  // A page the agent showed with buildwarden_show_visual. The step's text only names it, so it offers
+  // nothing to cite, but a citation made before can still scroll to it.
   const visual = step.eventType === "output" ? readVisualReplyMetadata(metadata) : null;
   if (visual && hasClient) {
     return (
-      <div className="px-3 py-1.5">
+      <div className="px-3 py-1.5" data-response-id={step.id}>
         <VisualReplyView runId={runId} stepId={step.id} visual={visual} />
       </div>
     );
