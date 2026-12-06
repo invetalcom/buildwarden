@@ -272,6 +272,36 @@ export class ChatWorkerHost extends AppService<
       }
     };
 
+    const saveFinalChatEvent = async (
+      type: "status" | "error",
+      title: string,
+      content: string,
+      metadata?: Record<string, unknown>,
+    ): Promise<void> => {
+      try {
+        const step = await this.services.runEvents.appendChatEvent(chat.id, type, title, content, metadata);
+        this.services.runEvents.emitChatEvent(chat.id, {
+          runId: chat.id,
+          type,
+          title: step.title,
+          content,
+          ...(metadata ? { metadata } : {}),
+          createdAt: step.createdAt,
+          step,
+        });
+      } catch (appendError) {
+        this.logControllerError("Could not save the final event of a chat.", appendError, { chatId: chat.id });
+        this.services.runEvents.emitChatEvent(chat.id, {
+          runId: chat.id,
+          type,
+          title,
+          content,
+          ...(metadata ? { metadata } : {}),
+          createdAt: new Date().toISOString(),
+        });
+      }
+    };
+
     const settleUnexpectedFailure = async (title: string, errorMessage: string) => {
       if (settled) return;
       const active = this.services.activeWorkers.chatWorkers.get(chat.id);
@@ -279,26 +309,7 @@ export class ChatWorkerHost extends AppService<
       settled = true;
       try {
         this.db.updateChatStatus(chat.id, "failed", { errorMessage, finishedAt: new Date().toISOString() });
-        try {
-          const step = await this.services.runEvents.appendChatEvent(chat.id, "error", title, errorMessage);
-          this.services.runEvents.emitChatEvent(chat.id, {
-            runId: chat.id,
-            type: "error",
-            title: step.title,
-            content: errorMessage,
-            createdAt: step.createdAt,
-            step,
-          });
-        } catch (appendError) {
-          this.logControllerError("Could not save the final failure event of a chat.", appendError, { chatId: chat.id });
-          this.services.runEvents.emitChatEvent(chat.id, {
-            runId: chat.id,
-            type: "error",
-            title,
-            content: errorMessage,
-            createdAt: new Date().toISOString(),
-          });
-        }
+        await saveFinalChatEvent("error", title, errorMessage);
       } finally {
         releaseChatWorker();
       }
@@ -354,38 +365,45 @@ export class ChatWorkerHost extends AppService<
       if (payload.type === "done") {
         if (settled) return;
         settled = true;
+        let completed = false;
         try {
-          const currentChat = this.applyChatWorkerUsageUpdate(chat, payload.result.usage, usageTracker);
-          const nextInputTokens = currentChat.inputTokens;
-          const nextOutputTokens = currentChat.outputTokens;
-          if (this.services.activeWorkers.chatWorkers.get(chat.id)?.carriesRunContext) this.services.chats.markRunContextDelivered(chat);
-          if (payload.result.providerSessionRuntime) {
-            this.services.turnState.upsertProviderSessionRuntime("chat", chat.id, provider, model.modelId, payload.result.providerSessionRuntime);
+          let completionMetadata: { inputTokens: number; outputTokens: number; usageTotals: typeof payload.result.usage };
+          try {
+            const currentChat = this.applyChatWorkerUsageUpdate(chat, payload.result.usage, usageTracker);
+            const nextInputTokens = currentChat.inputTokens;
+            const nextOutputTokens = currentChat.outputTokens;
+            if (this.services.activeWorkers.chatWorkers.get(chat.id)?.carriesRunContext) this.services.chats.markRunContextDelivered(chat);
+            if (payload.result.providerSessionRuntime) {
+              this.services.turnState.upsertProviderSessionRuntime("chat", chat.id, provider, model.modelId, payload.result.providerSessionRuntime);
+            }
+            this.db.updateChatStatus(chat.id, "completed", {
+              lastProviderResponseId: payload.result.responseId,
+              inputTokens: nextInputTokens,
+              outputTokens: nextOutputTokens,
+              finishedAt: new Date().toISOString(),
+            });
+            completed = true;
+            completionMetadata = {
+              inputTokens: nextInputTokens,
+              outputTokens: nextOutputTokens,
+              usageTotals: payload.result.usage,
+            };
+          } catch (error) {
+            const errorMessage = error instanceof Error ? error.message : String(error);
+            this.logControllerError("Could not settle a finished chat turn.", error, { chatId: chat.id });
+            this.db.updateChatStatus(chat.id, "failed", {
+              errorMessage,
+              finishedAt: new Date().toISOString(),
+            });
+            await saveFinalChatEvent("error", "Chat failed", errorMessage);
+            return;
           }
-          this.db.updateChatStatus(chat.id, "completed", {
-            lastProviderResponseId: payload.result.responseId,
-            inputTokens: nextInputTokens,
-            outputTokens: nextOutputTokens,
-            finishedAt: new Date().toISOString(),
-          });
-          await this.services.runEvents.appendChatEvent(chat.id, "status", "Chat completed", "Chat completed successfully.", {
-            inputTokens: nextInputTokens,
-            outputTokens: nextOutputTokens,
-            usageTotals: payload.result.usage,
-          });
-          this.services.runEvents.emitChatEvent(chat.id, {
-            runId: chat.id,
-            type: "status",
-            title: "Chat completed",
-            content: "Chat completed successfully.",
-            metadata: { inputTokens: nextInputTokens, outputTokens: nextOutputTokens, usageTotals: payload.result.usage },
-            createdAt: new Date().toISOString(),
-          });
+          await saveFinalChatEvent("status", "Chat completed", "Chat completed successfully.", completionMetadata);
         } finally {
           releaseChatWorker();
           await worker.terminate().catch(() => undefined);
         }
-        this.services.followUps.dispatchQueuedFollowUpsInBackground("chat", chat.id);
+        if (completed) this.services.followUps.dispatchQueuedFollowUpsInBackground("chat", chat.id);
         return;
       }
 
@@ -401,14 +419,7 @@ export class ChatWorkerHost extends AppService<
             errorMessage: payload.error,
             finishedAt: new Date().toISOString(),
           });
-          await this.services.runEvents.appendChatEvent(chat.id, "error", "Chat failed", payload.error);
-          this.services.runEvents.emitChatEvent(chat.id, {
-            runId: chat.id,
-            type: "error",
-            title: "Chat failed",
-            content: payload.error,
-            createdAt: new Date().toISOString(),
-          });
+          await saveFinalChatEvent("error", "Chat failed", payload.error);
         } finally {
           releaseChatWorker();
           await worker.terminate().catch(() => undefined);

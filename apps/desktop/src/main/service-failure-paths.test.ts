@@ -560,6 +560,38 @@ describe("chats", () => {
     await vi.waitFor(() => expect(chatEvents.at(-1)).toMatchObject({ chatId: chat.id, type: "error", content: "out of memory" }));
   });
 
+  it("fails and releases a chat when settling its done payload throws before status update", async () => {
+    const { db, controller, provider, model, chatEvents } = await setup();
+    const chat = await controller.createChat({ providerAccountId: provider.id, modelId: model.id, prompt: "Hi" });
+    vi.spyOn(serviceOf(controller, "turnState"), "upsertProviderSessionRuntime").mockImplementationOnce(() => {
+      throw new Error("runtime store unavailable");
+    });
+    workers.instances[0]!.emit("message", {
+      type: "done",
+      result: {
+        summary: "Answer",
+        responseId: "resp-1",
+        usage: { inputTokens: 1, outputTokens: 1, cachedInputTokens: 0, totalTokens: 2 },
+        providerSessionRuntime: { sessionId: "sess-1" },
+      },
+    });
+    await vi.waitFor(() => expect(serviceOf(controller, "activeWorkers").chatWorkers.has(chat.id)).toBe(false));
+    expect(db.getChat(chat.id).status).toBe("failed");
+    expect(chatEvents.at(-1)).toMatchObject({ chatId: chat.id, type: "error", title: "Chat failed", content: "runtime store unavailable" });
+  });
+
+  it("completes, emits and dispatches queued follow-ups when saving the final chat event fails", async () => {
+    const { db, controller, provider, model, chatEvents } = await setup();
+    const chat = await controller.createChat({ providerAccountId: provider.id, modelId: model.id, prompt: "Hi" });
+    vi.spyOn(serviceOf(controller, "runEvents"), "appendChatEvent").mockRejectedValueOnce(new Error("disk full"));
+    const dispatchSpy = vi.spyOn(serviceOf(controller, "followUps"), "dispatchQueuedFollowUpsInBackground");
+    workers.instances[0]!.emit("message", doneMessage("Answer"));
+    await vi.waitFor(() => expect(serviceOf(controller, "activeWorkers").chatWorkers.has(chat.id)).toBe(false));
+    expect(db.getChat(chat.id).status).toBe("completed");
+    expect(chatEvents.at(-1)).toMatchObject({ chatId: chat.id, type: "status", title: "Chat completed" });
+    expect(dispatchSpy).toHaveBeenCalledWith("chat", chat.id);
+  });
+
   it("keeps the selected chat when another chat is deleted", async () => {
     const { db, controller, provider, model } = await setup();
     const kept = db.createChat(provider.id, model.id, "Kept");
