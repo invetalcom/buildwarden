@@ -80,6 +80,23 @@ describe("browser preview tile", () => {
     expect(getPreview).toHaveBeenLastCalledWith("r", 7);
   });
 
+  it("shows a pending request that takes too long as reconnecting, without sending another", async () => {
+    const getPreview = vi.fn<() => Promise<RunBrowserPreview | null>>().mockResolvedValue(sample);
+    const client = { capabilities: { platform: "web", browserControl: true }, getRunBrowserPreview: getPreview, onRunEvent: () => () => undefined } as unknown as BuildWardenClient;
+    await act(async () => root.render(<BuildWardenClientProvider client={client}><RunBrowserPreviewTile runId="r" active onOpen={() => undefined} /></BuildWardenClientProvider>));
+    expect(container.textContent).toContain("Browser in use");
+    let answer: (preview: RunBrowserPreview | null) => void = () => undefined;
+    getPreview.mockImplementation(() => new Promise((resolve) => { answer = resolve; }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(500); });
+    const calls = getPreview.mock.calls.length;
+    await act(async () => { await vi.advanceTimersByTimeAsync(2500); });
+    expect(container.textContent).toContain("Reconnecting");
+    expect(getPreview).toHaveBeenCalledTimes(calls);
+    getPreview.mockResolvedValue(sample);
+    await act(async () => answer(sample));
+    expect(container.textContent).not.toContain("Reconnecting");
+  });
+
   it("does not restore an in-flight thumbnail after the desktop session ended", async () => {
     let listener!: (event: RunBrowserEvent) => void;
     let resolve!: (value: RunBrowserPreview) => void;

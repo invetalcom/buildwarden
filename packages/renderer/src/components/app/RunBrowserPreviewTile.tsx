@@ -81,9 +81,15 @@ const ActiveBrowserPreviewTile = ({ runId, active, onOpen }: Props) => {
     };
     // Poll quickly only while a browser session is open; otherwise check now and then whether one started.
     // One timer at a time: a session that starts between polls switches to the short delay at once.
+    // The timer does not wait for the request: a tick while one is pending only checks whether the
+    // connection went stale, and refresh starts no second request.
     function schedule() {
       window.clearTimeout(timer);
-      timer = window.setTimeout(() => { void refresh().finally(() => { if (!disposed) schedule(); }); }, delay());
+      timer = window.setTimeout(() => {
+        if (disposed) return;
+        void refresh();
+        schedule();
+      }, delay());
     }
     function setSessionActive(active: boolean) {
       const started = active && !sessionActive;
