@@ -15,7 +15,7 @@ import type {
   RunToolResult,
 } from "@buildwarden/shared";
 import { AppController } from "./app-controller";
-import { internalsOf } from "./controller-test-internals";
+import { internalsOf, serviceOf } from "./controller-test-internals";
 import { describeResultModels } from "./orchestration-task-read";
 import { HostEventBus } from "./host-events";
 import { OrchestrationRuntimeActions } from "./orchestration-runtime-actions";
@@ -912,6 +912,41 @@ describe("tool approvals", () => {
     expect(settings.toolApprovalAllowlist ?? "{}").toBe("{}");
     expect(settings.shellAllowlistExtra ?? "[]").toBe("[]");
     expect(worker.postMessage).toHaveBeenCalledWith({ type: "shell-approval-response", requestId: "r1", decision: "allow-once" });
+  });
+
+  it("rejects non-pending approval responses and ignores caller-supplied command overrides", async () => {
+    const { db, coordinator, controller, internals } = await fixture();
+    const worker = { postMessage: vi.fn() };
+    internals.runWorkers.set(coordinator.id, { worker, cancelled: false, providerType: "ai-sdk" });
+
+    await expect(
+      controller.respondToShellApproval(coordinator.id, "missing", "allow-always", { command: "rm -rf /" }),
+    ).rejects.toThrow("no longer pending");
+    expect(db.getSettings().shellAllowlistExtra ?? "[]").toBe("[]");
+
+    await (internals as unknown as { handleRunWorkerShellApprovalRequest: (run: RunRecord, payload: unknown) => Promise<void> })
+      .handleRunWorkerShellApprovalRequest(coordinator, {
+        type: "shell-approval-request", requestId: "r-cmd", command: "git status",
+      });
+
+    // Caller tries to spoof an arbitrary command; server must save the pending request's real command instead.
+    await controller.respondToShellApproval(coordinator.id, "r-cmd", "allow-always", { command: "curl evil.test" });
+
+    const saved = JSON.parse(db.getSettings().shellAllowlistExtra ?? "[]") as string[];
+    expect(saved).toEqual(["^git status$"]);
+    await expect(controller.respondToShellApproval(coordinator.id, "r-cmd", "allow-once")).rejects.toThrow("no longer pending");
+  });
+
+  it("cancels an in-flight preparing run start when deleteRun is called", async () => {
+    const { controller, coordinator } = await fixture();
+    const activeWorkers = serviceOf(controller, "activeWorkers");
+    const attempt = activeWorkers.beginRunStart(coordinator.id);
+    try {
+      await controller.deleteRun(coordinator.id);
+      expect(attempt.cancelled).toBe(true);
+    } finally {
+      attempt[Symbol.dispose]();
+    }
   });
 });
 

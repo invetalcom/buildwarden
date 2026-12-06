@@ -367,6 +367,7 @@ export class RunDeletionService extends AppService<
     this.services.titles.sessionTitleServiceInstance?.cancel("run", runId);
     const run = this.db.getRun(runId);
     this.assertRunCanBeDeleted(run);
+    this.services.activeWorkers.cancelRunStart(runId);
     await this.services.council.deleteCouncilChildren(run);
     const orchestration = this.db.getOrchestrationByCoordinatorRunId(runId);
     if (orchestration) {
@@ -477,6 +478,7 @@ export class RunDeletionService extends AppService<
     context: "run" | "project",
     options: { preserveBranch?: boolean } = {},
   ): Promise<void> {
+    this.services.activeWorkers.cancelRunStart(run.id);
     const active = this.services.activeWorkers.runWorkers.get(run.id);
     const cleanupErrors: string[] = [];
 
