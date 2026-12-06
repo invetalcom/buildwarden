@@ -363,6 +363,7 @@ export const RunDetailPage = ({
   });
   const [isResizingSplit, setIsResizingSplit] = useState(false);
   const splitContainerRef = useRef<HTMLDivElement>(null);
+  const activityPaneRef = useRef<HTMLDivElement>(null);
   const splitResizeStartRef = useRef<{ x: number; y: number; pct: number } | null>(null);
 
   // Which secondary panel tab is currently in view
@@ -597,6 +598,18 @@ export const RunDetailPage = ({
   useEffect(() => {
     if (!isResizingSplit) return;
 
+    let frameId = 0;
+    let latestPct: number | null = null;
+    const applySplitStyle = (pct: number) => {
+      const pane = activityPaneRef.current;
+      if (!pane) return;
+      if (secondaryPanelPosition === "right") {
+        pane.style.width = `${pct}%`;
+      } else {
+        pane.style.flexBasis = `${pct}%`;
+      }
+    };
+
     const handleMouseMove = (e: MouseEvent) => {
       const start = splitResizeStartRef.current;
       const container = splitContainerRef.current;
@@ -610,10 +623,24 @@ export const RunDetailPage = ({
         if (!rect.height) return;
         pct = Math.min(80, Math.max(20, start.pct + ((e.clientY - start.y) / rect.height) * 100));
       }
-      setSplitPct(pct);
+      latestPct = pct;
+      if (!frameId) {
+        frameId = requestAnimationFrame(() => {
+          frameId = 0;
+          if (latestPct !== null) applySplitStyle(latestPct);
+        });
+      }
     };
 
     const stopResize = () => {
+      if (frameId) {
+        cancelAnimationFrame(frameId);
+        frameId = 0;
+      }
+      if (latestPct !== null) {
+        applySplitStyle(latestPct);
+        setSplitPct(latestPct);
+      }
       setIsResizingSplit(false);
       splitResizeStartRef.current = null;
       document.body.style.cursor = "";
@@ -626,6 +653,7 @@ export const RunDetailPage = ({
     window.addEventListener("mouseup", stopResize);
 
     return () => {
+      if (frameId) cancelAnimationFrame(frameId);
       window.removeEventListener("mousemove", handleMouseMove);
       window.removeEventListener("mouseup", stopResize);
       document.body.style.cursor = "";
@@ -1569,6 +1597,7 @@ export const RunDetailPage = ({
         {/* Left / Top pane – Activity Log */}
         {showActivity ? (
           <div
+            ref={activityPaneRef}
             data-run-dock-host
             // The prompt box is only below the log when the side panels are not docked there.
             data-panels-below={hasSecondaryPanels && secondaryPanelPosition !== "right" ? "true" : undefined}

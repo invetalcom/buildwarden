@@ -144,6 +144,9 @@ export const RunWorktreeTerminal = ({
 
     let tornDown = false;
     let mountFrameId = 0;
+    let resizeFrameId = 0;
+    let lastSentCols = -1;
+    let lastSentRows = -1;
 
     configureTerminalClipboard(term, () => cancelled || tornDown);
 
@@ -175,7 +178,7 @@ export const RunWorktreeTerminal = ({
     const unsubData = buildwarden.onRunTerminalData(receiveEvent);
     const unsubExit = buildwarden.onRunTerminalExit(receiveEvent);
 
-    const pushSize = () => {
+    const pushSize = (force = false) => {
       if (cancelled || tornDown) {
         return;
       }
@@ -187,13 +190,15 @@ export const RunWorktreeTerminal = ({
       const dims = fit.proposeDimensions();
       const cols = Math.max(MIN_COLS, dims?.cols ?? 80);
       const rows = Math.max(MIN_ROWS, dims?.rows ?? 24);
-      if (ptyStarted) {
+      if (ptyStarted && (force || cols !== lastSentCols || rows !== lastSentRows)) {
+        lastSentCols = cols;
+        lastSentRows = rows;
         void buildwarden.runTerminalResize({ sessionId, cols, rows });
       }
     };
 
     // A new font changes the cell size: fit the grid to the panel again and tell the shell its new size.
-    const themeObserver = observeTerminalThemeChanges(el, term, pushSize);
+    const themeObserver = observeTerminalThemeChanges(el, term, () => pushSize(true));
     let ro: ResizeObserver | null = null;
     const teardown = () => {
       if (tornDown) return;
@@ -201,6 +206,10 @@ export const RunWorktreeTerminal = ({
       if (mountFrameId) {
         cancelAnimationFrame(mountFrameId);
         mountFrameId = 0;
+      }
+      if (resizeFrameId) {
+        cancelAnimationFrame(resizeFrameId);
+        resizeFrameId = 0;
       }
       pending.length = 0;
       ro?.disconnect();
@@ -246,7 +255,7 @@ export const RunWorktreeTerminal = ({
         pending.length = 0;
         attached = true;
         if (!ptyStarted) term.writeln("\r\n[Shell exited. Use Restart to start a new shell.]");
-        pushSize();
+        pushSize(true);
       })();
 
       try {
@@ -262,8 +271,13 @@ export const RunWorktreeTerminal = ({
     };
 
     ro = new ResizeObserver(() => {
-      pushSize();
       void ensurePtyStarted();
+      if (resizeFrameId) return;
+      resizeFrameId = requestAnimationFrame(() => {
+        resizeFrameId = 0;
+        if (cancelled || tornDown) return;
+        pushSize();
+      });
     });
     ro.observe(el);
 
