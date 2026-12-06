@@ -43,11 +43,14 @@ export const ContextWindowBadge = ({
   const ringSize = 24;
   const radius = 10;
   const circumference = 2 * Math.PI * radius;
+  const hasReportedUsage = hasReportedContextUsage(tokenUsage);
 
   useEffect(() => {
     let cancelled = false;
     setExactTextTokenCounts(null);
-    if (!open) {
+    // Usage the provider reports replaces the estimate, so the tokenizer (a 2 MB worker) is not
+    // loaded for it.
+    if (!open || hasReportedUsage) {
       return;
     }
     const timer = window.setTimeout(() => {
@@ -62,11 +65,10 @@ export const ContextWindowBadge = ({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [deferredHistoryText, deferredPrompt, open]);
+  }, [deferredHistoryText, deferredPrompt, hasReportedUsage, open]);
 
   const reportedUsed = tokenUsage?.usedTokens ?? tokenUsage?.lastUsedTokens;
   const reportedMax = tokenUsage?.maxTokens;
-  const hasReportedUsage = hasReportedContextUsage(tokenUsage);
   const estimate = useMemo(() => {
     if (hasReportedUsage && typeof reportedUsed === "number" && typeof reportedMax === "number") {
       const usedTokens = Math.min(reportedUsed, reportedMax);
