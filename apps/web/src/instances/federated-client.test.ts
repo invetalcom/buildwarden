@@ -1,6 +1,6 @@
 /** @vitest-environment happy-dom */
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { APP_SETTING_KEYS, type AppSnapshot } from "@buildwarden/shared";
+import { APP_SETTING_KEYS, extractStoredAttachmentsFromMetadata, isAttachmentBlobId, type AppSnapshot } from "@buildwarden/shared";
 import type { BuildWardenClient } from "@buildwarden/renderer";
 import { scopedId } from "../../../../packages/renderer/src/lib/instance-identity";
 import { runWorktreeTerminalSessionId } from "../../../../packages/renderer/src/components/app/run-worktree-terminal-session";
@@ -374,5 +374,47 @@ describe("integrated multi-instance workspace", () => {
     const listed = await client.listAcpAgentSessions(scopedId("b", "provider"), scopedId("b", "project"));
     expect((b as unknown as Record<string, ReturnType<typeof vi.fn>>).listAcpAgentSessions).toHaveBeenCalledWith("provider", "project");
     expect(listed.sessions[0]?.sessionId).toBe(scopedId("b", "sess-1"));
+  });
+
+  it("retains federated stored attachment blob references in transcripts and routes fetches to the owning host", async () => {
+    const { client, b } = setup();
+    const rawBlobId = "a".repeat(64);
+    (b as unknown as Record<string, unknown>).getChatDetail = vi.fn(async () => ({
+      chat: { id: "chat-1", runId: "chat-1", status: "completed" },
+      steps: [{
+        id: "step-1",
+        chatId: "chat-1",
+        eventType: "output",
+        title: "Assistant",
+        content: "",
+        createdAt: "2026-12-06T20:00:00Z",
+        metadataJson: JSON.stringify({
+          attachments: [
+            { fileName: "diagram.png", mimeType: "image/png", blobId: rawBlobId, byteLength: 1024 },
+            { fileName: "bad.png", mimeType: "image/png", blobId: "../escape", byteLength: 12 },
+          ],
+        }),
+      }],
+    }));
+    (b as unknown as Record<string, unknown>).getAttachmentBlob = vi.fn(async (id: string) => ({
+      blobId: id,
+      dataBase64: "iVBORw0KGgo=",
+    }));
+
+    const detail = await client.getChatDetail(scopedId("b", "chat-1"));
+    const stored = extractStoredAttachmentsFromMetadata(JSON.parse(detail.steps[0]!.metadataJson) as Record<string, unknown>);
+    expect(stored).toEqual([{
+      fileName: "diagram.png",
+      mimeType: "image/png",
+      blobId: scopedId("b", rawBlobId),
+      byteLength: 1024,
+    }]);
+    // Host-side validator remains strict 64-hex while transcript reader accepts scoped references.
+    expect(isAttachmentBlobId(stored[0]!.blobId)).toBe(false);
+    expect(isAttachmentBlobId(rawBlobId)).toBe(true);
+
+    const blob = await client.getAttachmentBlob(stored[0]!.blobId!);
+    expect((b as unknown as Record<string, ReturnType<typeof vi.fn>>).getAttachmentBlob).toHaveBeenCalledWith(rawBlobId);
+    expect(blob).toEqual({ blobId: scopedId("b", rawBlobId), dataBase64: "iVBORw0KGgo=" });
   });
 });

@@ -4644,6 +4644,36 @@ export const ATTACHMENT_BLOB_ID_PATTERN = /^[a-f0-9]{64}$/;
 export const isAttachmentBlobId = (value: unknown): value is string =>
   typeof value === "string" && ATTACHMENT_BLOB_ID_PATTERN.test(value);
 
+const SCOPED_ATTACHMENT_BLOB_PREFIX = "bw-instance:";
+
+/**
+ * Accepts either a raw 64-hex attachment blob ID (local host) or a federated instance-scoped
+ * blob reference (`bw-instance:<encodedInstanceId>:<64-hex>`) used in multi-host transcripts.
+ * Host disk/RPC/IPC handlers must continue validating raw IDs with `isAttachmentBlobId`.
+ */
+export const isAttachmentBlobReference = (value: unknown): value is string => {
+  if (isAttachmentBlobId(value)) {
+    return true;
+  }
+  if (typeof value !== "string" || !value.startsWith(SCOPED_ATTACHMENT_BLOB_PREFIX)) {
+    return false;
+  }
+  const separator = value.indexOf(":", SCOPED_ATTACHMENT_BLOB_PREFIX.length);
+  if (separator <= SCOPED_ATTACHMENT_BLOB_PREFIX.length) {
+    return false;
+  }
+  const encodedInstanceId = value.slice(SCOPED_ATTACHMENT_BLOB_PREFIX.length, separator);
+  const rawBlobId = value.slice(separator + 1);
+  if (!isAttachmentBlobId(rawBlobId)) {
+    return false;
+  }
+  try {
+    return decodeURIComponent(encodedInstanceId).length > 0;
+  } catch {
+    return false;
+  }
+};
+
 /**
  * An attachment as persisted on a chat, run, or bookmark step. Small files keep their data inline;
  * larger ones reference a content-addressed file that clients load on demand.
@@ -4843,7 +4873,7 @@ export function extractStoredAttachmentsFromMetadata(metadata: Record<string, un
       return [{ ...shared, dataBase64 }];
     }
     const byteLength = attachment.byteLength;
-    if (isAttachmentBlobId(attachment.blobId) && typeof byteLength === "number" && Number.isSafeInteger(byteLength) && byteLength >= 0) {
+    if (isAttachmentBlobReference(attachment.blobId) && typeof byteLength === "number" && Number.isSafeInteger(byteLength) && byteLength >= 0) {
       return [{ ...shared, blobId: attachment.blobId, byteLength }];
     }
     return [];
