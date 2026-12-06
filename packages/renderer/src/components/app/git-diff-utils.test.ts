@@ -79,4 +79,36 @@ describe("git diff utilities", () => {
       files: [],
     });
   });
+
+  it("decodes Git octal-escaped and C-quoted filenames in diff summaries", () => {
+    const quotedPatch = [
+      'diff --git "a/src/caf\\303\\251.ts" "b/src/caf\\303\\251.ts"',
+      '--- "a/src/caf\\303\\251.ts"',
+      '+++ "b/src/caf\\303\\251.ts"',
+      "@@ -1 +1 @@",
+      "-old",
+      "+new",
+      'diff --git "a/src/old \\"caf\\303\\251\\".ts" "b/src/new \\"caf\\303\\251\\".ts"',
+      "similarity index 100%",
+      'rename from "src/old \\"caf\\303\\251\\".ts"',
+      'rename to "src/new \\"caf\\303\\251\\".ts"',
+      'diff --git "a/src/deleted-caf\\303\\251.ts" "b/src/deleted-caf\\303\\251.ts"',
+      "deleted file mode 100644",
+      '--- "a/src/deleted-caf\\303\\251.ts"',
+      "+++ /dev/null",
+      "@@ -1 +0,0 @@",
+      "-gone",
+    ].join("\n");
+
+    expect(summarizeDiffStats(quotedPatch)).toEqual({
+      totalFiles: 3,
+      totalAdditions: 1,
+      totalDeletions: 2,
+      files: [
+        { path: "src/café.ts", additions: 1, deletions: 1 },
+        { path: 'src/new "café".ts', additions: 0, deletions: 0 },
+        { path: "src/deleted-café.ts", additions: 0, deletions: 1 },
+      ],
+    });
+  });
 });

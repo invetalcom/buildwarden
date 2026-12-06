@@ -1,3 +1,5 @@
+import { unquoteGitPath } from "@buildwarden/shared";
+
 export type GitDiffFileStat = {
   path: string;
   additions: number;
@@ -14,16 +16,33 @@ export const looksLikeGitDiff = (value: string) => {
   return trimmed.startsWith("diff --git ") || trimmed.startsWith("--- ") || trimmed.startsWith("@@ ");
 };
 
+const QUOTED_DIFF_NEW_PATH = /"b\/((?:[^"\\]|\\.)*)"$/;
+
 const parseDiffHeaderPath = (raw: string): string => {
   const withoutTab = raw.split("\t")[0] ?? raw;
   const trimmed = withoutTab.trim();
-  const unquoted = trimmed.startsWith('"') && trimmed.endsWith('"') ? trimmed.slice(1, -1) : trimmed;
+  const unquoted = trimmed.startsWith('"') && trimmed.endsWith('"') && trimmed.length >= 2
+    ? unquoteGitPath(trimmed.slice(1, -1))
+    : trimmed;
   if (unquoted === NULL_DEVICE_PATH) return NULL_DEVICE_PATH;
   return normalizeDiffPathSegment(unquoted);
 };
 
 const parseGitDiffLinePath = (line: string): string => {
+  const quoted = QUOTED_DIFF_NEW_PATH.exec(line);
+  if (quoted) {
+    return normalizeDiffPathSegment(unquoteGitPath(quoted[1] ?? ""));
+  }
   const rest = line.slice("diff --git ".length).trim();
+  const half = (rest.length - 1) / 2;
+  if (
+    Number.isInteger(half)
+    && rest.startsWith("a/")
+    && rest.slice(half, half + 3) === " b/"
+    && rest.slice(2, half) === rest.slice(half + 3)
+  ) {
+    return normalizeDiffPathSegment(rest.slice(half + 3));
+  }
   const bMarker = rest.lastIndexOf(" b/");
   if (bMarker >= 0) {
     return normalizeDiffPathSegment(rest.slice(bMarker + 1));
@@ -97,12 +116,12 @@ export const summarizeDiffStats = (
     }
     if (rawLine.startsWith("rename to ")) {
       const file = ensureFile("");
-      file.path = normalizeDiffPathSegment(rawLine.slice("rename to ".length));
+      file.path = parseDiffHeaderPath(rawLine.slice("rename to ".length));
       continue;
     }
     if (rawLine.startsWith("rename from ")) {
       const file = ensureFile("");
-      file.prevPath = normalizeDiffPathSegment(rawLine.slice("rename from ".length));
+      file.prevPath = parseDiffHeaderPath(rawLine.slice("rename from ".length));
       continue;
     }
     if (rawLine.startsWith("--- ")) {

@@ -2856,7 +2856,7 @@ const GIT_PATH_ESCAPES: Record<string, number> = { a: 7, b: 8, t: 9, n: 10, v: 1
  * Decodes a path Git wrote in C-style quotes. Other UTF-8 bytes are octal escapes, unless
  * core.quotePath is off: then characters such as emoji stay literal and are read whole.
  */
-const unquoteGitPath = (quoted: string): string => {
+export const unquoteGitPath = (quoted: string): string => {
   const bytes: number[] = [];
   const encoder = new TextEncoder();
   for (let index = 0; index < quoted.length; index += 1) {
