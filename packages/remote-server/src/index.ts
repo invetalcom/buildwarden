@@ -907,7 +907,9 @@ const writeStaticResponse = (
       // Network images are rendered only after per-URL user consent in ResponseImage.
       "img-src 'self' https: http: data: blob:",
       "font-src 'self' data:",
-      "connect-src 'self'",
+      "manifest-src 'self'",
+      "connect-src 'self' https://*.ts.net wss://*.ts.net",
+      "frame-src 'self' https://*.ts.net",
       "object-src 'none'",
       "frame-ancestors 'none'",
       "base-uri 'none'",

@@ -835,7 +835,10 @@ describe("remote access authentication", () => {
 
     const indexResponse = await fetch(`${info.baseUrl}/`);
     expect(indexResponse.status).toBe(200);
-    expect(indexResponse.headers.get("content-security-policy")).toContain("default-src 'self'");
+    const indexCsp = indexResponse.headers.get("content-security-policy") ?? "";
+    expect(indexCsp).toContain("default-src 'self'");
+    expect(indexCsp).toContain("connect-src 'self' https://*.ts.net wss://*.ts.net");
+    expect(indexCsp).toContain("frame-src 'self' https://*.ts.net");
     expect(indexResponse.headers.get("cache-control")).toBe("no-cache");
     await expect(indexResponse.text()).resolves.toContain("BuildWarden Remote");
 
