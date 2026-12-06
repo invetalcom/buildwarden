@@ -11,6 +11,7 @@ import {
   type ManageOwnedProcessesInput,
   type OwnedProcessEndReason,
   type OwnedProcessOutput,
+  type OwnedProcessOutputCursor,
   type OwnedProcessOwner,
   type OwnedProcessRecord,
   type OwnedProcessesSnapshot,
@@ -87,9 +88,21 @@ interface TrackedProcess {
   lastCpuTimeMs: number | null;
   lastSampleAtMs: number | null;
   stopRequest: Exclude<OwnedProcessEndReason, "exited"> | null;
-  output: { text: string; truncated: boolean } | null;
+  output: CapturedOutput | null;
   child: ChildProcess | null;
 }
+
+/** Output of a restarted process. `version` is unique across processes and grows with each chunk. */
+interface CapturedOutput {
+  text: string;
+  truncated: boolean;
+  version: number;
+  /** Redacted texts recently sent, so a reader holding one of them gets only what follows it. */
+  served: Array<{ version: number; text: string }>;
+}
+
+let nextOutputVersion = 0;
+const SERVED_OUTPUT_VERSIONS = 4;
 
 interface PendingSpawn extends OwnedProcessSpawnReport {
   owner: OwnedProcessOwner;
@@ -217,10 +230,20 @@ export class OwnedProcessRegistry {
     return tracked.displayArgv ? redactArgv(tracked.displayArgv) : redactCommandLine(commandLine, { joinedArguments: true });
   }
 
-  getOutput(owner: OwnedProcessOwner, processId: string): OwnedProcessOutput {
+  getOutput(owner: OwnedProcessOwner, processId: string, cursor?: OwnedProcessOutputCursor): OwnedProcessOutput {
     const tracked = this.find(owner, processId);
-    // Output leaves the host like snapshots do, and a command may echo its own arguments.
-    return { processId, text: redactCommandLine(tracked.output?.text ?? ""), truncated: tracked.output?.truncated ?? false };
+    const output = tracked.output;
+    if (!output) return { processId, text: "", truncated: false };
+    const { truncated, version } = output;
+    // Readers poll a running process; most polls find nothing new.
+    if (cursor?.version === version) return { processId, text: "", truncated, version, unchanged: true };
+    // Output leaves the host like snapshots do, and a command may echo its own arguments. The whole
+    // text is redacted, so a secret cut by the reader's cursor is still recognized.
+    const text = redactCommandLine(output.text);
+    const held = cursor && output.served.find((served) => served.version === cursor.version && served.text.length === cursor.length);
+    output.served = [{ version, text }, ...output.served.filter((served) => served.version !== version)].slice(0, SERVED_OUTPUT_VERSIONS);
+    if (held && text.startsWith(held.text)) return { processId, text: text.slice(held.text.length), truncated, version, appendedTo: held.text.length };
+    return { processId, text, truncated, version };
   }
 
   async manage(input: ManageOwnedProcessesInput): Promise<OwnedProcessesSnapshot> {
@@ -795,12 +818,13 @@ export class OwnedProcessRegistry {
       lastCpuTimeMs: null,
       lastSampleAtMs: null,
       stopRequest: null,
-      output: { text: "", truncated: false },
+      output: { text: "", truncated: false, version: ++nextOutputVersion, served: [] },
       child,
     };
     const append = (chunk: Buffer | string) => {
       const output = replacement.output!;
       output.text += chunk.toString();
+      output.version = ++nextOutputVersion;
       if (output.text.length > OUTPUT_LIMIT_CHARS) {
         output.text = output.text.slice(output.text.length - OUTPUT_LIMIT_CHARS);
         output.truncated = true;

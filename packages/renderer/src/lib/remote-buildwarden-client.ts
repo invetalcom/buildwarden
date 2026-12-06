@@ -611,7 +611,7 @@ export const createRemoteBuildWardenClient = (options: RemoteBuildWardenClientOp
     // The host rejects the whole subscription for sessions without admin, so only admins subscribe.
     onProviderCliUpdatesChanged: (listener) => capabilities.settings ? subscribe("provider-cli-updates", listener) : () => undefined,
     getOwnedProcesses: (owner) => invoke("getOwnedProcesses", [owner]),
-    getOwnedProcessOutput: (owner, processId) => invoke("getOwnedProcessOutput", [owner, processId]),
+    getOwnedProcessOutput: (owner, processId, cursor) => invoke("getOwnedProcessOutput", [owner, processId, cursor]),
     // The host checks the owner's operate scope, so runs and chats travel as separate operations.
     manageOwnedProcesses: async (input) => {
       if (input.owner.kind === "run") {

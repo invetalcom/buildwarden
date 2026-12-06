@@ -1,7 +1,9 @@
 import {
   isManageOwnedProcessesInput,
+  isOwnedProcessOutputCursor,
   isOwnedProcessOwner,
   type ManageOwnedProcessesInput,
+  type OwnedProcessOutputCursor,
   type OwnedProcessOwner,
   type OwnedProcessOwnerKind,
 } from "@buildwarden/shared";
@@ -11,8 +13,8 @@ const MAX_PROCESS_ID_LENGTH = 128;
 export const isOwnedProcessesRemoteArgs = (args: unknown[]): args is [OwnedProcessOwner] =>
   args.length === 1 && isOwnedProcessOwner(args[0]);
 
-export const isOwnedProcessOutputRemoteArgs = (args: unknown[]): args is [OwnedProcessOwner, string] =>
-  args.length === 2 && isOwnedProcessOwner(args[0]) &&
+export const isOwnedProcessOutputRemoteArgs = (args: unknown[]): args is [OwnedProcessOwner, string, OwnedProcessOutputCursor?] =>
+  (args.length === 2 || (args.length === 3 && isOwnedProcessOutputCursor(args[2]))) && isOwnedProcessOwner(args[0]) &&
   typeof args[1] === "string" && args[1].length > 0 && args[1].length <= MAX_PROCESS_ID_LENGTH;
 
 /**

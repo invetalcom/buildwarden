@@ -369,7 +369,7 @@ const api: DesktopApi = {
   },
   getOwnedProcesses: (owner) => invoke(IPC_CHANNELS.getOwnedProcesses, owner),
   manageOwnedProcesses: (input) => invoke(IPC_CHANNELS.manageOwnedProcesses, input),
-  getOwnedProcessOutput: (owner, processId) => invoke(IPC_CHANNELS.getOwnedProcessOutput, owner, processId),
+  getOwnedProcessOutput: (owner, processId, cursor) => invoke(IPC_CHANNELS.getOwnedProcessOutput, owner, processId, cursor),
   onOwnedProcessesChanged: (listener) => {
     const wrapped = (_event: Electron.IpcRendererEvent, snapshot: OwnedProcessesSnapshot) => listener(snapshot);
     ipcRenderer.on(IPC_CHANNELS.ownedProcessesChanged, wrapped);

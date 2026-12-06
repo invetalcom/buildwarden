@@ -51,7 +51,20 @@ export interface HostTerminal {
   onExit(listener: (event: HostTerminalExitEvent) => void): () => void;
 }
 
-type HostTerminalSession = { proc: IPty; cwd: string; subscriptions: Array<{ dispose(): void }> };
+type HostTerminalSession = {
+  proc: IPty;
+  cwd: string;
+  subscriptions: Array<{ dispose(): void }>;
+  /** Sends output held back by batching now, before a reader takes the scrollback. */
+  flushOutput?: () => void;
+};
+
+/**
+ * A shell can print thousands of small chunks per second, and each became an IPC message and a
+ * WebSocket frame. The first chunk after a pause goes out at once, so typing echoes without delay;
+ * chunks within this window after it go out together.
+ */
+export const TERMINAL_OUTPUT_BATCH_MS = 16;
 
 const runTerminalSessionIdForRun = (runId: string): string => `buildwarden-run-terminal:${runId}`;
 
@@ -121,6 +134,7 @@ export class HostTerminalService implements HostTerminal {
     const record = this.records.get(sessionId);
     if (record && record.runId !== runId) return { ok: false, error: "Terminal owner changed." };
     if (record && record.cwd === cwd && !input.restart) {
+      this.sessions.get(sessionId)?.flushOutput?.();
       return { ok: true, generation: record.generation, reused: true, scrollback: record.scrollback, sequence: record.sequence,
         status: record.status, shellFile: record.shellFile };
     }
@@ -158,21 +172,47 @@ export class HostTerminalService implements HostTerminal {
     const session: HostTerminalSession = { proc, cwd, subscriptions: [] };
     this.sessions.set(sessionId, session);
     logInfo("Started embedded run terminal session.", { sessionId, cwd });
+    // Output not sent yet. Its event carries the newest sequence, which covers every chunk in it.
+    let pending = "";
+    let batchTimer: ReturnType<typeof setTimeout> | null = null;
+    const sendPending = () => {
+      if (!pending) return;
+      const data = pending;
+      pending = "";
+      for (const listener of this.dataListeners) {
+        if (this.sessions.get(sessionId) !== session) break;
+        listener({ sessionId, generation: current.generation, data, sequence: current.sequence });
+      }
+    };
+    const endBatch = () => {
+      batchTimer = null;
+      if (!pending || this.sessions.get(sessionId) !== session) return;
+      sendPending();
+      batchTimer = setTimeout(endBatch, TERMINAL_OUTPUT_BATCH_MS);
+    };
+    session.flushOutput = () => {
+      if (batchTimer) clearTimeout(batchTimer);
+      batchTimer = null;
+      sendPending();
+    };
+    this.trackSubscription(sessionId, session, { dispose: () => { if (batchTimer) clearTimeout(batchTimer); batchTimer = null; pending = ""; } });
     this.trackSubscription(sessionId, session, proc.onData((data) => {
       if (this.sessions.get(sessionId) !== session) {
         return;
       }
       current.scrollback = (current.scrollback + data).slice(-MAX_SCROLLBACK);
       current.sequence++;
-      for (const listener of this.dataListeners) {
-        if (this.sessions.get(sessionId) !== session) break;
-        listener({ sessionId, generation: current.generation, data, sequence: current.sequence });
-      }
+      pending += data;
+      if (batchTimer) return;
+      sendPending();
+      batchTimer = setTimeout(endBatch, TERMINAL_OUTPUT_BATCH_MS);
     }));
     this.trackSubscription(sessionId, session, proc.onExit(({ exitCode }) => {
       if (this.sessions.get(sessionId) !== session) {
         return;
       }
+      // The last output precedes the exit notice.
+      session.flushOutput?.();
       this.sessions.delete(sessionId);
       current.status = "exited";
       this.disposeSubscriptions(session);

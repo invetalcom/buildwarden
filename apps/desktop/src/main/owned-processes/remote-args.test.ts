@@ -13,6 +13,9 @@ describe("owned process remote arguments", () => {
     expect(isOwnedProcessOutputRemoteArgs([chat, "4100-1"])).toBe(true);
     expect(isOwnedProcessOutputRemoteArgs([chat, ""])).toBe(false);
     expect(isOwnedProcessOutputRemoteArgs([chat, "x".repeat(129)])).toBe(false);
+    expect(isOwnedProcessOutputRemoteArgs([chat, "4100-1", { version: 7, length: 12 }])).toBe(true);
+    expect(isOwnedProcessOutputRemoteArgs([chat, "4100-1", { version: 7, length: -1 }])).toBe(false);
+    expect(isOwnedProcessOutputRemoteArgs([chat, "4100-1", "7"])).toBe(false);
   });
 
   it("only lets each manage operation act on its own kind of owner", () => {

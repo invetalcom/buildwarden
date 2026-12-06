@@ -48,7 +48,7 @@ export { browserElementPayloadsForProvider, validateBrowserElementCaptureAdditio
 
 export { composerDraftStore } from "./lib/composer-draft-store";
 export { FollowUpQueuePanel } from "./components/app/FollowUpQueuePanel";
-export { useOwnedProcesses, useProcessClock, type OwnedProcessesState } from "./components/app/use-owned-processes";
+export { useOwnedProcesses, useOwnedProcessOutput, useProcessClock, type OwnedProcessesState } from "./components/app/use-owned-processes";
 export {
   buildProcessTree,
   describeProcessCommand,

@@ -27,6 +27,7 @@ import {
   isAnswerAutomationQuestionInput,
   isAttentionAcknowledgementBatch,
   isManageOwnedProcessesInput,
+  isOwnedProcessOutputCursor,
   isOwnedProcessOwner,
   isProviderCliUpdateProviderType,
   isRunSectionName,
@@ -1229,7 +1230,7 @@ const bootstrap = async (): Promise<void> => {
   // Processes are read with the session's state scope; acting on them needs the owner's operate scope.
   remoteOperations.register("getOwnedProcesses", (owner) => controller.getOwnedProcesses(owner),
     defineRemoteArgsValidator<"getOwnedProcesses">(isOwnedProcessesRemoteArgs));
-  remoteOperations.register("getOwnedProcessOutput", (owner, processId) => controller.getOwnedProcessOutput(owner, processId),
+  remoteOperations.register("getOwnedProcessOutput", (owner, processId, cursor) => controller.getOwnedProcessOutput(owner, processId, cursor),
     defineRemoteArgsValidator<"getOwnedProcessOutput">(isOwnedProcessOutputRemoteArgs));
   remoteOperations.register("manageRunOwnedProcesses", (input) => controller.manageOwnedProcesses(input),
     defineRemoteArgsValidator<"manageRunOwnedProcesses">(isManageOwnedProcessesRemoteArgs("run")), "run:operate", true);
@@ -1936,9 +1937,10 @@ const bootstrap = async (): Promise<void> => {
     if (!isManageOwnedProcessesInput(input)) throw new Error("Invalid process action.");
     return controller.manageOwnedProcesses(input);
   });
-  ipcMain.handle(IPC_CHANNELS.getOwnedProcessOutput, (_, owner: unknown, processId: unknown) => {
+  ipcMain.handle(IPC_CHANNELS.getOwnedProcessOutput, (_, owner: unknown, processId: unknown, cursor: unknown) => {
     if (!isOwnedProcessOwner(owner) || typeof processId !== "string" || !processId) throw new Error("Invalid process.");
-    return controller.getOwnedProcessOutput(owner, processId);
+    if (cursor !== undefined && !isOwnedProcessOutputCursor(cursor)) throw new Error("Invalid output cursor.");
+    return controller.getOwnedProcessOutput(owner, processId, cursor);
   });
   ipcMain.handle(IPC_CHANNELS.selectProject, (_, projectId: string) => controller.selectProject(projectId));
   ipcMain.handle(IPC_CHANNELS.reorderProjects, (_, projectIds: string[]) => controller.reorderProjects(projectIds));

@@ -1,4 +1,4 @@
-import type { ManageOwnedProcessesInput, OwnedProcessesSnapshot, OwnedProcessOutput, OwnedProcessOwner, RunRecord } from "@buildwarden/shared";
+import type { ManageOwnedProcessesInput, OwnedProcessesSnapshot, OwnedProcessOutput, OwnedProcessOutputCursor, OwnedProcessOwner, RunRecord } from "@buildwarden/shared";
 import { createOwnedProcessRegistry, type OwnedProcessRegistry } from "../owned-processes";
 import type { WorkerProcessSpawnedMessage } from "../worker-process-reporting";
 import { stopWorkerAfterCleanup } from "../worker-shutdown";
@@ -49,8 +49,8 @@ export class OwnedProcessService extends AppService<"activeWorkers" | "chatWorke
     return this.ownedProcesses.manage(input);
   }
 
-  async getOwnedProcessOutput(owner: OwnedProcessOwner, processId: string): Promise<OwnedProcessOutput> {
-    return this.ownedProcesses.getOutput(owner, processId);
+  async getOwnedProcessOutput(owner: OwnedProcessOwner, processId: string, cursor?: OwnedProcessOutputCursor): Promise<OwnedProcessOutput> {
+    return this.ownedProcesses.getOutput(owner, processId, cursor);
   }
 
   async stopRunOwnedProcesses(runId: string): Promise<void> {

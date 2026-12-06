@@ -13,7 +13,7 @@ import {
 } from "./design-theme";
 import type { SessionTitleFields } from "./session-titles";
 export * from "./owned-processes";
-import type { ManageOwnedProcessesInput, OwnedProcessOutput, OwnedProcessOwner, OwnedProcessesSnapshot } from "./owned-processes";
+import type { ManageOwnedProcessesInput, OwnedProcessOutput, OwnedProcessOutputCursor, OwnedProcessOwner, OwnedProcessesSnapshot } from "./owned-processes";
 export * from "./workspace-setup";
 export * from "./council";
 export * from "./pr-watch";
@@ -5679,8 +5679,11 @@ export interface DesktopApi {
   getOwnedProcesses(owner: OwnedProcessOwner): Promise<OwnedProcessesSnapshot>;
   /** Desktop only: stops, kills, or restarts one process, or acts on all of an owner's processes. */
   manageOwnedProcesses(input: ManageOwnedProcessesInput): Promise<OwnedProcessesSnapshot>;
-  /** Desktop only: captured output of a process BuildWarden started (restarted processes). */
-  getOwnedProcessOutput(owner: OwnedProcessOwner, processId: string): Promise<OwnedProcessOutput>;
+  /**
+   * Desktop only: captured output of a process BuildWarden started (restarted processes). With the
+   * cursor of an earlier read, only new output comes back (see `mergeOwnedProcessOutput`).
+   */
+  getOwnedProcessOutput(owner: OwnedProcessOwner, processId: string, cursor?: OwnedProcessOutputCursor): Promise<OwnedProcessOutput>;
   onOwnedProcessesChanged(listener: (snapshot: OwnedProcessesSnapshot) => void): () => void;
   selectProject(projectId: string): Promise<void>;
   reorderProjects(projectIds: string[]): Promise<void>;
