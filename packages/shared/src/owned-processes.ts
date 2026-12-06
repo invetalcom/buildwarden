@@ -87,7 +87,36 @@ export interface OwnedProcessOutput {
   text: string;
   /** True when older output was dropped to keep the buffer bounded. */
   truncated: boolean;
+  /** Changes whenever output is added. Older hosts leave it out and take no cursor. */
+  version?: number;
+  /** Set when `text` only continues the reader's text after its first `appendedTo` characters. */
+  appendedTo?: number;
+  /** Set when nothing changed since the reader's cursor; `text` is then empty. */
+  unchanged?: boolean;
 }
+
+/** The output a reader already holds, so the host sends only what is new. */
+export interface OwnedProcessOutputCursor {
+  version: number;
+  length: number;
+}
+
+export const isOwnedProcessOutputCursor = (value: unknown): value is OwnedProcessOutputCursor => {
+  if (!value || typeof value !== "object") return false;
+  const cursor = value as Record<string, unknown>;
+  return Number.isSafeInteger(cursor.version) && Number.isSafeInteger(cursor.length) && (cursor.length as number) >= 0;
+};
+
+/** The cursor for output read before, when it came from a host that takes one. */
+export const ownedProcessOutputCursor = (output: OwnedProcessOutput | null | undefined, processId: string): OwnedProcessOutputCursor | undefined =>
+  output?.processId === processId && output.version !== undefined ? { version: output.version, length: output.text.length } : undefined;
+
+/** Combines a read with the output it was made against; an unchanged read keeps the same object. */
+export const mergeOwnedProcessOutput = (previous: OwnedProcessOutput | null | undefined, next: OwnedProcessOutput): OwnedProcessOutput => {
+  if (next.unchanged) return previous ?? { ...next, unchanged: undefined };
+  if (next.appendedTo === undefined) return next;
+  return { processId: next.processId, truncated: next.truncated, version: next.version, text: (previous?.text ?? "").slice(0, next.appendedTo) + next.text };
+};
 
 export const isOwnedProcessOwner = (value: unknown): value is OwnedProcessOwner => {
   if (!value || typeof value !== "object") return false;

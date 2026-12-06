@@ -17,8 +17,7 @@ const snapshot = (): AppSnapshot => ({ projects: [], chats: [], bookmarks: [], c
 const stubClient = () => {
   const unsubscribe = vi.fn();
   return {
-    refreshSnapshot: vi.fn(async () => snapshot()), getAttentionInbox: vi.fn(async () => []),
-    getBookmarksWithSteps: vi.fn(async () => []), getChatBookmarksWithSteps: vi.fn(async () => []),
+    refreshSnapshot: vi.fn(async () => snapshot()),
     onRunEvent: vi.fn(() => unsubscribe), onChatEvent: vi.fn(() => unsubscribe), onProjectTaskChanged: vi.fn(() => unsubscribe),
     onProjectLoopChanged: vi.fn(() => unsubscribe), onOrchestrationChanged: vi.fn(() => unsubscribe), onRunForgeRequestChanged: vi.fn(() => unsubscribe),
   };
@@ -79,7 +78,7 @@ describe("instance isolation", () => {
     a.refreshSnapshot.mockResolvedValueOnce(fresh);
     const afterWrite = manager.refresh("a", true);
     release(snapshot()); await old; await afterWrite;
-    expect(manager.getSnapshot().instances[0].snapshot).toBe(fresh);
+    expect(manager.getSnapshot().instances[0].snapshot).toEqual(fresh);
   });
   it("explains private versus public connectivity on pairing network failures without saving credentials", async () => {
     const { manager, fetcher, save } = setup([]);
@@ -155,12 +154,6 @@ describe("instance isolation", () => {
     expect(deletes).toHaveLength(1);
     expect(String(deletes[0][0])).toContain("a.ts.net");
   });
-  it("keeps the registry when optional inbox reads fail", async () => {
-    const { manager, a } = setup();
-    a.getAttentionInbox.mockRejectedValueOnce(new Error("old host"));
-    await manager.start(); await manager.refresh("a");
-    expect(manager.getSnapshot().instances[0]).toMatchObject({ status: "online", attentionError: expect.stringContaining("old host") });
-  });
   it("does not invalidate a saved session for a transient HTTP failure", async () => {
     const { manager, fetcher, remove } = setup();
     fetcher.mockResolvedValueOnce(new Response("Unavailable", { status: 503 }));
@@ -215,5 +208,46 @@ describe("instance isolation", () => {
     finish({ ...snapshot(), selectedProjectId: "stale" }); await pending;
     oldExpiry?.();
     expect(manager.getSnapshot().instances.find((entry) => entry.connection.id === "a")).toMatchObject({ snapshot: fresh, status: "online" });
+  });
+});
+
+describe("live event refreshes", () => {
+  it("reads the snapshot soon after a summary event but at most every ten seconds for streamed steps", async () => {
+    vi.useFakeTimers();
+    try {
+      const { manager, a } = setup([connection("a")]);
+      await manager.start(); await manager.refresh("a");
+      const listener = (a.onRunEvent.mock.calls.at(-1) as unknown as [(event: Record<string, unknown>) => void])[0];
+      a.refreshSnapshot.mockClear();
+      for (let index = 0; index < 50; index++) { listener({ runId: "r", step: { id: `s${index}` } }); await vi.advanceTimersByTimeAsync(100); }
+      expect(a.refreshSnapshot).toHaveBeenCalledTimes(0);
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(a.refreshSnapshot).toHaveBeenCalledTimes(1);
+      listener({ runId: "r", run: { id: "r", status: "completed" } });
+      await vi.advanceTimersByTimeAsync(500);
+      expect(a.refreshSnapshot).toHaveBeenCalledTimes(2);
+      manager.stop();
+    } finally { vi.useRealTimers(); }
+  });
+  it("skips step refreshes while the page is hidden", async () => {
+    vi.useFakeTimers();
+    const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+    try {
+      const { manager, a } = setup([connection("a")]);
+      await manager.start(); await manager.refresh("a");
+      const listener = (a.onRunEvent.mock.calls.at(-1) as unknown as [(event: Record<string, unknown>) => void])[0];
+      a.refreshSnapshot.mockClear();
+      listener({ runId: "r", step: { id: "s" } });
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(a.refreshSnapshot).not.toHaveBeenCalled();
+      manager.stop();
+    } finally { hidden.mockRestore(); vi.useRealTimers(); }
+  });
+  it("keeps the snapshot identity when a refresh returns the same data", async () => {
+    const { manager } = setup([connection("a")]);
+    await manager.start(); await manager.refresh("a");
+    const before = manager.getSnapshot().instances[0].snapshot;
+    await manager.refresh("a");
+    expect(manager.getSnapshot().instances[0].snapshot).toBe(before);
   });
 });

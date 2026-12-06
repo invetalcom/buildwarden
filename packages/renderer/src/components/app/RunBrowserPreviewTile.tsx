@@ -9,6 +9,9 @@ const actionLabels: Record<string, string> = {
   click: "Clicking", type: "Typing", scroll: "Scrolling", wait: "Waiting for page",
 };
 
+const ACTIVE_POLL_MS = 500;
+const IDLE_POLL_MS = 5000;
+
 type Props = {
   runId: string;
   active: boolean;
@@ -44,22 +47,31 @@ const ActiveBrowserPreviewTile = ({ runId, active, onOpen }: Props) => {
     let inFlight = false;
     let revision = 0;
     let confirmedAt = 0;
+    let sessionActive = false;
+    // The frame on screen and its capture time; hosts that report the time skip resending it.
+    let shown: { thumbnail: RunBrowserPreview["thumbnail"]; capturedAt?: number } = { thumbnail: null };
+    let timer: number | undefined;
+    const delay = () => sessionActive ? ACTIVE_POLL_MS : IDLE_POLL_MS;
     const refresh = async () => {
       if (document.visibilityState === "hidden") {
         revision++;
         setConnectionStale(true);
         return;
       }
-      if (confirmedAt && Date.now() - confirmedAt > 2000) setConnectionStale(true);
+      if (confirmedAt && Date.now() - confirmedAt > delay() + 1500) setConnectionStale(true);
       if (inFlight) return;
       inFlight = true;
       const requestedRevision = revision;
       try {
-        const next = await client.getRunBrowserPreview(runId);
+        const known = shown.thumbnail ? shown.capturedAt : undefined;
+        const next = known === undefined ? await client.getRunBrowserPreview(runId) : await client.getRunBrowserPreview(runId, known);
         if (!disposed && revision === requestedRevision) {
           confirmedAt = Date.now();
+          setSessionActive(Boolean(next?.state.previewSessionActive));
+          const merged = next?.thumbnailUnchanged ? { ...next, thumbnail: shown.thumbnail } : next;
+          shown = merged ? { thumbnail: merged.thumbnail, capturedAt: merged.thumbnailCapturedAt } : { thumbnail: null };
           setConnectionStale(false);
-          setPreview(next);
+          setPreview(merged);
         }
       } catch {
         if (!disposed && revision === requestedRevision) setConnectionStale(true);
@@ -67,6 +79,23 @@ const ActiveBrowserPreviewTile = ({ runId, active, onOpen }: Props) => {
         inFlight = false;
       }
     };
+    // Poll quickly only while a browser session is open; otherwise check now and then whether one started.
+    // One timer at a time: a session that starts between polls switches to the short delay at once.
+    // The timer does not wait for the request: a tick while one is pending only checks whether the
+    // connection went stale, and refresh starts no second request.
+    function schedule() {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        if (disposed) return;
+        void refresh();
+        schedule();
+      }, delay());
+    }
+    function setSessionActive(active: boolean) {
+      const started = active && !sessionActive;
+      sessionActive = active;
+      if (started && !disposed) schedule();
+    }
     // Desktop events make short actions immediate. Web/mobile poll the small read-only
     // preview endpoint, without subscribing to the full-size remote browser video stream.
     const unsubscribeBrowser = client.capabilities.platform === "electron"
@@ -74,6 +103,7 @@ const ActiveBrowserPreviewTile = ({ runId, active, onOpen }: Props) => {
         if (event.runId !== runId || event.type !== "state") return;
         revision++;
         confirmedAt = Date.now();
+        setSessionActive(Boolean(event.state.previewSessionActive));
         setConnectionStale(false);
         if (!event.state.previewSessionActive) setPreview(null);
         else {
@@ -91,12 +121,12 @@ const ActiveBrowserPreviewTile = ({ runId, active, onOpen }: Props) => {
       }
     });
     void refresh();
-    const timer = window.setInterval(() => void refresh(), 500);
+    schedule();
     const onVisibility = () => { void refresh(); };
     document.addEventListener("visibilitychange", onVisibility);
     return () => {
       disposed = true;
-      window.clearInterval(timer);
+      window.clearTimeout(timer);
       document.removeEventListener("visibilitychange", onVisibility);
       unsubscribeBrowser();
       unsubscribeRun();

@@ -75,6 +75,11 @@ const PAIRING_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
 const PAIRING_RATE_LIMIT_WINDOW_MS = 60_000;
 const PAIRING_RATE_LIMIT_ATTEMPTS = 5;
 const DEFAULT_WEBSOCKET_AUTHENTICATION_TIMEOUT_MS = 5_000;
+/**
+ * Event sockets are pinged this often, and one that has not answered the previous ping is closed.
+ * Phones drop connections without closing them, and idle proxies drop quiet ones.
+ */
+const DEFAULT_WEBSOCKET_HEARTBEAT_MS = 25_000;
 const REMOTE_STREAM_EVENTS = [
   "run-organization",
   "run",
@@ -890,9 +895,11 @@ const writeStaticResponse = (
   body: Buffer | undefined,
   cacheControl: string,
   contentEncoding?: HttpContentEncoding,
+  etag?: string,
 ): void => {
   response.writeHead(statusCode, {
     "Cache-Control": cacheControl,
+    ...(etag ? { ETag: etag } : {}),
     "Content-Security-Policy": [
       "default-src 'self'",
       "script-src 'self'",
@@ -1006,6 +1013,7 @@ export interface RemoteAccessServerOptions {
   /** Exact hosted HTTPS origins allowed to call the API through that proxy. */
   trustedWebOrigins?: () => readonly string[];
   webSocketAuthenticationTimeoutMs?: number;
+  webSocketHeartbeatMs?: number;
   onServerError?: (error: unknown) => void;
   onBrowserInput?: (runId: string, input: RunBrowserInput) => Promise<void>;
   onBrowserSubscriptionChange?: (previousRunIds: readonly string[], nextRunIds: readonly string[]) => void;
@@ -1315,6 +1323,7 @@ const rejectUpgrade = (socket: Duplex, statusCode: number, statusText: string, m
 export class RemoteAccessServer {
   private server: Server | null = null;
   private webSocketServer: WebSocketServer | null = null;
+  private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
   private info: RemoteAccessServerInfo | null = null;
   private lifecycleTail: Promise<void> = Promise.resolve();
   private startPromise: Promise<RemoteAccessServerInfo> | null = null;
@@ -1380,6 +1389,22 @@ export class RemoteAccessServer {
       },
     });
     webSocketServer.on("error", (error) => this.options.onServerError?.(error));
+    const watched = new WeakSet<WebSocket>();
+    const awaitingPong = new WeakSet<WebSocket>();
+    const heartbeatTimer = setInterval(() => {
+      for (const client of webSocketServer.clients) {
+        if (!watched.has(client)) {
+          watched.add(client);
+          client.on("pong", () => awaitingPong.delete(client));
+        } else if (awaitingPong.has(client)) {
+          client.terminate();
+          continue;
+        }
+        awaitingPong.add(client);
+        client.ping();
+      }
+    }, this.options.webSocketHeartbeatMs ?? DEFAULT_WEBSOCKET_HEARTBEAT_MS);
+    heartbeatTimer.unref?.();
     server.on("upgrade", (request, socket, head) => this.handleUpgrade(request, socket, head, webSocketServer, startedAt));
 
     const ports = [this.options.port ?? DEFAULT_REMOTE_ACCESS_PORT, ...(this.options.alternativePorts ?? [])];
@@ -1401,6 +1426,7 @@ export class RemoteAccessServer {
         break;
       } catch (error) {
         if (index < ports.length - 1 && (error as NodeJS.ErrnoException).code === "EADDRINUSE") continue;
+        clearInterval(heartbeatTimer);
         webSocketServer.close();
         throw error;
       }
@@ -1409,6 +1435,7 @@ export class RemoteAccessServer {
     const address = server.address() as AddressInfo;
     this.server = server;
     this.webSocketServer = webSocketServer;
+    this.heartbeatTimer = heartbeatTimer;
     this.info = {
       host: REMOTE_ACCESS_LOOPBACK_HOST,
       port: address.port,
@@ -1442,6 +1469,8 @@ export class RemoteAccessServer {
     this.server = null;
     this.webSocketServer = null;
     this.info = null;
+    if (this.heartbeatTimer) clearInterval(this.heartbeatTimer);
+    this.heartbeatTimer = null;
     if (webSocketServer) {
       for (const client of webSocketServer.clients) {
         client.terminate();
@@ -1527,6 +1556,7 @@ export class RemoteAccessServer {
         response,
         request.method === "HEAD",
         request.headers["accept-encoding"],
+        request.headers["if-none-match"],
       )) {
         return;
       }
@@ -1770,17 +1800,23 @@ export class RemoteAccessServer {
     return true;
   }
 
+  /** A compressed copy made before, now marked as the most recently used. */
+  private cachedStaticBody(cacheKey: string): Buffer | undefined {
+    const cached = this.staticCompressionCache.get(cacheKey);
+    if (cached) {
+      this.staticCompressionCache.delete(cacheKey);
+      this.staticCompressionCache.set(cacheKey, cached);
+    }
+    return cached;
+  }
+
   private async compressedStaticBody(
     cacheKey: string,
     body: Buffer,
     encoding: HttpContentEncoding,
   ): Promise<Buffer | null> {
-    const cached = this.staticCompressionCache.get(cacheKey);
-    if (cached) {
-      this.staticCompressionCache.delete(cacheKey);
-      this.staticCompressionCache.set(cacheKey, cached);
-      return cached;
-    }
+    const cached = this.cachedStaticBody(cacheKey);
+    if (cached) return cached;
     const compressed = await compressBody(body, encoding);
     if (compressed.byteLength >= body.byteLength) return null;
     this.staticCompressionCache.set(cacheKey, compressed);
@@ -1824,6 +1860,7 @@ export class RemoteAccessServer {
     response: ServerResponse,
     headOnly: boolean,
     acceptEncoding: string | string[] | undefined,
+    ifNoneMatch?: string,
   ): Promise<boolean> {
     if (!this.options.staticRoot) {
       return false;
@@ -1845,27 +1882,37 @@ export class RemoteAccessServer {
       if (!fileStat.isFile()) {
         return false;
       }
-      const sourceBody = await readFile(candidate);
       const extension = extname(candidate).toLowerCase();
-      const requestedEncoding = sourceBody.byteLength >= MIN_COMPRESSIBLE_RESPONSE_BYTES && COMPRESSIBLE_STATIC_EXTENSIONS.has(extension)
+      const hashed = isHashedStaticAsset(relativePath);
+      // Unhashed files (the app shell, icons, manifest) are revalidated on every load; answer an
+      // unchanged one with 304 instead of the file. Hashed files are cached for a year.
+      const etag = hashed ? undefined : `W/"${fileStat.size.toString(36)}-${Math.floor(fileStat.mtimeMs).toString(36)}"`;
+      const cacheControl = hashed ? "public, max-age=31536000, immutable" : "no-cache";
+      if (etag && ifNoneMatch?.split(",").some((tag) => tag.trim() === etag)) {
+        response.writeHead(304, { "Cache-Control": cacheControl, ETag: etag, "Vary": appendVaryHeader(response, "Accept-Encoding") });
+        response.end();
+        return true;
+      }
+      const requestedEncoding = fileStat.size >= MIN_COMPRESSIBLE_RESPONSE_BYTES && COMPRESSIBLE_STATIC_EXTENSIONS.has(extension)
         ? acceptedContentEncoding(acceptEncoding)
         : null;
-      const compressedBody = requestedEncoding
-        ? await this.compressedStaticBody(
-            `${candidate}:${String(fileStat.mtimeMs)}:${String(fileStat.size)}:${requestedEncoding}`,
-            sourceBody,
-            requestedEncoding,
-          )
-        : null;
-      const responseBody = compressedBody ?? sourceBody;
+      const cacheKey = `${candidate}:${String(fileStat.mtimeMs)}:${String(fileStat.size)}:${String(requestedEncoding)}`;
+      // A compressed copy from an earlier request needs no disk read.
+      const cachedBody = requestedEncoding ? this.cachedStaticBody(cacheKey) : undefined;
+      const sourceBody = cachedBody ? null : await readFile(candidate);
+      const compressedBody = cachedBody ?? (requestedEncoding && sourceBody
+        ? await this.compressedStaticBody(cacheKey, sourceBody, requestedEncoding)
+        : null);
+      const responseBody = compressedBody ?? sourceBody!;
       writeStaticResponse(
         response,
         200,
         STATIC_CONTENT_TYPES[extension] ?? "application/octet-stream",
         responseBody.byteLength,
         headOnly ? undefined : responseBody,
-        isHashedStaticAsset(relativePath) ? "public, max-age=31536000, immutable" : "no-cache",
+        cacheControl,
         compressedBody ? requestedEncoding ?? undefined : undefined,
+        etag,
       );
       return true;
     } catch {

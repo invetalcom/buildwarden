@@ -2,15 +2,15 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { beforeAll, describe, expect, it } from "vitest";
 import type { DesktopApi } from "@buildwarden/shared";
 import { ActivityRichText } from "./activity-rich-text";
-import { loadMathRendering } from "./response-markdown-body";
+import { loadMathRendering, loadOptionalMarkdownPlugins } from "./response-markdown-body";
 import { prepareResponseMarkdown } from "./response-markdown-preparation";
 import { BuildWardenClientProvider } from "../../lib/buildwarden-client";
 import { createElectronBuildWardenClient } from "../../lib/buildwarden-client-core";
 
 const render = (content: string) => renderToStaticMarkup(<BuildWardenClientProvider client={createElectronBuildWardenClient({} as DesktopApi)}><ActivityRichText content={content} /></BuildWardenClientProvider>);
 
-// KaTeX loads on first use in the app; static rendering needs it loaded beforehand.
-beforeAll(() => loadMathRendering());
+// KaTeX, raw HTML and shortcodes load on first use in the app; static rendering needs them loaded beforehand.
+beforeAll(() => Promise.all([loadMathRendering(), loadOptionalMarkdownPlugins()]));
 
 describe("rich responses", () => {
   it("keeps inline HTML formatting models use, without attributes that could run code", () => {

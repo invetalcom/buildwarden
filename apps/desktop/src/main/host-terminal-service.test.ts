@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { IPty } from "node-pty";
 import type { TerminalShell } from "@buildwarden/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { HostTerminalService } from "./host-terminal-service";
+import { HostTerminalService, TERMINAL_OUTPUT_BATCH_MS } from "./host-terminal-service";
 
 const tempDirs: string[] = [];
 
@@ -38,6 +38,41 @@ afterEach(() => {
 });
 
 describe("HostTerminalService", () => {
+  it("sends the first chunk at once, batches a burst, and flushes before attaching and exiting", () => {
+    vi.useFakeTimers();
+    try {
+      const pty = createPty();
+      const terminal = new HostTerminalService(vi.fn().mockReturnValue(pty.pty));
+      const onData = vi.fn();
+      const order: string[] = [];
+      terminal.onData((event) => { onData(event); order.push(`data:${event.data}`); });
+      terminal.onExit(() => order.push("exit"));
+      const input = { sessionId: "buildwarden-run-terminal:a:one", cwd: createCwd() };
+      terminal.start(input);
+      pty.data("a");
+      expect(onData).toHaveBeenLastCalledWith(expect.objectContaining({ data: "a", sequence: 1 }));
+      pty.data("b");
+      pty.data("c");
+      expect(onData).toHaveBeenCalledOnce();
+      vi.advanceTimersByTime(TERMINAL_OUTPUT_BATCH_MS);
+      expect(onData).toHaveBeenLastCalledWith(expect.objectContaining({ data: "bc", sequence: 3 }));
+      pty.data("d");
+      // A reader attaching now gets the scrollback after the held-back output went out.
+      const attached = terminal.start(input);
+      expect(onData).toHaveBeenLastCalledWith(expect.objectContaining({ data: "d", sequence: 4 }));
+      expect(attached).toMatchObject({ scrollback: "abcd", sequence: 4 });
+      pty.data("e");
+      pty.data("f");
+      pty.exit(0);
+      // "e" starts a new batch; the exit sends the held-back "f" first.
+      expect(order).toEqual(["data:a", "data:bc", "data:d", "data:e", "data:f", "exit"]);
+      vi.advanceTimersByTime(TERMINAL_OUTPUT_BATCH_MS * 3);
+      expect(onData).toHaveBeenCalledTimes(5);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("reads the saved default for new terminals while preserving existing and explicit shell choices", () => {
     const preferred = process.platform === "win32" ? "pwsh" : "zsh";
     const readDefault = vi.fn<() => TerminalShell>(() => preferred);

@@ -1,6 +1,6 @@
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { AnchorDropdownPortal } from "./anchor-dropdown-portal";
-import { estimateContextWindow, formatCompactTokens } from "../../lib/context-window-estimate";
+import { estimateContextWindow, formatCompactTokens, hasReportedContextUsage } from "../../lib/context-window-estimate";
 import { requestExactContextWindowTokenCounts } from "../../lib/context-window-tokenizer-client";
 import type { ContextWindowTextTokenCounts } from "../../lib/context-window-estimate";
 import type { RunTokenUsage } from "@buildwarden/shared";
@@ -43,11 +43,14 @@ export const ContextWindowBadge = ({
   const ringSize = 24;
   const radius = 10;
   const circumference = 2 * Math.PI * radius;
+  const hasReportedUsage = hasReportedContextUsage(tokenUsage);
 
   useEffect(() => {
     let cancelled = false;
     setExactTextTokenCounts(null);
-    if (!open) {
+    // Usage the provider reports replaces the estimate, so the tokenizer (a 2 MB worker) is not
+    // loaded for it.
+    if (!open || hasReportedUsage) {
       return;
     }
     const timer = window.setTimeout(() => {
@@ -62,14 +65,12 @@ export const ContextWindowBadge = ({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [deferredHistoryText, deferredPrompt, open]);
+  }, [deferredHistoryText, deferredPrompt, hasReportedUsage, open]);
 
   const reportedUsed = tokenUsage?.usedTokens ?? tokenUsage?.lastUsedTokens;
   const reportedMax = tokenUsage?.maxTokens;
-  const hasReportedUsage = typeof reportedUsed === "number" && reportedUsed >= 0 &&
-    typeof reportedMax === "number" && reportedMax > 0;
   const estimate = useMemo(() => {
-    if (hasReportedUsage) {
+    if (hasReportedUsage && typeof reportedUsed === "number" && typeof reportedMax === "number") {
       const usedTokens = Math.min(reportedUsed, reportedMax);
       const usedPercent = Math.min(100, Math.round((usedTokens / reportedMax) * 100));
       return {

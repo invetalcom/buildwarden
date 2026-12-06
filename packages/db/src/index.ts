@@ -2,7 +2,7 @@ import { CORE_SCHEMA_SQL } from "./schema-core";
 import { SERVICES_SCHEMA_SQL } from "./schema-services";
 import { SKILLS_SCHEMA_SQL } from "./schema-skills";
 import type { SkillPackageRecord, SkillSessionSnapshot } from "@buildwarden/shared";
-import { isAutomationScheduleKind, PROJECT_INSIGHT_KINDS, validateUserInputAnswers } from "@buildwarden/shared";
+import { deriveProjectRunLists, isAutomationScheduleKind, PROJECT_INSIGHT_KINDS, validateUserInputAnswers } from "@buildwarden/shared";
 import {
   DEFAULT_AUTOMATION_TRIGGER,
   EMPTY_AUTOMATION_WORKFLOW,
@@ -1035,7 +1035,6 @@ export class BuildWardenDatabase {
         "select coordinator_run_id as coordinatorRunId, status from orchestrations",
       ).map((row) => [row.coordinatorRunId, row.status] as const),
     );
-    const activeOrchestrationStatuses = new Set<OrchestrationStatus>(["active", "waiting", "paused", "attention"]);
     const projects = this.listProjects().map((project) => {
       const allRuns = this.listRunsForProject(project.id, true).map((run) => {
         const orchestrationStatus = orchestrationStatusByCoordinatorRunId.get(run.id);
@@ -1045,20 +1044,12 @@ export class BuildWardenDatabase {
       const orchestratedRuns = allRuns.filter((run) => run.kind === "orchestration-task");
       const runs = visibleRuns.filter((run) => run.listVisibility !== "for-later");
       const forLaterRuns = visibleRuns.filter((run) => run.listVisibility === "for-later");
-      const activeCoordinatorIds = new Set(
-        runs
-          .filter((run) => run.orchestrationStatus && activeOrchestrationStatuses.has(run.orchestrationStatus))
-          .map((run) => run.id),
-      );
       return {
         project,
         runs,
         forLaterRuns,
         orchestratedRuns,
-        activeRuns: runs.filter((run) =>
-          ["queued", "preparing", "running"].includes(run.status) || activeCoordinatorIds.has(run.id),
-        ),
-        recentRuns: runs.slice(0, 12),
+        ...deriveProjectRunLists(runs),
         tasks: this.listProjectTaskSummaries(project.id),
         automations: this.listProjectAutomationItems(project.id, allRuns),
         insights: this.listProjectInsightSummaries(project.id),

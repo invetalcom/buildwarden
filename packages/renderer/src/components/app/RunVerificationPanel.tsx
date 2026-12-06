@@ -3,6 +3,10 @@ import { ChevronRight, TriangleAlert } from "lucide-react";
 import type { RunListItem, RunVerificationState, WorkspaceRevision } from "@buildwarden/shared";
 import type { BuildWardenClient } from "../../lib/buildwarden-client-core";
 import { Button } from "../ui/button";
+import { setVisibleInterval } from "../../lib/visible-interval";
+
+const VERIFICATION_RUNNING_POLL_MS = 15_000;
+const VERIFICATION_SETTLED_POLL_MS = 60_000;
 
 export const RunVerificationPanel = ({ client, run, reviewedRevision, displayedRevision }: {
   client: BuildWardenClient; run: RunListItem; reviewedRevision?: WorkspaceRevision; displayedRevision?: WorkspaceRevision | null;
@@ -23,12 +27,18 @@ export const RunVerificationPanel = ({ client, run, reviewedRevision, displayedR
     setState(null);
     if (active) { ++sequence.current; return; }
     void refresh();
-    const timer = setInterval(() => { if (!document.hidden) void refresh(); }, 15_000);
     const focus = () => { if (!document.hidden) void refresh(); };
     window.addEventListener("focus", focus);
     const unsubscribe = client.onRunEvent((event) => { if (event.runId === run.id && event.type === "status") void refresh(); });
-    return () => { clearInterval(timer); window.removeEventListener("focus", focus); unsubscribe(); };
+    return () => { window.removeEventListener("focus", focus); unsubscribe(); };
   }, [client, run.id, run.status, active, refresh]);
+  // A running check is followed closely. A settled result only changes when the worktree does
+  // (it turns stale), so it is checked less often.
+  const settled = state !== null && state.status !== "running";
+  useEffect(() => {
+    if (active) return;
+    return setVisibleInterval(() => void refresh(), settled ? VERIFICATION_SETTLED_POLL_MS : VERIFICATION_RUNNING_POLL_MS);
+  }, [active, refresh, settled]);
   const verify = async () => {
     setBusy(true); setError("");
     try { await client.verifyRunRevision(run.id); await refresh(); }

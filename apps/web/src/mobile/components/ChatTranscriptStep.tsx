@@ -9,12 +9,26 @@ import { parseStepMetadata } from "../lib/chat-steps";
 import { RichText } from "./RichText";
 import { MobileStoredAttachments } from "./TaskAttachments";
 import { ChatUserInput } from "./ChatUserInput";
-import { useRef } from "react";
+import { memo, useMemo, useRef, useState } from "react";
 import { ResponseCitationActions, type ResponseCitation } from "@buildwarden/renderer/response-content";
 
-export const MobileChatStep = ({ step, active = false, onCiteResponse }: { step: ChatStepRecord; active?: boolean; onCiteResponse?: (citation: ResponseCitation) => void }) => {
+/** Reasoning is collapsed by default; its markdown is rendered only once the reader opens it. */
+const ReasoningStep = ({ content }: { content: string }) => {
+  const [opened, setOpened] = useState(false);
+  return (
+    <details
+      className="mx-3 my-1.5 rounded-md border border-[var(--ec-reasoning-ring)] bg-[var(--ec-reasoning-soft)] px-3 py-2"
+      onToggle={(event) => { if (event.currentTarget.open) setOpened(true); }}
+    >
+      <summary className="cursor-pointer text-[11px] font-semibold text-[var(--ec-reasoning)]">Reasoning</summary>
+      {opened ? <RichText className="mt-2 text-[var(--ec-muted)]">{content}</RichText> : null}
+    </details>
+  );
+};
+
+const MobileChatStepView = ({ step, active = false, onCiteResponse }: { step: ChatStepRecord; active?: boolean; onCiteResponse?: (citation: ResponseCitation) => void }) => {
   const contentRef = useRef<HTMLDivElement>(null);
-  const metadata = parseStepMetadata(step.metadataJson);
+  const metadata = useMemo(() => parseStepMetadata(step.metadataJson), [step.metadataJson]);
   if (!isVisibleChatStep(step, metadata)) return null;
   const isUser = metadata.source === "user";
   const isError = step.eventType === "error";
@@ -50,14 +64,7 @@ export const MobileChatStep = ({ step, active = false, onCiteResponse }: { step:
     );
   }
 
-  if (isReasoning) {
-    return (
-      <details className="mx-3 my-1.5 rounded-md border border-[var(--ec-reasoning-ring)] bg-[var(--ec-reasoning-soft)] px-3 py-2">
-        <summary className="cursor-pointer text-[11px] font-semibold text-[var(--ec-reasoning)]">Reasoning</summary>
-        <RichText className="mt-2 text-[var(--ec-muted)]">{content}</RichText>
-      </details>
-    );
-  }
+  if (isReasoning) return <ReasoningStep content={content} />;
 
   if (step.eventType === "status") {
     return <div className="px-4 py-1 text-[11px] text-[var(--ec-muted)]"><p className="font-medium">{step.title}</p>{content && content !== step.title ? <p className="whitespace-pre-wrap break-words">{content}</p> : null}</div>;
@@ -71,3 +78,6 @@ export const MobileChatStep = ({ step, active = false, onCiteResponse }: { step:
     </div>
   );
 };
+
+/** Transcripts re-render on every streamed step; a step whose record did not change skips its markdown. */
+export const MobileChatStep = memo(MobileChatStepView);

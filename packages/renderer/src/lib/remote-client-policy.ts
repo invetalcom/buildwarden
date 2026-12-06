@@ -53,7 +53,7 @@ export const REMOTE_READ_METHODS = new Set<RemoteApiMethod>([
   "getSessionSkills",
   "getProjectLabThreadDetail", "getProjectInsights",
   "getAttentionInbox",
-  "getRunRewindHistory", "getSnapshot", "refreshSnapshot", "getNetworkProxySettings", "getUsageCostReport", "getProjectBranches", "getProjectCurrentBranch",
+  "getRunRewindHistory", "getSnapshot", "refreshSnapshot", "refreshSnapshotIfChanged", "getNetworkProxySettings", "getUsageCostReport", "getProjectBranches", "getProjectCurrentBranch",
   "getRunVerification", "getCouncilRounds", "queryProjectActivity", "checkProjectFolderGitStatus", "getRunDetail", "getOrchestrationDetail",
   "getOrchestrationTaskDetail", "getOrchestrationAdoptionPreview", "getRunDeletionImpact", "getModelDeletionImpact",
   "getRunWorktreeDiff", "getRunWorktreeDiffSummary", "getRunWorkspaceFile", "getProjectLoopUiReviewImage",

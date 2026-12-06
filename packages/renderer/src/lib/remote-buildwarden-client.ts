@@ -10,6 +10,7 @@ import {
   REMOTE_STREAM_ENCODING_PARAM,
   StreamedStepEventDecoder,
   createDisabledProviderCliUpdateSnapshot,
+  expandRemoteSnapshot,
   parseRunWorkspaceLayoutsSetting,
   type AppSnapshot,
   type BookmarkListEntry,
@@ -258,6 +259,8 @@ export const createRemoteBuildWardenClient = (options: RemoteBuildWardenClientOp
   let eventSocket: WebSocket | null = null;
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   let reconnectAttempt = 0;
+  /** Set while a lost socket waits for the page to show before it reconnects. */
+  let reconnectWhenVisible: (() => void) | null = null;
 
   const activeEventTypes = (): RemoteStreamEventType[] =>
     [...listeners.entries()].filter(([, handlers]) => handlers.size > 0).map(([event]) => event);
@@ -363,7 +366,21 @@ export const createRemoteBuildWardenClient = (options: RemoteBuildWardenClientOp
         options.onSessionExpired?.();
         return;
       }
-      if (activeEventTypes().length > 0 && reconnectTimer == null) {
+      if (activeEventTypes().length > 0 && reconnectTimer == null && reconnectWhenVisible == null) {
+        // A hidden page (a locked phone, a background tab) does not retry in the background; it
+        // reconnects as soon as it shows again, and the views refresh then.
+        if (typeof document !== "undefined" && document.hidden) {
+          const onVisible = () => {
+            if (document.hidden) return;
+            document.removeEventListener("visibilitychange", onVisible);
+            reconnectWhenVisible = null;
+            reconnectAttempt = 0;
+            connectEvents();
+          };
+          reconnectWhenVisible = onVisible;
+          document.addEventListener("visibilitychange", onVisible);
+          return;
+        }
         const delay = Math.min(10_000, 500 * 2 ** reconnectAttempt++);
         reconnectTimer = setTimeout(() => {
           reconnectTimer = null;
@@ -406,6 +423,8 @@ export const createRemoteBuildWardenClient = (options: RemoteBuildWardenClientOp
       if (activeEventTypes().length === 0) {
         if (reconnectTimer != null) clearTimeout(reconnectTimer);
         reconnectTimer = null;
+        if (reconnectWhenVisible) document.removeEventListener("visibilitychange", reconnectWhenVisible);
+        reconnectWhenVisible = null;
         eventSocket?.close(1000, "No active subscriptions");
         eventSocket = null;
       }
@@ -428,7 +447,7 @@ export const createRemoteBuildWardenClient = (options: RemoteBuildWardenClientOp
       args: wireArgs,
       ...(idempotencyKey ? { idempotencyKey } : {}),
     });
-    const backgroundRead = ["getSnapshot", "refreshSnapshot", "getAttentionInbox", "getBookmarksWithSteps", "getChatBookmarksWithSteps"].includes(method);
+    const backgroundRead = ["getSnapshot", "refreshSnapshot", "refreshSnapshotIfChanged", "getAttentionInbox", "getBookmarksWithSteps", "getChatBookmarksWithSteps"].includes(method);
     const send = () => {
       if (idempotencyKey && options.canSendMutations?.() === false) {
         throw new Error("This instance is not connected. Reconnect it before making changes.");
@@ -474,8 +493,30 @@ export const createRemoteBuildWardenClient = (options: RemoteBuildWardenClientOp
     return [...runs, ...chats].sort((left, right) => right.bookmarkedAt.localeCompare(left.bookmarkedAt));
   };
 
+  // The last snapshot a conditional refresh returned, for polls that find it unchanged.
+  let knownSnapshot: { revision: string; snapshot: AppSnapshot } | null = null;
+  let conditionalRefresh = true;
+  const fetchSnapshot = async (method: "getSnapshot" | "refreshSnapshot"): Promise<AppSnapshot> => {
+    if (method === "refreshSnapshot" && conditionalRefresh) {
+      try {
+        // Refreshes can overlap; "unchanged" refers to the snapshot of the revision this one sent.
+        const sent = knownSnapshot;
+        const update = await invoke("refreshSnapshotIfChanged", [sent?.revision ?? null]);
+        const snapshot = update.snapshot ? expandRemoteSnapshot(update.snapshot) : sent?.snapshot;
+        if (snapshot) {
+          knownSnapshot = { revision: update.revision, snapshot };
+          return snapshot;
+        }
+      } catch (error) {
+        if (!(error instanceof RemoteOperationError) || error.code !== "method-not-found") throw error;
+        conditionalRefresh = false;
+      }
+    }
+    return invoke(method, []);
+  };
+
   const loadSnapshot = async (method: "getSnapshot" | "refreshSnapshot"): Promise<AppSnapshot> => {
-    const snapshot = await invoke(method, []);
+    const snapshot = await fetchSnapshot(method);
     // Several live clients share browser preferences. Re-read changes made through another host.
     localSettings = { ...localSettings, ...readLocalSettings() };
     return {
@@ -590,7 +631,7 @@ export const createRemoteBuildWardenClient = (options: RemoteBuildWardenClientOp
     // The host rejects the whole subscription for sessions without admin, so only admins subscribe.
     onProviderCliUpdatesChanged: (listener) => capabilities.settings ? subscribe("provider-cli-updates", listener) : () => undefined,
     getOwnedProcesses: (owner) => invoke("getOwnedProcesses", [owner]),
-    getOwnedProcessOutput: (owner, processId) => invoke("getOwnedProcessOutput", [owner, processId]),
+    getOwnedProcessOutput: (owner, processId, cursor) => invoke("getOwnedProcessOutput", [owner, processId, cursor]),
     // The host checks the owner's operate scope, so runs and chats travel as separate operations.
     manageOwnedProcesses: async (input) => {
       if (input.owner.kind === "run") {

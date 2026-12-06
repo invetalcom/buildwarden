@@ -21,6 +21,34 @@ const useCodeParser = (language: string | null): Parser => {
   return loaded?.language === language ? loaded.parser : null;
 };
 
+/** How often a growing code block is highlighted again while it streams. */
+const HIGHLIGHT_INTERVAL_MS = 250;
+
+/**
+ * Returns the code to highlight: the current code at once, unless it was highlighted less than
+ * an interval ago; then the newest code follows when the interval ends. Highlighting parses the
+ * whole block, so doing it for every streamed token stalls long responses.
+ */
+const useThrottledCode = (code: string): string => {
+  const [throttled, setThrottled] = useState(code);
+  const lastHighlight = useRef(0);
+  useEffect(() => {
+    if (throttled === code) return;
+    const wait = lastHighlight.current + HIGHLIGHT_INTERVAL_MS - Date.now();
+    const apply = () => {
+      lastHighlight.current = Date.now();
+      setThrottled(code);
+    };
+    if (wait <= 0) {
+      apply();
+      return;
+    }
+    const timer = window.setTimeout(apply, wait);
+    return () => window.clearTimeout(timer);
+  }, [code, throttled]);
+  return throttled;
+};
+
 export const CodeCopyButton = ({ code }: { code: string }) => {
   const [copied, setCopied] = useState(false);
   const timer = useRef<number | undefined>(undefined);
@@ -62,18 +90,23 @@ export const ResponseCodeView = memo(function ResponseCodeView({ code, language,
   const name = normalizeCodeLanguage(language);
   const diff = isDiffLanguage(name);
   const parser = useCodeParser(diff ? null : name);
-  const lines = useMemo(() => (parser ? highlightCodeLines(code, parser) : null), [code, parser]);
+  const highlighted = useThrottledCode(code);
+  const lines = useMemo(() => (parser ? highlightCodeLines(highlighted, parser) : null), [highlighted, parser]);
   let content: ReactNode = code;
   if (diff) content = <DiffCode code={code} />;
-  else if (lines) {
-    content = lines.map((line, lineIndex) => (
-      <span key={lineIndex}>
-        {line.map((token, tokenIndex) => token.className
-          ? <span key={tokenIndex} className={token.className}>{token.text}</span>
-          : token.text)}
-        {lineIndex < lines.length - 1 ? "\n" : null}
-      </span>
-    ));
+  // Until the newest code is highlighted, the streamed rest follows the highlighted part as text.
+  else if (lines && code.startsWith(highlighted)) {
+    content = [
+      ...lines.map((line, lineIndex) => (
+        <span key={lineIndex}>
+          {line.map((token, tokenIndex) => token.className
+            ? <span key={tokenIndex} className={token.className}>{token.text}</span>
+            : token.text)}
+          {lineIndex < lines.length - 1 ? "\n" : null}
+        </span>
+      )),
+      code.slice(highlighted.length),
+    ];
   }
   return (
     <div className="response-code" data-ui="code-block">

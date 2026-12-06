@@ -369,7 +369,7 @@ const api: DesktopApi = {
   },
   getOwnedProcesses: (owner) => invoke(IPC_CHANNELS.getOwnedProcesses, owner),
   manageOwnedProcesses: (input) => invoke(IPC_CHANNELS.manageOwnedProcesses, input),
-  getOwnedProcessOutput: (owner, processId) => invoke(IPC_CHANNELS.getOwnedProcessOutput, owner, processId),
+  getOwnedProcessOutput: (owner, processId, cursor) => invoke(IPC_CHANNELS.getOwnedProcessOutput, owner, processId, cursor),
   onOwnedProcessesChanged: (listener) => {
     const wrapped = (_event: Electron.IpcRendererEvent, snapshot: OwnedProcessesSnapshot) => listener(snapshot);
     ipcRenderer.on(IPC_CHANNELS.ownedProcessesChanged, wrapped);
@@ -397,7 +397,7 @@ const api: DesktopApi = {
   openFolderInIde: (folderPath: string, ideKind: SupportedIdeKind) =>
     invoke(IPC_CHANNELS.openFolderInIde, folderPath, ideKind),
   ensureRunBrowser: (input) => invoke(IPC_CHANNELS.ensureRunBrowser, input),
-  getRunBrowserPreview: (runId) => invoke(IPC_CHANNELS.getRunBrowserPreview, runId),
+  getRunBrowserPreview: (runId, knownThumbnailCapturedAt) => invoke(IPC_CHANNELS.getRunBrowserPreview, runId, knownThumbnailCapturedAt),
   navigateRunBrowser: (input) => invoke(IPC_CHANNELS.navigateRunBrowser, input),
   runBrowserAction: (input) => invoke(IPC_CHANNELS.runBrowserAction, input),
   setRunBrowserViewport: (input) => invoke(IPC_CHANNELS.setRunBrowserViewport, input),

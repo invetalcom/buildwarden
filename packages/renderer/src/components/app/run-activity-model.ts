@@ -122,7 +122,7 @@ export const getToolBatchStableId = (entry: Extract<ActivityEntry, { kind: "tool
   return first?.callStep?.id ?? first?.resultStep?.id ?? "empty-tool-batch";
 };
 
-const getActivityEntryKey = (entry: ActivityEntry, index: number) => {
+export const getActivityEntryKey = (entry: ActivityEntry, index: number) => {
   if (entry.kind === "tool-batch") {
     const stableId = getToolBatchStableId(entry);
     const id = stableId === "empty-tool-batch" ? `tool-batch-${index}` : stableId;

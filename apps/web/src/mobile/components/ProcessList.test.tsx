@@ -121,7 +121,7 @@ describe("mobile ProcessList", () => {
 
     await tap(buttonWithText("test --watch"));
     await tap(sheetButton("Show output"));
-    expect(state.loadOutput).toHaveBeenCalledWith("restarted");
+    expect(state.loadOutput).toHaveBeenCalledWith("restarted", null);
     expect(document.body.textContent).toContain("watching for changes");
   });
 

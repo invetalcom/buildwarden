@@ -132,6 +132,7 @@ describe("remote operation registry", () => {
       | "acknowledgeAttentionItems"
       | "getSnapshot"
       | "refreshSnapshot"
+      | "refreshSnapshotIfChanged"
       | "getNetworkProxySettings"
       | "getUsageCostReport"
       | "getSubscriptionLimits"
@@ -583,7 +584,7 @@ describe("remote access authentication", () => {
     trustedProxyHosts?: () => readonly string[],
     trustedWebOrigins?: () => readonly string[],
     webSocketAuthenticationTimeoutMs?: number,
-    browserOptions: Pick<RemoteAccessServerOptions, "onBrowserInput" | "onBrowserSubscriptionChange" | "onServerError"> = {},
+    browserOptions: Pick<RemoteAccessServerOptions, "onBrowserInput" | "onBrowserSubscriptionChange" | "onServerError" | "webSocketHeartbeatMs"> = {},
     snapshot: AppSnapshot = emptySnapshot,
   ) => {
     const db = await createDatabase();
@@ -863,6 +864,51 @@ describe("remote access authentication", () => {
 
     const sessionResponse = await fetch(`${info.baseUrl}${REMOTE_ACCESS_SESSION_PATH}`);
     expect(sessionResponse.status).toBe(401);
+  });
+
+  it("answers an unchanged app shell with 304 and serves compressed copies again without reading the file", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "buildwarden-remote-web-"));
+    temporaryDirectories.push(directory);
+    await mkdir(join(directory, "assets"), { recursive: true });
+    await writeFile(join(directory, "index.html"), "<!doctype html><title>BuildWarden Remote</title>", "utf8");
+    const assetBody = "console.log('compressible remote asset');\n".repeat(4_000);
+    await writeFile(join(directory, "assets", "app-ABC12345.js"), assetBody, "utf8");
+    const { info } = await startServer(directory);
+
+    const first = await fetch(`${info.baseUrl}/`);
+    const etag = first.headers.get("etag");
+    expect(etag).toMatch(/^W\/".+"$/);
+    const revalidated = await fetch(`${info.baseUrl}/`, { headers: { "If-None-Match": etag ?? "" } });
+    expect(revalidated.status).toBe(304);
+    expect(revalidated.headers.get("cache-control")).toBe("no-cache");
+    await expect(revalidated.text()).resolves.toBe("");
+    const stale = await fetch(`${info.baseUrl}/`, { headers: { "If-None-Match": "W/\"other\"" } });
+    expect(stale.status).toBe(200);
+
+    // Hashed files are cached for a year and carry no validator.
+    const asset = await fetch(`${info.baseUrl}/assets/app-ABC12345.js`, { headers: { "Accept-Encoding": "br" } });
+    expect(asset.headers.get("etag")).toBeNull();
+    await asset.arrayBuffer();
+    const again = await fetch(`${info.baseUrl}/assets/app-ABC12345.js`, { headers: { "Accept-Encoding": "br" } });
+    expect(again.headers.get("content-encoding")).toBe("br");
+    await expect(again.text()).resolves.toBe(assetBody);
+  });
+
+  it("closes event sockets that stop answering pings", async () => {
+    const { auth, info } = await startServer(undefined, undefined, undefined, 60_000, { webSocketHeartbeatMs: 40 });
+    const { cookie } = await pair(info.baseUrl, auth);
+    const url = `${info.baseUrl.replace("http://", "ws://")}${REMOTE_ACCESS_WEBSOCKET_PATH}?protocolVersion=${String(REMOTE_ACCESS_PROTOCOL_VERSION)}`;
+    const opened = (socket: WebSocket) => new Promise<void>((resolve, reject) => {
+      socket.once("open", resolve);
+      socket.once("error", reject);
+    });
+    const silent = new WebSocket(url, { autoPong: false, headers: { Cookie: cookie } });
+    const answering = new WebSocket(url, { headers: { Cookie: cookie } });
+    await Promise.all([opened(silent), opened(answering)]);
+    const silentClosed = new Promise<void>((resolve) => silent.once("close", () => resolve()));
+    await silentClosed;
+    expect(answering.readyState).toBe(WebSocket.OPEN);
+    answering.close();
   });
 
   it("serves a visual reply page for a valid ticket only, sandboxed and frameable by the app", async () => {

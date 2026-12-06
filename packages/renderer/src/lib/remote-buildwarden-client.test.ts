@@ -240,8 +240,67 @@ describe("remote BuildWarden client", () => {
     });
   });
 
+  it("answers an unchanged refresh with the snapshot of the revision it sent, also when refreshes overlap", async () => {
+    const answers: Array<(body: unknown) => void> = [];
+    const sent: unknown[] = [];
+    const fetcher = vi.fn((_url: string | URL | Request, init?: RequestInit) => {
+      sent.push((JSON.parse(String(init?.body)) as { args: unknown[] }).args[0]);
+      return new Promise<Response>((resolve) => { answers.push((body) => resolve(rpcResponse(body))); });
+    });
+    const named = (id: string) => ({ ...snapshot, projects: [{ project: { id }, runs: [], forLaterRuns: [], orchestratedRuns: [], tasks: [], insights: [], labThreads: [], loops: [] }] });
+    const client = createRemoteBuildWardenClient({ fetch: fetcher as typeof fetch });
+    const older = client.refreshSnapshot();
+    await vi.waitFor(() => expect(answers).toHaveLength(1));
+    const newer = client.refreshSnapshot();
+    await vi.waitFor(() => expect(answers).toHaveLength(2));
+    answers[1]!({ revision: "r2", snapshot: named("new") });
+    await newer;
+    const unchanged = client.refreshSnapshot();
+    await vi.waitFor(() => expect(answers).toHaveLength(3));
+    expect(sent[2]).toBe("r2");
+    // The older request answers last of the two that sent no revision.
+    answers[0]!({ revision: "r1", snapshot: named("old") });
+    await older;
+    answers[2]!({ revision: "r2", snapshot: null });
+    expect((await unchanged).projects[0]?.project.id).toBe("new");
+  });
+
+  it("skips the snapshot body while it is unchanged and falls back on older hosts", async () => {
+    const project = { project: { id: "p" }, runs: [
+      { id: "live", status: "running" }, { id: "done", status: "completed" }, { id: "coordinator", status: "completed", orchestrationStatus: "waiting" },
+    ], forLaterRuns: [], orchestratedRuns: [], tasks: [], insights: [], labThreads: [], loops: [] };
+    const sent: unknown[][] = [];
+    let revision = "r1";
+    const fetcher = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+      const request = JSON.parse(String(init?.body)) as { method: string; args: unknown[] };
+      sent.push([request.method, ...request.args]);
+      return rpcResponse({ revision, snapshot: request.args[0] === revision ? null : { ...snapshot, projects: [project] } });
+    });
+    const client = createRemoteBuildWardenClient({ fetch: fetcher as typeof fetch });
+    const first = await client.refreshSnapshot();
+    expect(first.projects[0]?.activeRuns.map((run) => run.id)).toEqual(["live", "coordinator"]);
+    expect(first.projects[0]?.recentRuns.map((run) => run.id)).toEqual(["live", "done", "coordinator"]);
+    expect((await client.refreshSnapshot()).projects).toEqual(first.projects);
+    revision = "r2";
+    await client.refreshSnapshot();
+    expect(sent).toEqual([["refreshSnapshotIfChanged", null], ["refreshSnapshotIfChanged", "r1"], ["refreshSnapshotIfChanged", "r1"]]);
+
+    const older = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+      const request = JSON.parse(String(init?.body)) as { method: string };
+      return request.method === "refreshSnapshot" ? rpcResponse(snapshot) : new Response(JSON.stringify({
+        protocolVersion: REMOTE_ACCESS_PROTOCOL_VERSION, requestId: "request-id", ok: false,
+        error: { code: "method-not-found", message: "The requested operation is not available." },
+      }), { status: 200, headers: { "Content-Type": "application/json" } });
+    });
+    const olderClient = createRemoteBuildWardenClient({ fetch: older as typeof fetch });
+    await olderClient.refreshSnapshot();
+    await olderClient.refreshSnapshot();
+    expect(older.mock.calls.map(([, init]) => (JSON.parse(String(init?.body)) as { method: string }).method))
+      .toEqual(["refreshSnapshotIfChanged", "refreshSnapshot", "refreshSnapshot"]);
+  });
+
   it("keeps navigation and UI preferences local without mutating the host", async () => {
-    const fetcher = vi.fn(async () => rpcResponse(snapshot));
+    const fetcher = vi.fn(async () => rpcResponse({ revision: "r1", snapshot }));
     const client = createRemoteBuildWardenClient({ fetch: fetcher as typeof fetch });
 
     await client.selectProject("project-1");
@@ -762,6 +821,51 @@ describe("remote BuildWarden client", () => {
     expect(onRunEvent).toHaveBeenLastCalledWith(expect.objectContaining({ step: expect.objectContaining({ content: "Hello world!" }) }));
     unsubscribe();
     vi.useRealTimers();
+  });
+
+  it("waits for a hidden page to show before reconnecting a lost event socket", () => {
+    vi.useFakeTimers();
+    // These tests run without a DOM; a stand-in document is enough here.
+    const page = Object.assign(new EventTarget(), { hidden: false });
+    vi.stubGlobal("document", page);
+    const setHidden = (hidden: boolean) => {
+      page.hidden = hidden;
+      page.dispatchEvent(new Event("visibilitychange"));
+    };
+    const sockets: Array<{ close: (code?: number) => void; addEventListener: (type: string, listener: (event: { code?: number }) => void) => void }> = [];
+    const client = createRemoteBuildWardenClient({
+      fetch: vi.fn(async () => rpcResponse(snapshot)) as typeof fetch,
+      webSocketFactory: () => {
+        const closeHandlers: Array<(event: { code?: number }) => void> = [];
+        const socket = {
+          readyState: 0,
+          addEventListener: (type: string, listener: (event: { code?: number }) => void) => {
+            if (type === "close") closeHandlers.push(listener);
+          },
+          send: vi.fn(),
+          close: (code?: number) => closeHandlers.forEach((handler) => handler({ code })),
+        };
+        sockets.push(socket);
+        return socket as unknown as WebSocket;
+      },
+    });
+    try {
+      const unsubscribe = client.onRunEvent(vi.fn());
+      setHidden(true);
+      sockets[0].close(1006);
+      vi.advanceTimersByTime(60_000);
+      expect(sockets).toHaveLength(1);
+      setHidden(false);
+      expect(sockets).toHaveLength(2);
+      // Visible pages keep the usual backoff.
+      sockets[1].close(1006);
+      vi.advanceTimersByTime(500);
+      expect(sockets).toHaveLength(3);
+      unsubscribe();
+    } finally {
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
   });
 
   it("subscribes to validated terminal events only for terminal-enabled sessions", () => {

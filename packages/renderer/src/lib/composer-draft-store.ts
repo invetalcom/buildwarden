@@ -61,6 +61,9 @@ interface Entry {
   metadataError: string | null;
   failedAttachments: Set<string>;
 }
+/** Reuses the previous array when it holds the same items, so memoized consumers skip a re-render. */
+const sameItems = <T,>(previous: T[], next: T[]): T[] =>
+  previous.length === next.length && previous.every((item, index) => item === next[index]) ? previous : next;
 const empty = (): PersistedDraft => ({ version: 1, promptInitialized: false, prompt: "", attachments: [] });
 const referenceIsValid = (value: unknown): value is DraftAttachmentReference => {
   if (!value || typeof value !== "object") return false;
@@ -286,7 +289,11 @@ export class ComposerDraftStore {
     }
     const attachmentError = entry.metadata.attachments.some((ref) => entry.failedAttachments.has(ref.id))
       ? "Draft attachments could not be saved. Keep this window open until you send or copy them." : null;
-    entry.snapshot = { ...entry.snapshot, skillIds: entry.metadata.skillIds ?? null, attachmentIds: entry.metadata.attachments.map((ref) => ref.id), prompt: entry.metadata.promptInitialized ? entry.metadata.prompt : entry.seed ?? entry.metadata.prompt, files, captures,
+    // A keystroke changes only the prompt: the attachment lists keep their identity, so transcripts
+    // and citation callbacks that depend on them are not re-rendered for every character.
+    const previous = entry.snapshot;
+    entry.snapshot = { ...previous, skillIds: entry.metadata.skillIds ?? null, attachmentIds: sameItems(previous.attachmentIds, entry.metadata.attachments.map((ref) => ref.id)), prompt: entry.metadata.promptInitialized ? entry.metadata.prompt : entry.seed ?? entry.metadata.prompt,
+      files: sameItems(previous.files, files), captures: sameItems(previous.captures, captures),
       saving: entry.writes.size > 0, error: entry.metadataError ?? attachmentError, ...changes };
     entry.listeners.forEach((listener) => listener());
     this.release(entry);

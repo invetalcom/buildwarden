@@ -21,21 +21,33 @@ import type {
   UnifiedProviderFamily,
   UpdateProjectTaskInput,
 } from "@buildwarden/shared";
-import { useMemo } from "react";
+import { lazy, Suspense, useMemo } from "react";
 import type { RunComposerSubmission } from "../../lib/run-batch";
 import { cn } from "../../lib/cn";
-import { ProjectForLaterTab } from "./ProjectForLaterTab";
-import { ProjectAiInsightsHistoryPage } from "./ProjectAiInsightsHistoryPage";
-import { ProjectLabTab } from "./ProjectLabTab";
-import { ProjectLoopsTab } from "./ProjectLoopsTab";
+import { Spinner } from "../ui/motion";
+import { LazyPanelErrorBoundary } from "./lazy-panel-error-boundary";
 import { ProjectOverviewTab } from "./ProjectOverviewTab";
-import { ProjectBranchesPage } from "./ProjectBranchesPage";
-import { ProjectForgeTab, type ProjectForgeTabProps } from "./ProjectForgeTab";
-import { ProjectSettingsPage } from "./ProjectSettingsPage";
-import { ProjectTasksTab } from "./ProjectTasksTab";
-import { ProjectAutomationsPage } from "./ProjectAutomationsPage";
+import type { ProjectForgeTabProps } from "./ProjectForgeTab";
 import type { ProjectPageTab } from "./project-page-tabs";
 import type { ProjectRunStats } from "./ProjectStatisticsCard";
+
+// Overview opens with the project; every other tab loads the first time it is opened.
+const ProjectForLaterTab = lazy(() => import("./ProjectForLaterTab").then((m) => ({ default: m.ProjectForLaterTab })));
+const ProjectAiInsightsHistoryPage = lazy(() => import("./ProjectAiInsightsHistoryPage").then((m) => ({ default: m.ProjectAiInsightsHistoryPage })));
+const ProjectLabTab = lazy(() => import("./ProjectLabTab").then((m) => ({ default: m.ProjectLabTab })));
+const ProjectLoopsTab = lazy(() => import("./ProjectLoopsTab").then((m) => ({ default: m.ProjectLoopsTab })));
+const ProjectBranchesPage = lazy(() => import("./ProjectBranchesPage").then((m) => ({ default: m.ProjectBranchesPage })));
+const ProjectForgeTab = lazy(() => import("./ProjectForgeTab").then((m) => ({ default: m.ProjectForgeTab })));
+const ProjectSettingsPage = lazy(() => import("./ProjectSettingsPage").then((m) => ({ default: m.ProjectSettingsPage })));
+const ProjectTasksTab = lazy(() => import("./ProjectTasksTab").then((m) => ({ default: m.ProjectTasksTab })));
+const ProjectAutomationsPage = lazy(() => import("./ProjectAutomationsPage").then((m) => ({ default: m.ProjectAutomationsPage })));
+
+const ProjectTabFallback = () => (
+  <div className="flex h-full min-h-24 items-center justify-center gap-2 text-xs text-[var(--ec-muted)]">
+    <Spinner className="h-4 w-4 text-[var(--ec-accent)]" aria-hidden />
+    Loading…
+  </div>
+);
 
 interface ProjectPageProps {
   project: ProjectSnapshot;
@@ -237,6 +249,9 @@ export const ProjectPage = ({
           activeTab === "overview" || activeTab === "tasks" || activeTab === "automations" || activeTab === "reviews" || activeTab === "loops" ? "overflow-hidden" : "overflow-y-auto",
         )}
       >
+      {/* Keyed by tab: a tab that failed to load does not block the others. */}
+      <LazyPanelErrorBoundary key={activeTab} label="project tab">
+      <Suspense fallback={<ProjectTabFallback />}>
       {activeTab === "overview" ? (
         <ProjectOverviewTab
           runOrganization={runOrganization}
@@ -427,6 +442,8 @@ export const ProjectPage = ({
           onDeleteProject={onDeleteProject}
         />
       ) : null}
+      </Suspense>
+      </LazyPanelErrorBoundary>
       </div>
     </div>
   );

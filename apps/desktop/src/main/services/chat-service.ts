@@ -185,7 +185,9 @@ export class ChatService extends AppService<
     const chat = this.db.getLatestChatForRun(runId);
     if (!chat) return null;
     const detail = this.db.getChatDetail(chat.id);
-    return { ...detail, steps: previewLargeStepContents(detail.steps) };
+    // The run context (up to ~94 KB of run output and diff) is for the model; transcripts hide it.
+    const steps = detail.steps.filter((step) => parseMetadataRecord(step.metadataJson).source !== RUN_CHAT_CONTEXT_SOURCE);
+    return { ...detail, steps: previewLargeStepContents(steps) };
   }
 
   private async buildRunChatContextForRun(runId: string): Promise<string> {

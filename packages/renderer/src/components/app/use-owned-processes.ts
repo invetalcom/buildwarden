@@ -1,4 +1,6 @@
 import {
+  mergeOwnedProcessOutput,
+  ownedProcessOutputCursor,
   ownedProcessOwnerKey,
   type ManageOwnedProcessesInput,
   type OwnedProcessOutput,
@@ -8,6 +10,49 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useBuildWardenClient } from "../../lib/buildwarden-client";
 import { reportRendererError } from "../../lib/report-renderer-error";
+
+/** How often the output of a running process is read again. */
+const OUTPUT_REFRESH_MS = 1_500;
+
+/**
+ * The output of one process, read again while it runs. Each read sends what the last one returned,
+ * so only new output travels; reads pause while the page is hidden and resume when it shows.
+ */
+export const useOwnedProcessOutput = (loadOutput: OwnedProcessesState["loadOutput"], processId: string | null, running: boolean): OwnedProcessOutput | null => {
+  const [output, setOutput] = useState<OwnedProcessOutput | null>(null);
+  const latest = useRef<OwnedProcessOutput | null>(null);
+  useEffect(() => {
+    // Another process starts empty; the same one keeps its output when it exits.
+    if (latest.current?.processId !== processId) {
+      latest.current = null;
+      setOutput(null);
+    }
+    if (!processId) return;
+    let disposed = false;
+    let inFlight = false;
+    const load = () => {
+      if (inFlight || (running && typeof document !== "undefined" && document.hidden)) return;
+      inFlight = true;
+      void loadOutput(processId, latest.current).then((next) => {
+        inFlight = false;
+        if (disposed || !next) return;
+        latest.current = next;
+        setOutput(next);
+      });
+    };
+    load();
+    if (!running) return () => { disposed = true; };
+    const timer = window.setInterval(load, OUTPUT_REFRESH_MS);
+    const onVisibility = () => { if (!document.hidden) load(); };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      disposed = true;
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [loadOutput, processId, running]);
+  return output;
+};
 
 type ProcessActionInput = Omit<ManageOwnedProcessesInput, "owner"> & { processId?: string };
 
@@ -21,7 +66,8 @@ export interface OwnedProcessesState {
   /** Process id (or bulk action name) currently being acted on. */
   pending: ReadonlySet<string>;
   act: (input: ProcessActionInput) => Promise<void>;
-  loadOutput: (processId: string) => Promise<OwnedProcessOutput | null>;
+  /** Reads a process's output; with the output read before, only new output is transferred. */
+  loadOutput: (processId: string, previous?: OwnedProcessOutput | null) => Promise<OwnedProcessOutput | null>;
   clearError: () => void;
 }
 
@@ -103,11 +149,15 @@ export const useOwnedProcesses = (kind: OwnedProcessOwnerKind, id: string | null
     }
   }, [client, owner]);
 
-  const loadOutput = useCallback(async (processId: string) => {
+  const loadOutput = useCallback(async (processId: string, previous?: OwnedProcessOutput | null) => {
     if (!owner) return null;
     const generation = generationRef.current;
     try {
-      const output = await client.getOwnedProcessOutput(owner, processId);
+      // A cursor goes only to hosts that sent a version: older hosts reject the extra argument.
+      const cursor = ownedProcessOutputCursor(previous, processId);
+      const output = cursor
+        ? mergeOwnedProcessOutput(previous, await client.getOwnedProcessOutput(owner, processId, cursor))
+        : await client.getOwnedProcessOutput(owner, processId);
       return generationRef.current === generation ? output : null;
     } catch (caught) {
       if (generationRef.current === generation) setError(caught instanceof Error ? caught.message : "Could not read the output.");

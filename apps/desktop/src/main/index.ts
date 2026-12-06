@@ -4,6 +4,7 @@ import { OutsideAgentMcp } from "./outside-agent-mcp";
 import { startAttachmentStorageMaintenance } from "./attachment-storage-maintenance";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { remoteSnapshotUpdate } from "./remote-snapshot";
 import { fileURLToPath } from "node:url";
 import { app, BrowserWindow, dialog, ipcMain, powerSaveBlocker, protocol } from "electron";
 import { ActiveWorkPower } from "./active-work-power";
@@ -26,6 +27,7 @@ import {
   isAnswerAutomationQuestionInput,
   isAttentionAcknowledgementBatch,
   isManageOwnedProcessesInput,
+  isOwnedProcessOutputCursor,
   isOwnedProcessOwner,
   isProviderCliUpdateProviderType,
   isRunSectionName,
@@ -709,6 +711,12 @@ const bootstrap = async (): Promise<void> => {
     markFirstSnapshotServed();
     return snapshot;
   }, validateNoRemoteArgs);
+  remoteOperations.register("refreshSnapshotIfChanged", async (knownRevision) => {
+    await criticalStartupReconciliation;
+    const update = remoteSnapshotUpdate(await controller.refreshSnapshot(), knownRevision);
+    markFirstSnapshotServed();
+    return update;
+  }, (args): args is [string | null] => args.length === 1 && (args[0] === null || (typeof args[0] === "string" && args[0].length <= 128)));
 
   const validateSingleRemoteStringArg = (args: unknown[]): args is [string] =>
     args.length === 1 && typeof args[0] === "string";
@@ -874,6 +882,11 @@ const bootstrap = async (): Promise<void> => {
   );
   const validateSuggestPullRequestDraft = defineRemoteArgsValidator<"suggestRunPullRequestDraft">(
     (args) => args.length === 2 && args.every((value) => typeof value === "string"),
+  );
+  // Hosts before 0.7.4 accept the run id only; clients send the capture time once a host has returned one.
+  const validateBrowserPreviewArgs = defineRemoteArgsValidator<"getRunBrowserPreview">(
+    (args) => (args.length === 1 || args.length === 2) && typeof args[0] === "string" &&
+      (args[1] == null || (typeof args[1] === "number" && Number.isFinite(args[1]))),
   );
   const validateOptionalSecondString = defineRemoteArgsValidator<"publishRunBranch">(
     (args) => (args.length === 1 || args.length === 2) && typeof args[0] === "string" &&
@@ -1217,7 +1230,7 @@ const bootstrap = async (): Promise<void> => {
   // Processes are read with the session's state scope; acting on them needs the owner's operate scope.
   remoteOperations.register("getOwnedProcesses", (owner) => controller.getOwnedProcesses(owner),
     defineRemoteArgsValidator<"getOwnedProcesses">(isOwnedProcessesRemoteArgs));
-  remoteOperations.register("getOwnedProcessOutput", (owner, processId) => controller.getOwnedProcessOutput(owner, processId),
+  remoteOperations.register("getOwnedProcessOutput", (owner, processId, cursor) => controller.getOwnedProcessOutput(owner, processId, cursor),
     defineRemoteArgsValidator<"getOwnedProcessOutput">(isOwnedProcessOutputRemoteArgs));
   remoteOperations.register("manageRunOwnedProcesses", (input) => controller.manageOwnedProcesses(input),
     defineRemoteArgsValidator<"manageRunOwnedProcesses">(isManageOwnedProcessesRemoteArgs("run")), "run:operate", true);
@@ -1651,7 +1664,7 @@ const bootstrap = async (): Promise<void> => {
   remoteOperations.register("runTerminalResize", async (input) => hostTerminal.resize(input), validateTerminalResize, "terminal:operate", true);
   remoteOperations.register("runTerminalKill", async (sessionId) => hostTerminal.kill(sessionId), validateSingleRemoteStringArg, "terminal:operate", true);
   remoteOperations.register("ensureRunBrowser", (input) => hostBrowser.ensure(input), validateRunBrowserEnsure, "browser:operate");
-  remoteOperations.register("getRunBrowserPreview", (runId) => hostBrowser.getPreview(runId), validateSingleRemoteStringArg, "browser:operate");
+  remoteOperations.register("getRunBrowserPreview", (runId, knownCapturedAt) => hostBrowser.getPreview(runId, knownCapturedAt ?? undefined), validateBrowserPreviewArgs, "browser:operate");
   remoteOperations.register("navigateRunBrowser", (input) => hostBrowser.navigate(input), validateRunBrowserNavigate, "browser:operate");
   remoteOperations.register("runBrowserAction", (input) => hostBrowser.action(input), validateRunBrowserAction, "browser:operate");
   remoteOperations.register("setRunBrowserViewport", async (input) => hostBrowser.setViewport(input), validateRunBrowserViewport, "browser:operate");
@@ -1924,9 +1937,10 @@ const bootstrap = async (): Promise<void> => {
     if (!isManageOwnedProcessesInput(input)) throw new Error("Invalid process action.");
     return controller.manageOwnedProcesses(input);
   });
-  ipcMain.handle(IPC_CHANNELS.getOwnedProcessOutput, (_, owner: unknown, processId: unknown) => {
+  ipcMain.handle(IPC_CHANNELS.getOwnedProcessOutput, (_, owner: unknown, processId: unknown, cursor: unknown) => {
     if (!isOwnedProcessOwner(owner) || typeof processId !== "string" || !processId) throw new Error("Invalid process.");
-    return controller.getOwnedProcessOutput(owner, processId);
+    if (cursor !== undefined && !isOwnedProcessOutputCursor(cursor)) throw new Error("Invalid output cursor.");
+    return controller.getOwnedProcessOutput(owner, processId, cursor);
   });
   ipcMain.handle(IPC_CHANNELS.selectProject, (_, projectId: string) => controller.selectProject(projectId));
   ipcMain.handle(IPC_CHANNELS.reorderProjects, (_, projectIds: string[]) => controller.reorderProjects(projectIds));
@@ -2268,7 +2282,7 @@ const bootstrap = async (): Promise<void> => {
   ipcMain.handle(IPC_CHANNELS.openExternalUrl, (_, url: string) =>
     typeof url === "string" && deepLinks.handleUrl(url) ? { ok: true } : desktopPlatform.openExternalUrl(url));
   ipcMain.handle(IPC_CHANNELS.ensureRunBrowser, (_, input) => hostBrowser.ensure(input));
-  ipcMain.handle(IPC_CHANNELS.getRunBrowserPreview, (_, runId: string) => hostBrowser.getPreview(runId));
+  ipcMain.handle(IPC_CHANNELS.getRunBrowserPreview, (_, runId: string, knownCapturedAt?: number) => hostBrowser.getPreview(runId, typeof knownCapturedAt === "number" ? knownCapturedAt : undefined));
   ipcMain.handle(IPC_CHANNELS.navigateRunBrowser, (_, input) => hostBrowser.navigate(input));
   ipcMain.handle(IPC_CHANNELS.runBrowserAction, (_, input) => hostBrowser.action(input));
   ipcMain.handle(IPC_CHANNELS.setRunBrowserViewport, (_, input) => hostBrowser.setViewport(input));

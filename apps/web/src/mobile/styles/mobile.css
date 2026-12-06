@@ -83,11 +83,12 @@ select option {
   color: var(--ec-text);
 }
 
-/* The shell owns scrolling; the document never does. */
+/* The shell owns scrolling; the document never does. While the iOS keyboard is open the shell
+   takes the visible height (set by useVisualViewportHeight), so the composer stays above it. */
 .m-shell {
   display: flex;
   flex-direction: column;
-  height: 100dvh;
+  height: var(--m-visual-viewport-height, 100dvh);
   overflow: hidden;
   background: var(--ec-bg);
   color: var(--ec-text);

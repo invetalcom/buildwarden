@@ -22,6 +22,8 @@ const HOST_METHODS = new Set<Method>([
   "openPathInFileManager", "openFolderInIde", "openSystemTerminalAtPath", "exportDataBackup", "selectDataBackupForImport", "importDataBackup", "resetDatabase", "getDatabaseStorageInfo", "compactDatabase", "showAppMenu",
 ]);
 const HOST_ENTITY_ARGUMENTS = new Set<Method>(["getIntegratedSkillContent", "revokeRemoteAccessSession"]);
+// Methods whose second argument names the item they act on (a run, chat or step); it carries the owner.
+const SECOND_ARGUMENT_ENTITIES = new Set<Method>(["getSessionSkills", "setSessionSkills", "getVisualReplyFrame", "getStepContent"]);
 // Provider catalogs and external forge IDs are not BuildWarden entity IDs.
 const RAW_RESULTS = new Set<Method>(["importSkill", "getSessionSkills", "listIntegratedSkills", "listAvailableProviderModels", "listComposerCommands", "listProjectForgeRequests", "getProjectForgeRequestDetails", "getProjectForgeRequestStatus", "getProjectCodeMap", "getRunForgeRequestDetails", "refreshRunForgeRequest", "updateProjectForgeRequest", "mergeProjectForgeRequest", "updateRunForgeRequest", "mergeRunForgeRequest", "getProviderCliUpdates", "checkProviderCliUpdates", "runProviderCliUpdate"]);
 const ORGANIZATION_METHODS = new Set<Method>(["createRunSection", "setRunSectionColor", "renameRunSection", "deleteRunSection", "reorderRunSections", "updateRunOrganization"]);
@@ -31,6 +33,16 @@ const PROJECT_SETTINGS = new Set<string>([APP_SETTING_KEYS.projectRunDefaults, A
 
 const rawClientCall = (client: BuildWardenClient, method: string, args: unknown[]) => (client[method as Method] as Callable)(...args);
 const encode = <T>(instanceId: string, value: T): T => mapEntityIds(value, (id) => id ? scopedId(instanceId, id) : id);
+/** Development builds freeze shared event payloads, so a listener that changes one fails loudly. */
+const freezeShared = <T>(value: T): T => {
+  if (!import.meta.env.DEV || !value || typeof value !== "object" || Object.isFrozen(value)) return value;
+  Object.freeze(value);
+  for (const item of Object.values(value)) freezeShared(item);
+  return value;
+};
+type EventListener = (...args: unknown[]) => void;
+/** One host subscription that every renderer listener of the same event and run filter shares. */
+type SharedEventSubscription = { listeners: Set<EventListener>; dispose: () => void };
 const decode = <T>(value: T, owners: Set<string>): T => mapEntityIds(value, (id) => {
   const ref = parseScopedId(id);
   if (!ref) return id;
@@ -73,6 +85,7 @@ export class FederatedWorkspace {
   private encodedSnapshots = new WeakMap<AppSnapshot, Map<string, AppSnapshot>>();
   private cache = new Map<string, unknown[]>();
   private clients = new Map<string | null, BuildWardenClient>();
+  private sharedEvents = new WeakMap<BuildWardenClient, Map<string, SharedEventSubscription>>();
   constructor(readonly manager: Pick<InstanceManager, "getSnapshot" | "subscribe" | "refresh">) {
     try { this.activeId = localStorage.getItem("buildwarden.instances.active"); this.selectedProjectId = localStorage.getItem("buildwarden.instances.project"); const order: unknown = JSON.parse(localStorage.getItem("buildwarden.instances.project-order") ?? "[]"); if (Array.isArray(order)) this.projectOrder = order.filter((id): id is string => typeof id === "string"); } catch { /* Private browsing. */ }
   }
@@ -204,7 +217,7 @@ export class FederatedWorkspace {
         if (method === "onProviderCliUpdatesChanged" && entry.connection.id !== defaultId) continue;
         const scopedRuns = runIds?.flatMap((id) => { const ref = parseScopedId(id); return ref?.instanceId === entry.connection.id ? [ref.id] : []; });
         if (method === "onRunBrowserEvent" && runIds && !scopedRuns?.length) continue;
-        const dispose = rawClientCall(entry.client, method, [(...args: unknown[]) => listener(...args.map((value) => encode(entry.connection.id, value))), ...(scopedRuns ? [scopedRuns] : [])]) as () => void;
+        const dispose = this.listenShared(entry.connection.id, entry.client, method, scopedRuns, listener);
         subscriptions.set(entry.connection.id, { client: entry.client, dispose });
       }
     };
@@ -224,6 +237,36 @@ export class FederatedWorkspace {
     });
     const stopSelection = method === "onRunOrganizationChanged" ? this.subscribe(() => listener()) : () => {};
     return () => { stop(); stopSelection(); subscriptions.forEach((entry) => entry.dispose()); };
+  }
+  /**
+   * Scopes each event of a host once and hands the same payload to every listener: several
+   * screens listen to the same run events, and scoping copies the event and re-encodes its
+   * step metadata. Listeners must not change a payload; development builds freeze it.
+   */
+  private listenShared(instanceId: string, client: BuildWardenClient, method: string, scopedRuns: string[] | undefined, listener: EventListener): () => void {
+    let byKey = this.sharedEvents.get(client);
+    if (!byKey) { byKey = new Map(); this.sharedEvents.set(client, byKey); }
+    const key = JSON.stringify([method, scopedRuns ?? null]);
+    let shared = byKey.get(key);
+    if (!shared) {
+      const listeners = new Set<EventListener>();
+      const dispose = rawClientCall(client, method, [(...args: unknown[]) => {
+        const scoped = args.map((value) => freezeShared(encode(instanceId, value)));
+        for (const current of [...listeners]) current(...scoped);
+      }, ...(scopedRuns ? [scopedRuns] : [])]) as () => void;
+      shared = { listeners, dispose };
+      byKey.set(key, shared);
+    }
+    // A wrapper per subscription, so one function listening twice is also removed once per call.
+    const own: EventListener = (...args) => listener(...args);
+    const subscription = shared;
+    const subscriptions = byKey;
+    subscription.listeners.add(own);
+    return () => {
+      if (!subscription.listeners.delete(own) || subscription.listeners.size > 0) return;
+      subscription.dispose();
+      if (subscriptions.get(key) === subscription) subscriptions.delete(key);
+    };
   }
   private async invoke(defaultId: string | null, method: Method, args: unknown[]): Promise<unknown> {
     if (method === "getSnapshot" || method === "refreshSnapshot") {
@@ -256,7 +299,7 @@ export class FederatedWorkspace {
     }
     const owners = new Set<string>();
     const wireArgs = args.map((arg, index) => {
-      if ((method === "getSessionSkills" || method === "setSessionSkills") && index === 1 && typeof arg === "string") {
+      if (SECOND_ARGUMENT_ENTITIES.has(method) && index === 1 && typeof arg === "string") {
         const ref = parseScopedId(arg); if (ref) { owners.add(ref.instanceId); return ref.id; }
       }
       // Only the first positional string is an entity reference. Other strings can be prompts or tokens.

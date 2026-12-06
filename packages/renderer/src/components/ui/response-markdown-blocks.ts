@@ -87,6 +87,8 @@ const CONTINUES_PREVIOUS_BLOCK = /^(?:[ \t]|(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$))/;
 const BLANK_LINE = /^[ \t]*$/;
 
 const ATX_HEADING = /^ {0,3}#{1,6}(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*$/;
+// rehype-slug numbers raw HTML headings too; their text is not checked, so the text stays whole.
+const RAW_HTML_HEADING = /<h[1-6][\s/>]/i;
 const SETEXT_UNDERLINE = /^ {0,3}(?:=+|-+)[ \t]*$/;
 
 /**
@@ -108,12 +110,54 @@ const closesFence = (line: string, fence: string): boolean => {
 };
 
 /**
+ * Keeps the blocks before a code span that is still open at the end of a line, and returns
+ * the rest as one block. The span may close on a later line of its block, and pairing line by
+ * line could then miss raw HTML or a definition. Code spans never cross a block boundary, and
+ * HTML only affects what follows it, so the earlier blocks render exactly as before; the rest
+ * renders as the whole text would. A streaming response with a backtick that has not closed yet
+ * then re-parses only its tail instead of the whole text.
+ */
+const keepRestWhole = (content: string, blocks: string[], restStart: number, headingSlugs: Set<string>): string[] | null => {
+  if (blocks.length === 0) return null;
+  const rest = content.slice(restStart);
+  // Definitions and numbered heading ids reach back into the earlier blocks.
+  if (rest.includes(REFERENCE_DEFINITION_END) || RAW_HTML_HEADING.test(rest)) return null;
+  let previousLine: string | null = null;
+  for (const line of rest.split("\n")) {
+    const atx = ATX_HEADING.exec(line);
+    const headingText = atx ? atx[1] ?? "" : previousLine !== null && SETEXT_UNDERLINE.test(line) ? previousLine : null;
+    if (headingText !== null && repeatsHeadingSlug(headingText, headingSlugs)) return null;
+    previousLine = BLANK_LINE.test(line) ? null : line;
+  }
+  return [...blocks, rest];
+};
+
+/**
  * Returns the blocks in order, each with its trailing blank lines, so joining
  * them reproduces the input. Returns null when the text must render as a whole.
  */
 export const splitResponseMarkdownBlocks = (content: string): string[] | null => {
   if (content.length < MIN_SPLIT_MARKDOWN_LENGTH) return null;
-  if (content.startsWith("﻿") || content.includes("\r")) return null;
+  if (content.startsWith("﻿")) return null;
+  if (!content.includes("\r")) return splitLines(content);
+  // Markdown reads "\r\n" and "\r" as line endings, like "\n". Split the normalized text, then
+  // return the same stretches of the original, so each block keeps its own line endings.
+  const blocks = splitLines(content.replace(/\r\n?/g, "\n"));
+  return blocks && originalStretches(content, blocks);
+};
+
+const originalStretches = (content: string, normalizedBlocks: string[]): string[] => {
+  let index = 0;
+  return normalizedBlocks.map((block) => {
+    const start = index;
+    for (let consumed = 0; consumed < block.length; consumed++) {
+      index += content[index] === "\r" && content[index + 1] === "\n" ? 2 : 1;
+    }
+    return content.slice(start, index);
+  });
+};
+
+const splitLines = (content: string): string[] | null => {
   if (FOOTNOTE_SYNTAX.test(content) || IMAGE_SYNTAX.test(content)) return null;
 
   const blocks: string[] = [];
@@ -137,19 +181,20 @@ export const splitResponseMarkdownBlocks = (content: string): string[] | null =>
       previousLine = null;
     } else {
       const openedFence = FENCE_OPEN.exec(line)?.[1] ?? null;
+      if (afterBlankLine && blockHasContent && !CONTINUES_PREVIOUS_BLOCK.test(line)) {
+        blocks.push(content.slice(blockStart, lineStart));
+        blockStart = lineStart;
+      }
       // A fence line's info string is neither HTML nor a code span delimiter.
       if (!openedFence) {
         const text = textOutsideCodeSpans(line);
-        if (text === null || RAW_HTML.test(text) || text.includes(REFERENCE_DEFINITION_END)) return null;
+        if (text === null) return keepRestWhole(content, blocks, blockStart, headingSlugs);
+        if (RAW_HTML.test(text) || text.includes(REFERENCE_DEFINITION_END)) return null;
         const atx = ATX_HEADING.exec(line);
         const headingText = atx ? atx[1] ?? "" : previousLine !== null && SETEXT_UNDERLINE.test(line) ? previousLine : null;
         if (headingText !== null && repeatsHeadingSlug(headingText, headingSlugs)) return null;
       }
       previousLine = openedFence ? null : line;
-      if (afterBlankLine && blockHasContent && !CONTINUES_PREVIOUS_BLOCK.test(line)) {
-        blocks.push(content.slice(blockStart, lineStart));
-        blockStart = lineStart;
-      }
       blockHasContent = true;
       afterBlankLine = false;
       fence = openedFence;

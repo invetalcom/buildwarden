@@ -1,8 +1,8 @@
 import type { RunDetail } from "@buildwarden/shared";
 import { describe, expect, it } from "vitest";
-import { deriveRunChangeActionAvailability, resolveRunWorkspaceChangeState } from "./run-change-actions";
+import { deriveRunChangeActionAvailability, loadedDiffHasChanges, resolveRunWorkspaceChangeState } from "./run-change-actions";
 
-const changeDetail = (overrides: Partial<Pick<RunDetail, "diff" | "diffLoaded" | "diffSummary" | "diffSummaryPending">> = {}) => ({
+const changeDetail = (overrides: Partial<Pick<RunDetail, "diff" | "diffOmittedFiles" | "diffLoaded" | "diffSummary" | "diffSummaryPending">> = {}) => ({
   diff: "",
   diffLoaded: false,
   diffSummaryPending: false,
@@ -70,5 +70,13 @@ describe("run change actions", () => {
       diff: "diff --git a/a.ts b/a.ts\n+change",
     }))).toBe("dirty");
     expect(resolveRunWorkspaceChangeState(changeDetail())).toBe("unknown");
+  });
+
+  it("counts files left out of a patch too large to show as changes", () => {
+    const capped = changeDetail({ diffLoaded: true, diff: "", diffOmittedFiles: ["pnpm-lock.yaml"] });
+    expect(loadedDiffHasChanges(capped)).toBe(true);
+    expect(resolveRunWorkspaceChangeState(capped)).toBe("dirty");
+    expect(loadedDiffHasChanges(changeDetail({ diffLoaded: true, diffOmittedFiles: null }))).toBe(false);
+    expect(resolveRunWorkspaceChangeState(changeDetail({ diffLoaded: true, diffOmittedFiles: [] }))).toBe("clean");
   });
 });

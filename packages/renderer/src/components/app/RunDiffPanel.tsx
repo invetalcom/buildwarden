@@ -2,7 +2,7 @@ import "../ui/agent-working-indicator.css";
 import { useRef, useState, type ReactNode } from "react";
 import { Bot, ChevronsDownUp, ChevronsUpDown, ListFilter, ScanSearch, Search, Space, X } from "lucide-react";
 import { LoadingBar, Spinner } from "../ui/motion";
-import type { RunWorktreeDiffSummary } from "@buildwarden/shared";
+import { describeOmittedDiffFiles, type RunWorktreeDiffSummary } from "@buildwarden/shared";
 import { cn } from "../../lib/cn";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
@@ -42,6 +42,8 @@ type RunDiffPanelProps = {
   diffLoaded: boolean;
   diffPending: boolean;
   diffLoadError?: string | null;
+  /** Files the host left out of a patch too large to show. */
+  omittedFiles?: string[] | null;
   onRequestDiff: (runId: string) => void;
   onOpenFile: (path: string) => void;
   /** Reviewer controls are omitted when null (e.g. hosted web renderer). */
@@ -63,6 +65,7 @@ export const RunDiffPanel = ({
   diffLoaded,
   diffPending,
   diffLoadError = null,
+  omittedFiles = null,
   onRequestDiff,
   onOpenFile,
   review,
@@ -102,7 +105,7 @@ export const RunDiffPanel = ({
                 <DiffStatBar additions={diffStats.totalAdditions} deletions={diffStats.totalDeletions} />
               </>
             ) : (
-              <span className="shrink-0 text-xs text-[var(--ec-muted)]">{loading ? "Changes" : "No changes"}</span>
+              <span className="shrink-0 text-xs text-[var(--ec-muted)]">{loading || omittedFiles?.length ? "Changes" : "No changes"}</span>
             )}
             {statusText ? (
               <span role="status" className="flex min-w-0 items-center gap-1 text-[10px] text-[var(--ec-faint)]">
@@ -206,6 +209,7 @@ export const RunDiffPanel = ({
             <DiffReviewPanel state={review.state} onRun={review.onRun} disabled={!review.canRun} defaultExpanded compact hideRunButton />
           </div>
         ) : null}
+        {omittedFiles?.length ? <p className="mb-2 shrink-0 px-1 text-[11px] text-[var(--ec-muted)]">{describeOmittedDiffFiles(omittedFiles)}</p> : null}
         <GitDiffPreview
           ref={gitDiffRef}
           diffText={diffText}
@@ -215,6 +219,7 @@ export const RunDiffPanel = ({
           virtualizeFileSections={diffStats.files.length >= 25}
           emptyMessage={
             diffLoadError ? "Changes unavailable. Retry to load the diff."
+              : omittedFiles?.length ? "Every changed file is too large for this view."
               : "No diff generated yet. This can happen if the run completed without repository changes or git has not refreshed yet."
           }
           activityEmphasis

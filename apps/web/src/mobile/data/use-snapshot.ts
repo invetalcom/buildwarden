@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { AppSnapshot } from "@buildwarden/shared";
 import type { BuildWardenClient } from "@buildwarden/renderer";
-import { applyLiveChatToSnapshot, applyLiveRunToSnapshot, EMPTY_SNAPSHOT } from "@buildwarden/renderer/logic";
+import { applyLiveChatToSnapshot, applyLiveRunToSnapshot, EMPTY_SNAPSHOT, replaceEqualDeep } from "@buildwarden/renderer/logic";
 import { errorMessage } from "../lib/format";
 
 const REFRESH_DEBOUNCE_MS = 250;
@@ -44,7 +44,8 @@ export const useSnapshot = (client: BuildWardenClient): SnapshotStore => {
     try {
       const next = await client.refreshSnapshot();
       if (disposed.current) return;
-      setSnapshot(next);
+      // Keep unchanged projects, runs and settings by identity, so memoized screens skip them.
+      setSnapshot((current) => replaceEqualDeep(current, next));
       setLoaded(true);
       setError(null);
     } catch (caught) {
@@ -122,7 +123,10 @@ export const useSnapshot = (client: BuildWardenClient): SnapshotStore => {
 
   useEffect(() => {
     if (client.capabilities.liveEvents) return;
-    const intervalId = window.setInterval(() => void refresh(), POLL_INTERVAL_MS);
+    // The visibilitychange listener above refreshes when the page shows again.
+    const intervalId = window.setInterval(() => {
+      if (!document.hidden) void refresh();
+    }, POLL_INTERVAL_MS);
     return () => window.clearInterval(intervalId);
   }, [client.capabilities.liveEvents, refresh]);
 

@@ -47,20 +47,40 @@ export const ScrollBoundaryControls = ({
       return;
     }
 
+    // Read the layout at most once per frame. The scroller's own size and the size of what it holds
+    // (its children, which grow while a transcript streams) are watched, so nothing has to be read
+    // on every render.
+    let frame = 0;
+    const scheduleUpdate = () => {
+      if (frame) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        updateAvailability();
+      });
+    };
     updateAvailability();
-    element.addEventListener("scroll", updateAvailability, { passive: true });
-    const resizeObserver = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(updateAvailability);
+    element.addEventListener("scroll", scheduleUpdate, { passive: true });
+    const resizeObserver = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(scheduleUpdate);
+    const observeChildren = () => {
+      for (const child of Array.from(element.children)) resizeObserver?.observe(child);
+    };
     resizeObserver?.observe(element);
+    observeChildren();
+    const mutationObserver = typeof MutationObserver === "undefined"
+      ? null
+      : new MutationObserver(() => {
+          observeChildren();
+          scheduleUpdate();
+        });
+    mutationObserver?.observe(element, { childList: true });
 
     return () => {
-      element.removeEventListener("scroll", updateAvailability);
+      if (frame) cancelAnimationFrame(frame);
+      element.removeEventListener("scroll", scheduleUpdate);
       resizeObserver?.disconnect();
+      mutationObserver?.disconnect();
     };
   }, [scrollElementRef, updateAvailability]);
-
-  useEffect(() => {
-    updateAvailability();
-  });
 
   const scrollTo = (boundary: "top" | "bottom") => {
     const boundaryHandler = boundary === "top" ? onScrollToTop : onScrollToBottom;

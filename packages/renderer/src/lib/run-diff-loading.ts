@@ -11,6 +11,7 @@ export const loadRunDiff = async (
     const result = await client.getRunWorktreeDiff(runId);
     update({
       diff: result.diff,
+      diffOmittedFiles: result.omittedFiles ?? null,
       diffRevision: result.diffRevision ?? null,
       diffLoaded: true,
       diffPending: false,

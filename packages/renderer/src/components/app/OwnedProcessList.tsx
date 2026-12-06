@@ -1,7 +1,7 @@
-import type { OwnedProcessOutput, OwnedProcessRecord } from "@buildwarden/shared";
+import type { OwnedProcessRecord } from "@buildwarden/shared";
 import { ChevronRight, Copy, ExternalLink, OctagonX, RotateCw, Square } from "lucide-react";
 import { LiveDot, Spinner } from "../ui/motion";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { cn } from "../../lib/cn";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
@@ -16,10 +16,9 @@ import {
   WORKSPACE_ATTRIBUTION_HINT,
   type ProcessTreeRow,
 } from "./owned-processes-model";
-import type { OwnedProcessesState } from "./use-owned-processes";
+import { useOwnedProcessOutput, type OwnedProcessesState } from "./use-owned-processes";
 import { writeClipboardText } from "../../lib/clipboard";
 
-const OUTPUT_REFRESH_MS = 1_500;
 
 const copyText = (text: string) => {
   void writeClipboardText(text);
@@ -36,23 +35,8 @@ const statusDotClass = (process: OwnedProcessRecord) =>
 
 /** Live tail of output BuildWarden captured for a restarted process. */
 const ProcessOutput = ({ process, loadOutput }: { process: OwnedProcessRecord; loadOutput: OwnedProcessesState["loadOutput"] }) => {
-  const [output, setOutput] = useState<OwnedProcessOutput | null>(null);
   const running = process.status !== "exited";
-  useEffect(() => {
-    let disposed = false;
-    const load = () => {
-      void loadOutput(process.processId).then((next) => {
-        if (!disposed && next) setOutput(next);
-      });
-    };
-    load();
-    if (!running) return () => { disposed = true; };
-    const timer = window.setInterval(load, OUTPUT_REFRESH_MS);
-    return () => {
-      disposed = true;
-      window.clearInterval(timer);
-    };
-  }, [loadOutput, process.processId, running]);
+  const output = useOwnedProcessOutput(loadOutput, process.processId, running);
   const text = output?.text ?? "";
   return (
     <div className="mt-2">

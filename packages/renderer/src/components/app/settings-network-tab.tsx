@@ -14,7 +14,6 @@ import {
 } from "@buildwarden/shared";
 import { Copy, ExternalLink, KeyRound, RefreshCw, ShieldCheck, Unplug, X } from "lucide-react";
 import { Spinner } from "../ui/motion";
-import QRCode from "qrcode";
 import { useBuildWardenClient } from "../../lib/buildwarden-client";
 import { Badge, type BadgeProps } from "../ui/badge";
 import { Button } from "../ui/button";
@@ -186,16 +185,18 @@ const RemoteAccessSettings = ({
   useEffect(() => {
     let disposed = false;
     setPairingQrCode(null);
-    if (!pairing?.pairingUrl) return;
+    const pairingUrl = pairing?.pairingUrl;
+    if (!pairingUrl) return;
     const rootStyles = getComputedStyle(document.documentElement);
     const qrForeground = rootStyles.getPropertyValue("--ec-terminal-fg").trim() || "#18181b";
     const qrBackground = rootStyles.getPropertyValue("--ec-terminal-bg").trim() || "#ffffff";
-    void QRCode.toDataURL(pairing.pairingUrl, {
+    // The QR encoder is only needed once a pairing code exists, so it loads then.
+    void import("qrcode").then(({ default: QRCode }) => QRCode.toDataURL(pairingUrl, {
       width: 176,
       margin: 1,
       color: { dark: qrForeground, light: qrBackground },
       errorCorrectionLevel: "M",
-    }).then((dataUrl) => {
+    })).then((dataUrl) => {
       if (!disposed) setPairingQrCode(dataUrl);
     }).catch(() => {
       if (!disposed) setPairingQrCode(null);

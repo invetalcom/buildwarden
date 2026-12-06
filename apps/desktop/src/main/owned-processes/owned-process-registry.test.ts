@@ -1,8 +1,8 @@
 import { EventEmitter } from "node:events";
 import type { ChildProcess } from "node:child_process";
-import type { OwnedProcessOwner, OwnedProcessRecord, OwnedProcessesSnapshot } from "@buildwarden/shared";
+import type { OwnedProcessOutput, OwnedProcessOwner, OwnedProcessRecord, OwnedProcessesSnapshot } from "@buildwarden/shared";
 import { describe, expect, it, vi } from "vitest";
-import { commandLineHead, looksLikeAgentProcess, redactArgv, redactCommandLine } from "@buildwarden/shared";
+import { commandLineHead, looksLikeAgentProcess, mergeOwnedProcessOutput, ownedProcessOutputCursor, redactArgv, redactCommandLine } from "@buildwarden/shared";
 import { commandLineMentionsPath, OwnedProcessRegistry, workspacePathForms } from "./owned-process-registry";
 import type { ProcessTableEntry, ProcessTableSnapshot } from "./process-table";
 import type { ProcessTerminator } from "./process-terminator";
@@ -384,6 +384,37 @@ describe("OwnedProcessRegistry actions", () => {
     expect(harness.registry.getOutput(RUN, restarted.processId).text).toBe("ready on :5173\nretrying with GITHUB_TOKEN=•••\n");
     child.emit("exit", 1);
     expect(harness.byPid(RUN, 777)).toMatchObject({ status: "exited", exitCode: 1, endReason: "exited" });
+  });
+
+  it("sends only new output to a reader that passes the cursor of its last read", async () => {
+    const harness = createHarness({ gracefulExit: true });
+    seedDevServer(harness);
+    const child = Object.assign(new EventEmitter(), { pid: 777, stdout: new EventEmitter(), stderr: new EventEmitter() });
+    harness.spawnCommand.mockReturnValue(child as unknown as ChildProcess);
+    await harness.registry.manage({ owner: RUN, action: "restart", processId: harness.byPid(RUN, 200)!.processId });
+    const { processId } = harness.byPid(RUN, 777)!;
+    const read = (previous?: OwnedProcessOutput) => {
+      const next = harness.registry.getOutput(RUN, processId, ownedProcessOutputCursor(previous, processId));
+      return { next, merged: mergeOwnedProcessOutput(previous, next) };
+    };
+
+    child.stdout.emit("data", Buffer.from("one\n"));
+    const first = read();
+    expect(first.next).toMatchObject({ text: "one\n", version: expect.any(Number) });
+    const idle = read(first.merged);
+    expect(idle.next).toMatchObject({ text: "", unchanged: true });
+    expect(idle.merged).toBe(first.merged);
+
+    child.stdout.emit("data", Buffer.from("two\n"));
+    const second = read(first.merged);
+    expect(second.next).toMatchObject({ text: "two\n", appendedTo: 4 });
+    expect(second.merged.text).toBe("one\ntwo\n");
+
+    // A cursor the host no longer recognizes gets the whole text.
+    child.stdout.emit("data", Buffer.from("three\n"));
+    const unknown = harness.registry.getOutput(RUN, processId, { version: 1, length: 2 });
+    expect(unknown).toMatchObject({ text: "one\ntwo\nthree\n" });
+    expect(unknown.appendedTo).toBeUndefined();
   });
 
   it("does not start a replacement while the old command is still running", async () => {

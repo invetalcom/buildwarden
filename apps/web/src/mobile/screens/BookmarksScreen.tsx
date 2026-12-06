@@ -1,6 +1,6 @@
 import { sessionTitle } from "@buildwarden/shared";
 import { useCallback, useEffect, useState } from "react";
-import type { BookmarkRecord, ChatBookmarkRecord } from "@buildwarden/shared";
+import type { BookmarkListEntry, BookmarkRecord, ChatBookmarkRecord } from "@buildwarden/shared";
 import { bookmarkModelDisplay } from "@buildwarden/renderer/logic";
 import { InstanceBadge } from "@buildwarden/renderer";
 import { Bookmark } from "lucide-react";
@@ -10,23 +10,27 @@ import { AppBar } from "../components/AppBar";
 import { ChatStatusPill } from "../components/StatusPill";
 import { CenteredSpinner, EmptyState, InlineError, ListRow, SectionLabel } from "../components/primitives";
 
+type RunBookmarkEntry = Omit<BookmarkRecord, "steps">;
+type ChatBookmarkEntry = Omit<ChatBookmarkRecord, "steps">;
+const isChatBookmark = (entry: BookmarkListEntry): entry is ChatBookmarkEntry => "originalChatId" in entry;
+
 /**
- * Bookmarks are snapshots taken at bookmark time, not live runs, so they are fetched with their
- * steps rather than derived from the app snapshot.
+ * Bookmarks are snapshots taken at bookmark time, not live runs, so they are read from the host
+ * rather than derived from the app snapshot. The list has no steps: a row opens the run or chat.
  */
 export const BookmarksScreen = () => {
   const { client, snapshot, router } = useMobileApp();
-  const [runBookmarks, setRunBookmarks] = useState<BookmarkRecord[]>([]);
-  const [chatBookmarks, setChatBookmarks] = useState<ChatBookmarkRecord[]>([]);
+  const [runBookmarks, setRunBookmarks] = useState<RunBookmarkEntry[]>([]);
+  const [chatBookmarks, setChatBookmarks] = useState<ChatBookmarkEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [runs, chats] = await Promise.all([client.getBookmarksWithSteps(), client.getChatBookmarksWithSteps()]);
-      setRunBookmarks(runs);
-      setChatBookmarks(chats);
+      const entries = await client.listBookmarkEntries();
+      setRunBookmarks(entries.filter((entry): entry is RunBookmarkEntry => !isChatBookmark(entry)));
+      setChatBookmarks(entries.filter(isChatBookmark));
       setError(null);
     } catch (caught) {
       setError(errorMessage(caught, "Could not load bookmarks."));

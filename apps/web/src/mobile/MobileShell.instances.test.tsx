@@ -58,6 +58,8 @@ const mount = async (next: MobileRoute) => {
 describe("mobile instance selection", () => {
   it("lets the New Run project switch instances while the original route stays unchanged", async () => {
     await mount({ name: "new-run", projectId: scopedId("b", "project") });
+    // New Run is code-split; wait until its form has loaded.
+    for (let attempt = 0; attempt < 80 && !container.querySelector("select"); attempt++) await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
     expect(container.querySelector("output")?.textContent).toBe("b");
     selections.mockClear();
     const project = container.querySelector<HTMLSelectElement>("select")!;

@@ -218,7 +218,7 @@ export class HostBrowserService {
   }
 
   /** Read-only: observing activity never creates, navigates, or takes over a browser. */
-  async getPreview(runId: string): Promise<RunBrowserPreview | null> {
+  async getPreview(runId: string, knownThumbnailCapturedAt?: number): Promise<RunBrowserPreview | null> {
     const session = this.sessions.get(runId);
     if (!session || !this.hasPreviewSession(session)) return null;
     const url = session.view.webContents.getURL();
@@ -232,7 +232,12 @@ export class HostBrowserService {
           const scale = Math.min(1, 240 / size.width, 160 / size.height);
           const image = source.resize({ width: Math.max(1, Math.round(size.width * scale)), height: Math.max(1, Math.round(size.height * scale)), quality: "good" });
           const jpeg = image.toJPEG(55);
-          if (jpeg.length <= 40_000) session.preview = { url, capturedAt: Date.now(), thumbnail: { mimeType: "image/jpeg", dataBase64: jpeg.toString("base64") } };
+          if (jpeg.length <= 40_000) {
+            const dataBase64 = jpeg.toString("base64");
+            // An identical frame keeps its capture time, so callers that already show it skip the download.
+            const capturedAt = session.preview?.thumbnail?.dataBase64 === dataBase64 ? session.preview.capturedAt : Date.now();
+            session.preview = { url, capturedAt, thumbnail: { mimeType: "image/jpeg", dataBase64 } };
+          }
         } catch {
           // Navigation or a failed capture must not replace the last good frame.
         }
@@ -241,7 +246,10 @@ export class HostBrowserService {
     // Return activity immediately; a slow/unpainted page must not block the indicator.
     // The next poll picks up the independently captured thumbnail.
     if (this.sessions.get(runId) !== session || !this.hasPreviewSession(session)) return null;
-    return { state: this.stateFor(session), thumbnail: session.preview?.thumbnail ?? null };
+    const preview = session.preview;
+    // The caller already shows this frame: leave out the ~50 KB image it would only download again.
+    if (preview && knownThumbnailCapturedAt === preview.capturedAt) return { state: this.stateFor(session), thumbnail: null, thumbnailCapturedAt: preview.capturedAt, thumbnailUnchanged: true };
+    return { state: this.stateFor(session), thumbnail: preview?.thumbnail ?? null, ...(preview ? { thumbnailCapturedAt: preview.capturedAt } : {}) };
   }
 
   private hasPreviewSession(session: HostBrowserSession): boolean {

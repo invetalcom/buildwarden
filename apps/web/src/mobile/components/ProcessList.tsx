@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import {
   buildProcessTree,
   describeProcessCommand,
@@ -9,18 +9,18 @@ import {
   PROCESS_ROLE_LABELS,
   processStatusPresentation,
   summarizeProcesses,
+  useOwnedProcessOutput,
   useProcessClock,
   WORKSPACE_ATTRIBUTION_HINT,
   type OwnedProcessesState,
 } from "@buildwarden/renderer";
-import type { OwnedProcessOutput, OwnedProcessRecord } from "@buildwarden/shared";
+import type { OwnedProcessRecord } from "@buildwarden/shared";
 import { Copy, Cpu, Eraser, OctagonX, RotateCw, ScrollText, Square } from "lucide-react";
 import { cn } from "../lib/cn";
 import { Badge, Button, EmptyState, FilterChip, InlineError, ListRow, type Tone } from "./primitives";
 import { ActionSheet, ConfirmSheet, Sheet, type SheetAction } from "./Sheet";
 import { writeClipboardText } from "@buildwarden/renderer";
 
-const OUTPUT_REFRESH_MS = 1_500;
 
 const STATUS_TONES: Record<string, Tone> = {
   running: "accent",
@@ -45,23 +45,9 @@ const statusDot = (process: OwnedProcessRecord) =>
 
 /** Captured output of a restarted process, refreshed while it runs. */
 const OutputSheet = ({ process, state, onClose }: { process: OwnedProcessRecord | null; state: OwnedProcessesState; onClose: () => void }) => {
-  const [output, setOutput] = useState<OwnedProcessOutput | null>(null);
   const processId = process?.processId ?? null;
   const running = process ? process.status !== "exited" : false;
-  const { loadOutput } = state;
-  useEffect(() => {
-    setOutput(null);
-    if (!processId) return;
-    let disposed = false;
-    const load = () => void loadOutput(processId).then((next) => { if (!disposed && next) setOutput(next); });
-    load();
-    if (!running) return () => { disposed = true; };
-    const timer = window.setInterval(load, OUTPUT_REFRESH_MS);
-    return () => {
-      disposed = true;
-      window.clearInterval(timer);
-    };
-  }, [loadOutput, processId, running]);
+  const output = useOwnedProcessOutput(state.loadOutput, processId, running);
   const text = output?.text ?? "";
   return (
     <Sheet

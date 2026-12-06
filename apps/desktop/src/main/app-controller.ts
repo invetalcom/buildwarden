@@ -36,6 +36,7 @@ import type {
   OrchestrationAdoptionDecisionInput,
   OrchestrationChangedPayload,
   OrchestrationTaskMessageInput,
+  OwnedProcessOutputCursor,
   OwnedProcessOwner,
   PostProjectPrMrReviewInput,
   ProjectActivityQueryInput,
@@ -437,14 +438,14 @@ export class AppController
   // Lists and stops the processes that runs and chats started.
   getOwnedProcesses(owner: OwnedProcessOwner) { return this.services.processes.getOwnedProcesses(owner); }
   manageOwnedProcesses(input: ManageOwnedProcessesInput) { return this.services.processes.manageOwnedProcesses(input); }
-  getOwnedProcessOutput(owner: OwnedProcessOwner, processId: string) { return this.services.processes.getOwnedProcessOutput(owner, processId); }
+  getOwnedProcessOutput(owner: OwnedProcessOwner, processId: string, cursor?: OwnedProcessOutputCursor) { return this.services.processes.getOwnedProcessOutput(owner, processId, cursor); }
 
   // Reads run history, workspace files and diffs for the run page.
   getProjectCodeMap(projectId: string) { return this.services.runDetails.getProjectCodeMap(projectId); }
   getRunDetail(runId: string) { return this.services.runDetails.getRunDetail(runId); }
   getEarlierRunHistory(runId: string, request: UserAnchoredHistoryPageRequest) { return this.services.runDetails.getEarlierRunHistory(runId, request); }
   getRunWorkspaceFile(input: RunWorkspaceFileInput) { return this.services.runDetails.getRunWorkspaceFile(input); }
-  getRunWorktreeDiff(runId: string) { return this.services.runDetails.getRunWorktreeDiff(runId); }
+  getRunWorktreeDiff(runId: string) { return this.services.runDetails.getRunWorktreeDiffForDisplay(runId); }
   getRunWorktreeDiffSummary(runId: string) { return this.services.runDetails.getRunWorktreeDiffSummary(runId); }
 
   // Creates, continues and deletes chats, including the chats that belong to a run.

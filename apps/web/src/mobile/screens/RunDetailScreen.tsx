@@ -1,8 +1,9 @@
 import { describeFollowUpQueueNotice, FollowUpQueuePanel, summarizeProcesses, useComposerDraft, useOwnedProcesses, RunVerificationPanel, RunEmbeddedBrowser, RunBrowserPreviewTile, BrowserElementAttachmentPreview, browserElementPayloadsForProvider, validateBrowserElementCaptureAddition, copyDeepLink } from "@buildwarden/renderer";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ResponseCitationContext, revealRenderedResponse, useResponseCitation } from "@buildwarden/renderer/response-content";
 import {
   councilHasCurrentResults,
+  describeOmittedDiffFiles,
   validateChatAttachmentPayloads,
   type ChatAttachmentPayload,
   type ChatDetail,
@@ -120,6 +121,7 @@ export const RunDetailScreen = ({ runId, segment }: { runId: string; segment: Ru
   const chatDraft = useComposerDraft("run-chat", runId, { active: activeSegment === "chat" });
   const promptInputRef = useRef<HTMLTextAreaElement>(null);
   const chatTranscriptRef = useRef<HTMLDivElement>(null);
+  const revealChatResponse = useCallback((stepId: string) => revealRenderedResponse(chatTranscriptRef.current, stepId), []);
   const citeRunResponse = useResponseCitation(draft, promptInputRef, action.busy || !client.capabilities.runMutations);
   const citeChatResponse = useResponseCitation(chatDraft, promptInputRef, action.busy || !client.capabilities.chatMutations);
   const runChatStore = useChatDetail(client, activeSegment === "chat" ? matchingRunChat?.chat.id ?? null : null);
@@ -304,6 +306,7 @@ export const RunDetailScreen = ({ runId, segment }: { runId: string; segment: Ru
 
       {activeSegment === "activity" ? (
         <ActivityTimeline
+          client={client}
           onCiteResponse={citeRunResponse}
           detail={detail}
           historyLoading={store.historyLoading}
@@ -333,12 +336,15 @@ export const RunDetailScreen = ({ runId, segment }: { runId: string; segment: Ru
         ) : store.diffUnavailable ? (
           <EmptyState title="Workspace unavailable" message="The run worktree no longer exists, so there is nothing to diff." />
         ) : (
-          <DiffViewer diff={store.diff} />
+          <>
+            {store.diffOmittedFiles.length ? <p className="px-4 pt-2 text-[11px] text-[var(--ec-muted)]">{describeOmittedDiffFiles(store.diffOmittedFiles)}</p> : null}
+            {store.diff.trim() || !store.diffOmittedFiles.length ? <DiffViewer diff={store.diff} /> : null}
+          </>
         )
       ) : null}
 
       {activeSegment === "files" ? (
-        <RunFilesPanel runId={runId} diff={store.diff} />
+        <RunFilesPanel runId={runId} diff={store.diff} omittedFiles={store.diffOmittedFiles} />
       ) : null}
 
       {activeSegment === "validation" ? <RunValidationPanel run={detail.run} council={council} available={councilAvailable} /> : null}
@@ -354,7 +360,7 @@ export const RunDetailScreen = ({ runId, segment }: { runId: string; segment: Ru
       ) : null}
 
       {activeSegment === "chat" ? (
-        <ResponseCitationContext.Provider value={(stepId) => revealRenderedResponse(chatTranscriptRef.current, stepId)}>
+        <ResponseCitationContext.Provider value={revealChatResponse}>
         <div ref={chatTranscriptRef} className="m-scroll flex-1 py-2">
           {chatError ? <InlineError message={chatError} /> : null}
           {runChatStore.error ? <InlineError message={runChatStore.error} onRetry={() => void runChatStore.reload()} /> : null}

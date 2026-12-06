@@ -54,6 +54,8 @@ const setup = () => {
     removeImportedSkill: vi.fn(async () => undefined),
     getSessionSkills: vi.fn(async () => ({ packages: [{ metadata: { id: "local:skill" } }], selectedIds: ["local:skill"] })),
     setSessionSkills: vi.fn(async () => undefined),
+    getVisualReplyFrame: vi.fn(async () => ({ kind: "url", url: "https://1.example/visual/ticket" })),
+    getStepContent: vi.fn(async () => "Full output"),
   }));
   const entries = clients.map((client, i) => ({
     connection: { id: i ? "b" : "a", name: "Same name", hostOrigin: `https://${i}.example` },
@@ -89,11 +91,11 @@ describe("integrated multi-instance workspace", () => {
     await expect(client.updateRunOrganization(scopedId("a", "run"), { sectionId: scopedId("b", "section") }))
       .rejects.toThrow("same instance");
   });
-  it("reuses scoped records and ignores inbox-only publications", () => {
+  it("reuses scoped records and ignores publications that keep the snapshot", () => {
     const { client, workspace, entries, publish } = setup();
     const changed = vi.fn(); const dispose = client.onRunOrganizationChanged(changed);
     const before = workspace.snapshot("a").projects[0];
-    entries[0] = { ...entries[0], attention: [] }; publish();
+    entries[0] = { ...entries[0], lastSeen: 1 }; publish();
     expect(changed).not.toHaveBeenCalled();
     expect(workspace.snapshot("a").projects[0]).toBe(before);
     entries[0] = { ...entries[0], snapshot: rawSnapshot() }; publish();
@@ -307,6 +309,29 @@ describe("integrated multi-instance workspace", () => {
     expect(b.onRunEvent.mock.results[0].value).toHaveBeenCalled();
     dispose(); expect(a.onRunEvent.mock.results[0].value).toHaveBeenCalled();
   });
+  it("scopes each event once for every listener of the same stream", () => {
+    const { client, workspace, a } = setup();
+    const first = vi.fn(); const second = vi.fn(); const third = vi.fn();
+    const disposeFirst = client.onRunEvent(first);
+    const disposeSecond = workspace.client("b").onRunEvent(second);
+    const disposeThird = client.onRunEvent(third);
+    expect(a.onRunEvent).toHaveBeenCalledOnce();
+    const callback = a.onRunEvent.mock.calls[0] as unknown as [(value: unknown) => void];
+    callback[0]({ runId: "run", step: { id: "step", metadataJson: JSON.stringify({ callId: "call" }) } });
+    const payload = first.mock.calls[0]?.[0] as { runId: string; step: { metadataJson: string } };
+    expect(payload.runId).toBe(scopedId("a", "run"));
+    expect(JSON.parse(payload.step.metadataJson)).toEqual({ callId: scopedId("a", "call") });
+    // One scoped copy for all three, frozen in development so no listener changes it for the others.
+    expect(second.mock.calls[0]?.[0]).toBe(payload);
+    expect(third.mock.calls[0]?.[0]).toBe(payload);
+    expect(Object.isFrozen(payload.step)).toBe(true);
+    disposeFirst(); disposeSecond();
+    expect(a.onRunEvent.mock.results[0].value).not.toHaveBeenCalled();
+    disposeThird();
+    expect(a.onRunEvent.mock.results[0].value).toHaveBeenCalledOnce();
+    client.onRunEvent(first);
+    expect(a.onRunEvent).toHaveBeenCalledTimes(2);
+  });
   it("keeps skill catalog identities usable and persists project selection with its owner", async () => {
     const { client, workspace, a } = setup();
     await client.getIntegratedSkillContent("source:skill");
@@ -326,5 +351,12 @@ describe("integrated multi-instance workspace", () => {
     expect(b.setSessionSkills).toHaveBeenCalledWith("chat", "chat", ["local:skill"]);
     await client.removeImportedSkill("local:skill");
     expect(a.removeImportedSkill).toHaveBeenCalledWith("local:skill");
+  });
+  it("sends step ids to the host that owns them", async () => {
+    const { client, b } = setup();
+    expect(await client.getVisualReplyFrame(scopedId("b", "run"), scopedId("b", "step"))).toEqual({ kind: "url", url: "https://1.example/visual/ticket" });
+    expect(b.getVisualReplyFrame).toHaveBeenCalledWith("run", "step");
+    expect(await client.getStepContent("run", scopedId("b", "step"))).toBe("Full output");
+    expect(b.getStepContent).toHaveBeenCalledWith("run", "step");
   });
 });

@@ -9,6 +9,7 @@ export { DeepLinkNavigationContext, type ResolvedDeepLink } from "./lib/deep-lin
 export { useResolveDeepLink } from "./lib/use-resolve-deep-link";
 export { copyDeepLink, writeClipboardText } from "./lib/clipboard";
 export { RemoteHostProjectDialog } from "./components/app/RemoteHostProjectDialog";
+export { LazyPanelErrorBoundary } from "./components/app/lazy-panel-error-boundary";
 export { DesignSchemeEditor } from "./components/app/DesignSchemeEditor";
 export { UsageChartLegend, UsageChartViewControl, UsageLineChart, UsageSeriesTable, UsageStackedBarChart, type UsageChartView } from "./components/app/UsageCharts";
 export { WorkspaceSetupProfiles } from "./components/app/WorkspaceSetupProfiles";
@@ -47,7 +48,7 @@ export { browserElementPayloadsForProvider, validateBrowserElementCaptureAdditio
 
 export { composerDraftStore } from "./lib/composer-draft-store";
 export { FollowUpQueuePanel } from "./components/app/FollowUpQueuePanel";
-export { useOwnedProcesses, useProcessClock, type OwnedProcessesState } from "./components/app/use-owned-processes";
+export { useOwnedProcesses, useOwnedProcessOutput, useProcessClock, type OwnedProcessesState } from "./components/app/use-owned-processes";
 export {
   buildProcessTree,
   describeProcessCommand,

@@ -66,7 +66,8 @@ import {
 } from "lucide-react";
 import { Spinner } from "../ui/motion";
 import { readFilesAsChatPayloads } from "../../lib/read-chat-attachments";
-import { buildVisibleConversationHistory } from "../../lib/context-window-estimate";
+import { buildVisibleConversationHistory, CONTEXT_HISTORY_INTERVAL_MS, hasReportedContextUsage } from "../../lib/context-window-estimate";
+import { useThrottledValue } from "../../lib/use-throttled-value";
 import { ChatAttachmentPicker } from "./ChatAttachmentPicker";
 import { RunComposer } from "./RunComposer";
 import { useResponseCitation } from "../../lib/use-response-citation";
@@ -81,6 +82,7 @@ import { RunBrowserPreviewTile } from "./RunBrowserPreviewTile";
 import { BrowserElementAttachmentPreview } from "./BrowserElementAttachmentPreview";
 import { RunActivityTimeline } from "./RunActivityTimeline";
 import { withRunFailureStep } from "./run-failure-step";
+import { loadedDiffHasChanges } from "./run-change-actions";
 import { RunNotesPanel } from "./RunNoteCard";
 import { RunProcessesPanel } from "./RunProcessesPanel";
 import { type DiffReviewPanelState } from "./diff-review-panel";
@@ -402,10 +404,13 @@ export const RunDetailPage = ({
   const worktreeUnavailable = runDetail.worktreeUnavailable === true;
   const diffLoaded = runDetail.diffLoaded === true;
   const diffPending = runDetail.diffPending === true;
-  const canReviewDiff = !isRunActive && diffLoaded && !diffPending && !runDetail.diffLoadError && Boolean(runDetail.diff.trim());
+  const canReviewDiff = !isRunActive && diffLoaded && !diffPending && !runDetail.diffLoadError && loadedDiffHasChanges(runDetail);
   const orderedSteps = useMemo(() => dedupeFinalSummarySteps(runDetail.steps), [runDetail.steps]);
   const timelineSteps = useMemo(() => withRunFailureStep(runDetail.run, orderedSteps), [orderedSteps, runDetail.run]);
-  const contextHistoryText = useMemo(() => buildVisibleConversationHistory(runDetail.steps), [runDetail.steps]);
+  // Only an estimate reads the history text: skip it when the provider reports the context use.
+  const reportsContextUsage = hasReportedContextUsage(tokenUsage);
+  const historySteps = useThrottledValue(runDetail.steps, CONTEXT_HISTORY_INTERVAL_MS);
+  const contextHistoryText = useMemo(() => reportsContextUsage ? "" : buildVisibleConversationHistory(historySteps), [historySteps, reportsContextUsage]);
 
   useEffect(() => {
     setForgeSummary(runDetail.run.forgeRequest ?? null);
@@ -1798,6 +1803,7 @@ export const RunDetailPage = ({
                   diffLoaded={diffLoaded}
                   diffPending={diffPending}
                   diffLoadError={runDetail.diffLoadError}
+                  omittedFiles={runDetail.diffOmittedFiles}
                   onRequestDiff={onRequestDiff}
                   onOpenFile={openRunFileReference}
                   review={buildwarden.capabilities.platform === "electron" ? {

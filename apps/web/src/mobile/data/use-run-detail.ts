@@ -21,6 +21,8 @@ export interface RunDetailStore {
   diffLoading: boolean;
   diffError: string | null;
   diffUnavailable: boolean;
+  /** Files the host left out of a patch too large to show. */
+  diffOmittedFiles: string[];
   loadDiff: () => Promise<void>;
 }
 
@@ -41,6 +43,7 @@ export const useRunDetail = (client: BuildWardenClient, runId: string | null): R
   const [diffLoading, setDiffLoading] = useState(false);
   const [diffError, setDiffError] = useState<string | null>(null);
   const [diffUnavailable, setDiffUnavailable] = useState(false);
+  const [diffOmittedFiles, setDiffOmittedFiles] = useState<string[]>([]);
   const diffRequested = useRef(false);
   const timerRef = useRef<number | null>(null);
   // Both fetches are keyed by a runId that changes under them as the user navigates. On a phone
@@ -143,6 +146,7 @@ export const useRunDetail = (client: BuildWardenClient, runId: string | null): R
     setDiffRevision(undefined);
     setDiffError(null);
     setDiffUnavailable(false);
+    setDiffOmittedFiles([]);
     void load(false);
     if (runId && forgeProbeRunIdRef.current !== runId && document.visibilityState !== "hidden") {
       forgeProbeRunIdRef.current = runId;
@@ -163,6 +167,7 @@ export const useRunDetail = (client: BuildWardenClient, runId: string | null): R
       const result: RunWorktreeDiffResult = await client.getRunWorktreeDiff(runId);
       if (diffRequestRef.current !== requestId) return;
       setDiff(result.diff ?? "");
+      setDiffOmittedFiles(result.omittedFiles ?? []);
       setDiffRevision(result.diffRevision ?? null);
       setDiffUnavailable(result.worktreeUnavailable === true);
     } catch (caught) {
@@ -244,6 +249,7 @@ export const useRunDetail = (client: BuildWardenClient, runId: string | null): R
     diffLoading,
     diffError,
     diffUnavailable,
+    diffOmittedFiles,
     loadDiff,
   };
 };
