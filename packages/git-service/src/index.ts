@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, realpathSync } from "node:fs";
-import { access, copyFile, lstat, mkdtemp, readdir, readlink, rm, stat, symlink, unlink, utimes, writeFile } from "node:fs/promises";
+import { access, copyFile, lstat, mkdtemp, readdir, readFile, readlink, rm, stat, symlink, unlink, utimes, writeFile } from "node:fs/promises";
 import { execFile } from "node:child_process";
 import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -648,17 +648,99 @@ const mapWithConcurrency = async <T, R>(items: readonly T[], limit: number, mapp
 const WORKTREE_DIFF_GIT_TIMEOUT_MS = 60_000;
 const createWorktreeDiffGit = (worktreePath: string): SimpleGit => createReadOnlyGit(worktreePath, WORKTREE_DIFF_GIT_TIMEOUT_MS, 6);
 
-const renderUntrackedDiffSections = async (git: SimpleGit, filePaths: readonly string[]): Promise<string[]> => {
-  const sections = await mapWithConcurrency(filePaths, 4, async (filePath) => {
+const UNTRACKED_BINARY_SNIFF_BYTES = 8_000;
+const MAX_UNTRACKED_NODE_READ_BYTES = 8 * 1024 * 1024;
+const isBinaryBuffer = (bytes: Buffer): boolean => bytes.subarray(0, UNTRACKED_BINARY_SNIFF_BYTES).includes(0);
+const countBufferLines = (bytes: Buffer): number => {
+  if (bytes.byteLength === 0) return 0;
+  let lines = 0;
+  for (let index = 0; index < bytes.byteLength; index += 1) {
+    if (bytes[index] === 0x0a) lines += 1;
+  }
+  return bytes[bytes.byteLength - 1] === 0x0a ? lines : lines + 1;
+};
+
+const summarizeUntrackedFile = async (worktreePath: string, filePath: string): Promise<RunWorktreeDiffFileStat | null> => {
+  const posixPath = filePath.replace(/\\/g, "/");
+  const absPath = resolve(worktreePath, filePath);
+  try {
+    const info = await lstat(absPath);
+    if (info.isSymbolicLink()) {
+      return { path: posixPath, previousPath: "/dev/null", additions: 1, deletions: 0 };
+    }
+    if (!info.isFile()) return null;
+    if (info.size === 0) {
+      return { path: posixPath, previousPath: "/dev/null", additions: 0, deletions: 0 };
+    }
+    if (info.size > MAX_UNTRACKED_NODE_READ_BYTES) {
+      return { path: posixPath, previousPath: "/dev/null", additions: null, deletions: null };
+    }
+    const bytes = await readFile(absPath);
+    if (isBinaryBuffer(bytes)) {
+      return { path: posixPath, previousPath: "/dev/null", additions: null, deletions: null };
+    }
+    return { path: posixPath, previousPath: "/dev/null", additions: countBufferLines(bytes), deletions: 0 };
+  } catch {
+    return null;
+  }
+};
+
+const renderUntrackedDiffSections = async (worktreePath: string, filePaths: readonly string[]): Promise<string[]> => {
+  const sections = await mapWithConcurrency(filePaths, 16, async (filePath) => {
+    const posixPath = filePath.replace(/\\/g, "/");
+    const absPath = resolve(worktreePath, filePath);
     try {
-      const patch = (await git.raw(["diff", "--no-index", "--", "/dev/null", filePath])).trim();
-      return patch || null;
+      const info = await lstat(absPath);
+      if (info.isSymbolicLink()) {
+        const target = await readlink(absPath);
+        return [
+          `diff --git a/${posixPath} b/${posixPath}`,
+          "new file mode 120000",
+          "--- /dev/null",
+          `+++ b/${posixPath}`,
+          "@@ -0,0 +1 @@",
+          `+${target}`,
+          "\\ No newline at end of file",
+        ].join("\n");
+      }
+      if (!info.isFile()) return null;
+      const mode = process.platform !== "win32" && (info.mode & 0o111) !== 0 ? "100755" : "100644";
+      if (info.size === 0) {
+        return `diff --git a/${posixPath} b/${posixPath}\nnew file mode ${mode}\nindex 0000000..e69de29`;
+      }
+      if (info.size > MAX_UNTRACKED_NODE_READ_BYTES) {
+        return [
+          `diff --git a/${posixPath} b/${posixPath}`,
+          `new file mode ${mode}`,
+          "index 0000000..0000000",
+          `Binary files /dev/null and b/${posixPath} differ`,
+        ].join("\n");
+      }
+      const bytes = await readFile(absPath);
+      if (isBinaryBuffer(bytes)) {
+        return [
+          `diff --git a/${posixPath} b/${posixPath}`,
+          `new file mode ${mode}`,
+          "index 0000000..0000000",
+          `Binary files /dev/null and b/${posixPath} differ`,
+        ].join("\n");
+      }
+      const text = bytes.toString("utf8");
+      const endsWithNewline = text.endsWith("\n");
+      const lines = (endsWithNewline ? text.slice(0, -1) : text).split("\n");
+      const range = lines.length === 1 ? "1" : `1,${lines.length}`;
+      const body = lines.map((line) => `+${line}`).join("\n");
+      return [
+        `diff --git a/${posixPath} b/${posixPath}`,
+        `new file mode ${mode}`,
+        "--- /dev/null",
+        `+++ b/${posixPath}`,
+        `@@ -0,0 +${range} @@`,
+        body,
+        ...(endsWithNewline ? [] : ["\\ No newline at end of file"]),
+      ].join("\n");
     } catch (error) {
       const output = extractCommandOutput(error);
-      if (output.includes("diff --git")) {
-        return output;
-      }
-
       return `Unable to render patch for untracked file ${filePath}:\n${output}`;
     }
   });
@@ -731,14 +813,9 @@ export async function computeWorktreeDiffSummary(worktreePath: string): Promise<
     runGitRaw(git, unstagedDiffArgs("--numstat", "-z", "--find-renames")),
     stagedDiffArgs(git, "--numstat", "-z", "--find-renames").then((args) => runGitRaw(git, args)),
   ]);
-  const untracked = await mapWithConcurrency(status.not_added, 4, async (filePath) => {
-    try {
-      return parseNumstat(await runGitRaw(git, ["diff", "--no-index", "--numstat", "-z", "--", "/dev/null", filePath]));
-    } catch (error) {
-      return parseNumstat(extractCommandOutput(error));
-    }
-  });
-  return mergeNumstatFiles([parseNumstat(unstagedOutput), parseNumstat(stagedOutput), ...untracked]);
+  const untracked = (await mapWithConcurrency(status.not_added, 16, (filePath) => summarizeUntrackedFile(worktreePath, filePath)))
+    .filter((stat): stat is RunWorktreeDiffFileStat => stat !== null);
+  return mergeNumstatFiles([parseNumstat(unstagedOutput), parseNumstat(stagedOutput), untracked]);
 }
 
 /**
@@ -764,7 +841,7 @@ export async function computeWorktreeDiff(worktreePath: string): Promise<string>
     sections.push(staged);
   }
 
-  sections.push(...await renderUntrackedDiffSections(git, status.not_added));
+  sections.push(...await renderUntrackedDiffSections(worktreePath, status.not_added));
 
   if (sections.length === 0 && !status.isClean()) {
     sections.push(await formatGitStatusSummary(worktreePath));
@@ -2065,7 +2142,7 @@ export class GitService {
     if (normalizedTrackedDiff) {
       sections.push(normalizedTrackedDiff);
     }
-    sections.push(...await renderUntrackedDiffSections(git, status.not_added));
+    sections.push(...await renderUntrackedDiffSections(worktreePath, status.not_added));
 
     const commits = commitLog
       .split(/\r?\n/)
