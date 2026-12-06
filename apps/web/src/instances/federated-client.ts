@@ -269,8 +269,13 @@ export class FederatedWorkspace {
     };
   }
   private async invoke(defaultId: string | null, method: Method, args: unknown[]): Promise<unknown> {
-    if (method === "getSnapshot" || method === "refreshSnapshot") {
+    if (method === "getSnapshot") {
       if (Date.now() - this.lastRefresh > 5_000) { this.lastRefresh = Date.now(); this.manager.getSnapshot().instances.forEach((entry) => { void this.manager.refresh(entry.connection.id); }); }
+      return this.snapshot(defaultId);
+    }
+    if (method === "refreshSnapshot") {
+      this.lastRefresh = Date.now();
+      await Promise.all(this.manager.getSnapshot().instances.map((entry) => this.manager.refresh(entry.connection.id, true)));
       return this.snapshot(defaultId);
     }
     if (method === "getAppSettings") {

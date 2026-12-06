@@ -1846,15 +1846,37 @@ export class RemoteAccessServer {
     }
     const ancestors = ["'self'", ...(this.options.trustedWebOrigins?.() ?? []).filter((origin) => /^https:\/\/[^\s;,'"]+$/.test(origin))];
     const body = Buffer.from(document, "utf8");
-    response.writeHead(200, {
+    const baseHeaders: Record<string, string> = {
       "Cache-Control": "no-store",
       "Content-Security-Policy": `sandbox allow-scripts; ${VISUAL_REPLY_CONTENT_SECURITY_POLICY}; frame-ancestors ${ancestors.join(" ")}`,
-      "Content-Length": String(body.byteLength),
       "Content-Type": "text/html; charset=utf-8",
       "Referrer-Policy": "no-referrer",
       "X-Content-Type-Options": "nosniff",
+    };
+    const encoding = body.byteLength >= MIN_COMPRESSIBLE_RESPONSE_BYTES
+      ? acceptedContentEncoding(response.req.headers["accept-encoding"])
+      : null;
+    if (!encoding) {
+      response.writeHead(200, { ...baseHeaders, "Content-Length": String(body.byteLength) });
+      response.end(headOnly ? undefined : body);
+      return;
+    }
+    void compressBody(body, encoding).then((compressed) => {
+      if (response.destroyed) return;
+      const useCompressed = compressed.byteLength < body.byteLength;
+      const payload = useCompressed ? compressed : body;
+      response.writeHead(200, {
+        ...baseHeaders,
+        "Content-Length": String(payload.byteLength),
+        "Vary": appendVaryHeader(response, "Accept-Encoding"),
+        ...(useCompressed ? { "Content-Encoding": encoding } : {}),
+      });
+      response.end(headOnly ? undefined : payload);
+    }).catch(() => {
+      if (response.destroyed) return;
+      response.writeHead(200, { ...baseHeaders, "Content-Length": String(body.byteLength) });
+      response.end(headOnly ? undefined : body);
     });
-    response.end(headOnly ? undefined : body);
   }
 
   private async serveStaticAsset(

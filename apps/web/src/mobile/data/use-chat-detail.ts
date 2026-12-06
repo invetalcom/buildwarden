@@ -139,5 +139,22 @@ export const useChatDetail = (client: BuildWardenClient, chatId: string | null):
     };
   }, [chatId, client, load]);
 
+  useEffect(() => {
+    if (!chatId) return;
+    const onVisible = () => {
+      if (document.visibilityState !== "visible") return;
+      void load(true);
+    };
+    const onOnline = () => {
+      void load(true);
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("online", onOnline);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("online", onOnline);
+    };
+  }, [chatId, load]);
+
   return { detail, loading, error, reload: () => load(false), historyLoading, loadEarlierHistory };
 };

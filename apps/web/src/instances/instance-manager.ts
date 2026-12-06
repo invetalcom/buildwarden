@@ -161,6 +161,9 @@ export class InstanceManager {
           client = this.deps.createClient({ draftScopeId: connection.id, baseUrl: connection.cookieSession ? undefined : connection.hostOrigin, sessionToken: connection.cookieSession ? undefined : connection.token, scopes: payload.session.scopes, fetch: this.deps.fetch,
             backgroundReadTimeoutMs: 15_000,
             canSendMutations: () => current() && this.find(id)?.status === "online",
+            onReconnected: () => {
+              if (current()) void this.refresh(id, true);
+            },
             onSessionExpired: () => {
               if (!current()) return;
               this.disposers.get(id)?.();
