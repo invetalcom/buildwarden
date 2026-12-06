@@ -11,7 +11,7 @@ const ID_LIST_READS = new Set<Method>(["searchBookmarks", "searchChats", "search
 // Each of these searches the unloaded steps of one list. A host that cannot answer leaves the search incomplete.
 const SEARCHED_LISTS = new Map<Method, Method>([["searchBookmarks", "listBookmarkEntries"], ["searchChats", "listChats"]]);
 const HOST_METHODS = new Set<Method>([
-  "getSubscriptionLimits", "getSubscriptionLimitsAvailability", "useSubscriptionReset",
+  "getSubscriptionLimits", "getSubscriptionLimitsAvailability", "useSubscriptionReset", "getTerminalSettings",
   "importSkill", "removeImportedSkill",
   "getNetworkProxySettings", "saveNetworkProxySettings", "getUsageCostReport", "getProviderCliUpdates", "checkProviderCliUpdates", "runProviderCliUpdate",
   "getAppPaths", "getDetectedCodexInstallation", "getDetectedClaudeInstallation", "getDetectedCursorInstallation", "listIntegratedSkills", "getIntegratedSkillContent",
@@ -23,7 +23,7 @@ const HOST_METHODS = new Set<Method>([
 ]);
 const HOST_ENTITY_ARGUMENTS = new Set<Method>(["getIntegratedSkillContent", "revokeRemoteAccessSession"]);
 // Methods whose second argument names the item they act on (a run, chat or step); it carries the owner.
-const SECOND_ARGUMENT_ENTITIES = new Set<Method>(["getSessionSkills", "setSessionSkills", "getVisualReplyFrame", "getStepContent"]);
+const SECOND_ARGUMENT_ENTITIES = new Set<Method>(["getSessionSkills", "setSessionSkills", "getVisualReplyFrame", "getStepContent", "listAcpAgentSessions"]);
 // Provider catalogs and external forge IDs are not BuildWarden entity IDs.
 const RAW_RESULTS = new Set<Method>(["importSkill", "getSessionSkills", "listIntegratedSkills", "listAvailableProviderModels", "listComposerCommands", "listAcpRegistryAgents", "listProjectForgeRequests", "getProjectForgeRequestDetails", "getProjectForgeRequestStatus", "getProjectCodeMap", "getRunForgeRequestDetails", "refreshRunForgeRequest", "updateProjectForgeRequest", "mergeProjectForgeRequest", "updateRunForgeRequest", "mergeRunForgeRequest", "getProviderCliUpdates", "checkProviderCliUpdates", "runProviderCliUpdate"]);
 const ORGANIZATION_METHODS = new Set<Method>(["createRunSection", "setRunSectionColor", "renameRunSection", "deleteRunSection", "reorderRunSections", "updateRunOrganization"]);

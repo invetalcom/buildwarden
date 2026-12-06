@@ -359,4 +359,20 @@ describe("integrated multi-instance workspace", () => {
     expect(await client.getStepContent("run", scopedId("b", "step"))).toBe("Full output");
     expect(b.getStepContent).toHaveBeenCalledWith("run", "step");
   });
+  it("routes getAttachmentBlob, getTerminalSettings, and listAcpAgentSessions to the right host", async () => {
+    const { client, a, b } = setup();
+    (b as unknown as Record<string, unknown>).getAttachmentBlob = vi.fn(async () => ({ dataBase64: "QQ==", mimeType: "text/plain" }));
+    (a as unknown as Record<string, unknown>).getTerminalSettings = vi.fn(async () => ({ shell: "pwsh" }));
+    (b as unknown as Record<string, unknown>).listAcpAgentSessions = vi.fn(async () => ({ supported: true, sessions: [{ sessionId: "sess-1" }] }));
+
+    expect(await client.getAttachmentBlob(scopedId("b", "blob-1"))).toEqual({ dataBase64: "QQ==", mimeType: "text/plain" });
+    expect((b as unknown as Record<string, ReturnType<typeof vi.fn>>).getAttachmentBlob).toHaveBeenCalledWith("blob-1");
+
+    expect(await client.getTerminalSettings()).toEqual({ shell: "pwsh" });
+    expect((a as unknown as Record<string, ReturnType<typeof vi.fn>>).getTerminalSettings).toHaveBeenCalledOnce();
+
+    const listed = await client.listAcpAgentSessions(scopedId("b", "provider"), scopedId("b", "project"));
+    expect((b as unknown as Record<string, ReturnType<typeof vi.fn>>).listAcpAgentSessions).toHaveBeenCalledWith("provider", "project");
+    expect(listed.sessions[0]?.sessionId).toBe(scopedId("b", "sess-1"));
+  });
 });

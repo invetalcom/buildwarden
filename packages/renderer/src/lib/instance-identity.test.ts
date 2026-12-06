@@ -48,4 +48,14 @@ describe("instance entity identity", () => {
     expect(mapped.mcpServers).toEqual([{ id: "mcp" }]);
     expect(mapped.forgeRequest).toEqual({ id: "123" });
   });
+
+  it("scopes attachment blobId while leaving other attachment fields untouched", () => {
+    const attachments = [{ id: "att-1", name: "photo.png", mimeType: "image/png", blobId: "blob-abc" }, { id: "att-2", name: "inline.txt", dataBase64: "QQ==" }];
+    const mapped = mapEntityIds({ metadata: { attachments }, metadataJson: JSON.stringify({ attachments }) }, (id) => scopedId("host-b", id));
+    expect(mapped.metadata.attachments).toEqual([
+      { id: "att-1", name: "photo.png", mimeType: "image/png", blobId: scopedId("host-b", "blob-abc") },
+      { id: "att-2", name: "inline.txt", dataBase64: "QQ==" },
+    ]);
+    expect(JSON.parse(mapped.metadataJson).attachments).toEqual(mapped.metadata.attachments);
+  });
 });
