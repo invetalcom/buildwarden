@@ -87,6 +87,8 @@ const CONTINUES_PREVIOUS_BLOCK = /^(?:[ \t]|(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$))/;
 const BLANK_LINE = /^[ \t]*$/;
 
 const ATX_HEADING = /^ {0,3}#{1,6}(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*$/;
+// rehype-slug numbers raw HTML headings too; their text is not checked, so the text stays whole.
+const RAW_HTML_HEADING = /<h[1-6][\s/>]/i;
 const SETEXT_UNDERLINE = /^ {0,3}(?:=+|-+)[ \t]*$/;
 
 /**
@@ -119,7 +121,7 @@ const keepRestWhole = (content: string, blocks: string[], restStart: number, hea
   if (blocks.length === 0) return null;
   const rest = content.slice(restStart);
   // Definitions and numbered heading ids reach back into the earlier blocks.
-  if (rest.includes(REFERENCE_DEFINITION_END)) return null;
+  if (rest.includes(REFERENCE_DEFINITION_END) || RAW_HTML_HEADING.test(rest)) return null;
   let previousLine: string | null = null;
   for (const line of rest.split("\n")) {
     const atx = ATX_HEADING.exec(line);

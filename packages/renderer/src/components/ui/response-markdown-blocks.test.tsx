@@ -83,6 +83,7 @@ describe("response Markdown blocks", () => {
     ["inline HTML", "Text <b>bold\n\nstill bold</b>"],
     ["an open code span before a link reference definition", "See [docs][d] and `code\n\n[d]: https://example.com"],
     ["an open code span before a repeated heading", "## Example\n\nOne `open\n\n## Example\n\nTwo."],
+    ["an open code span before a repeated raw HTML heading", "## Example\n\nOne `open\n\n<h2>Example</h2>\n\nTwo."],
   ])("renders text with %s as one document", (_name, fixture) => {
     const content = fill(fixture);
     expect(splitResponseMarkdownBlocks(content)).toBeNull();
