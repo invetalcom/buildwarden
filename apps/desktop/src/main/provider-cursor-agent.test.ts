@@ -14,7 +14,7 @@ import {
   buildCursorToolChunkForState,
   cursorSubagentStatusFromToolStatus,
   isCursorHostToolPermission,
-  selectCursorAllowOptions,
+  selectCursorPermissionOptions,
   isCursorSubagentToolState,
   mergeCursorPermissionToolState,
   readCursorTaskRequestInfo,
@@ -174,14 +174,17 @@ describe("CursorAgentProviderAdapter", () => {
     expect(isCursorHostToolPermission(own, [])).toBe(false);
   });
 
-  it("answers a permission request only with an allow option it offers", () => {
+  it("answers a permission request only with an option it offers", () => {
     const option = (optionId: string, kind: string) => ({ optionId, name: optionId, kind });
-    expect(selectCursorAllowOptions({ options: [option("once", "allow_once"), option("always", "allow_always")] }))
-      .toEqual({ allowOnce: "once", allowAlways: "always" });
-    expect(selectCursorAllowOptions({ options: [option("always", "allow_always"), option("no", "reject_once")] }))
-      .toEqual({ allowOnce: "always", allowAlways: "always" });
-    expect(selectCursorAllowOptions({ options: [option("once", "allow_once")] })).toEqual({ allowOnce: "once", allowAlways: "once" });
-    expect(selectCursorAllowOptions({})).toEqual({ allowOnce: "allow-once", allowAlways: "allow-always" });
+    expect(selectCursorPermissionOptions({ options: [option("once", "allow_once"), option("always", "allow_always"), option("no", "reject_once")] }))
+      .toEqual({ allowOnce: "once", allowAlways: "always", reject: "no" });
+    expect(selectCursorPermissionOptions({ options: [option("always", "allow_always"), option("no", "reject_once")] }))
+      .toEqual({ allowOnce: "always", allowAlways: "always", reject: "no" });
+    expect(selectCursorPermissionOptions({ options: [option("once", "allow_once")] })).toEqual({ allowOnce: "once", allowAlways: "once", reject: undefined });
+    // A request that offers only a rejection gets that rejection for every decision.
+    expect(selectCursorPermissionOptions({ options: [option("no", "reject_once")] })).toEqual({ allowOnce: "no", allowAlways: "no", reject: "no" });
+    // Nothing offered: no option id at all, so the answer is `cancelled`.
+    expect(selectCursorPermissionOptions({})).toEqual({ allowOnce: undefined, allowAlways: undefined, reject: undefined });
   });
 
   it("does not persist Cursor's generic MCP placeholder as a tool name", () => {

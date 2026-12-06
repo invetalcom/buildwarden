@@ -1871,18 +1871,20 @@ const selectAllowOnceOption = (params: unknown): string | undefined => selectPer
 
 const selectAllowAlwaysOption = (params: unknown): string | undefined => selectPermissionOption(params, ["allow-always", "allow_always"]);
 
-/**
- * The allow options to answer a permission request with. Each falls back to the other allow
- * option the request offers, and only to the protocol's default id when it offers neither.
- */
-export const selectCursorAllowOptions = (params: unknown): { allowOnce: string; allowAlways: string } => {
-  const once = selectAllowOnceOption(params);
-  const always = selectAllowAlwaysOption(params);
-  return { allowOnce: once ?? always ?? "allow-once", allowAlways: always ?? once ?? "allow-always" };
-};
-
 const selectRejectOption = (params: unknown): string | undefined =>
   selectPermissionOption(params, ["reject-once", "reject_once", "deny", "decline"]);
+
+/**
+ * The option that answers each decision on a permission request. ACP accepts only an offered
+ * option: an allow falls back to the other allow option the request offers, then to its rejection.
+ * Undefined means the request offers no fitting option, and the answer is `cancelled`.
+ */
+export const selectCursorPermissionOptions = (params: unknown): { allowOnce?: string; allowAlways?: string; reject?: string } => {
+  const once = selectAllowOnceOption(params);
+  const always = selectAllowAlwaysOption(params);
+  const reject = selectRejectOption(params);
+  return { allowOnce: once ?? always ?? reject, allowAlways: always ?? once ?? reject, reject };
+};
 
 const permissionResponse = (optionId: string | undefined): Record<string, unknown> => {
   if (!optionId) {
@@ -2567,8 +2569,7 @@ class CursorAcpRuntime {
   }
 
   private async handlePermissionRequest(params: unknown): Promise<Record<string, unknown>> {
-    const { allowOnce, allowAlways } = selectCursorAllowOptions(params);
-    const reject = selectRejectOption(params) ?? "reject-once";
+    const { allowOnce, allowAlways, reject } = selectCursorPermissionOptions(params);
     const permissionTool = getPermissionTool(params);
     const previousTool = permissionTool ? this.toolStates.get(permissionTool.id) : undefined;
     const tool = mergeCursorPermissionToolState(previousTool, params);
