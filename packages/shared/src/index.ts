@@ -2879,6 +2879,10 @@ const unquoteGitPath = (quoted: string): string => {
   return new TextDecoder().decode(new Uint8Array(bytes));
 };
 
+// A folder run has no Git: each file's patch starts with jsdiff's separator line, or is a note
+// naming a file that is not text (see folder-diff.ts).
+const FOLDER_FILE_START = /^(?:={67}$|# (?:Created|Deleted) [a-z]+ file: )/gm;
+const FOLDER_FILE_NOTE = /^# (?:Created|Deleted) [a-z]+ file: (.*)$/;
 // The lines before a file's first hunk that name its new path: a rename or copy target, or `+++`.
 const NEW_PATH_LINE = /^(?:(?:rename|copy) to |\+\+\+ (?="?b\/))(.*)$/m;
 
@@ -2893,6 +2897,9 @@ const readGitPathField = (field: string, prefix: string): string => {
 const diffFilePath = (section: string): string => {
   const lineEnd = section.indexOf("\n");
   const header = lineEnd === -1 ? section : section.slice(0, lineEnd);
+  if (!header.startsWith("diff --git ")) {
+    return FOLDER_FILE_NOTE.exec(header)?.[1] ?? /^\+\+\+ b\/(.*)$/m.exec(section)?.[1] ?? "";
+  }
   const quoted = QUOTED_NEW_PATH.exec(header);
   if (quoted) return unquoteGitPath(quoted[1] ?? "");
   // Git leaves a path with spaces unquoted, so "a/docs b/x b/docs b/x" splits only in the middle.
@@ -2918,7 +2925,8 @@ const FILE_SECTION_HEAD_CHARS = 8192;
  */
 export const capRunDiffForDisplay = (result: RunWorktreeDiffResult, limit = RUN_DIFF_DISPLAY_LIMIT_CHARS): RunWorktreeDiffResult => {
   if (result.diff.length <= limit) return result;
-  const headers = [...result.diff.matchAll(DIFF_FILE_HEADER)];
+  const gitHeaders = [...result.diff.matchAll(DIFF_FILE_HEADER)];
+  const headers = gitHeaders.length ? gitHeaders : [...result.diff.matchAll(FOLDER_FILE_START)];
   if (headers.length === 0) return result;
   // A file's changes end where the next file's header starts; the kept files are a prefix.
   const kept = headers.filter((_header, index) => (headers[index + 1]?.index ?? result.diff.length) <= limit).length;

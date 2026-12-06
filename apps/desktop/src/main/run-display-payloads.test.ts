@@ -1,3 +1,4 @@
+import { createTwoFilesPatch } from "diff";
 import { describe, expect, it, vi } from "vitest";
 import { capRunDiffForDisplay, describeOmittedDiffFiles, RUN_CHAT_CONTEXT_SOURCE, type ChatDetail, type ChatStepRecord } from "@buildwarden/shared";
 import type { AppServiceContext } from "./services/app-service";
@@ -51,6 +52,17 @@ describe("diffs sent for display", () => {
     const deleted = "diff --git a/gone b/y.md b/gone b/y.md\ndeleted file mode 100644\n--- a/gone b/y.md\t\n+++ /dev/null\n";
     const result = capRunDiffForDisplay({ diff: filePatch("a.ts", 1) + spaced + renamed + deleted, worktreeUnavailable: false }, 80);
     expect(result.omittedFiles).toEqual(["docs b/guide.md", "new b/x.md", "gone b/y.md"]);
+  });
+
+  it("cuts folder-run patches, which have no Git headers, at their files", () => {
+    // The same patch text folder-diff.ts writes for each changed text file.
+    const folderPatch = (path: string, lines: number) =>
+      createTwoFilesPatch(`a/${path}`, `b/${path}`, "", "+line\n".repeat(lines), "", "", { context: 3 }).trim();
+    const small = folderPatch("notes.md", 1);
+    const diff = [small, folderPatch("data/big b.json", 200), "# Created binary file: logo.png", folderPatch("after.md", 1)].join("\n\n");
+    const result = capRunDiffForDisplay({ diff, worktreeUnavailable: false }, small.length + 10);
+    expect(result.diff).toBe(`${small}\n\n`);
+    expect(result.omittedFiles).toEqual(["data/big b.json", "logo.png", "after.md"]);
   });
 
   it("lists every file when even the first one is too large", () => {
