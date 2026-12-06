@@ -87,6 +87,7 @@ const readCouncilReport = (text: string, kind: CouncilRound["kind"]): ParsedCoun
 };
 
 const reviewIsOpen = (review: CouncilReview): boolean => review.status === "queued" || review.status === "running";
+const CHILD_CLEANUP_RETRY_DELAYS_MS = [1_000, 5_000, 15_000] as const;
 
 /**
  * App-owned validation workflow. Models only supply reports and assessments; every state transition
@@ -97,6 +98,8 @@ export class CouncilService {
   private readonly deadlines = new Map<string, NodeJS.Timeout>();
   /** Needed to restart a reviewer. Lost on restart, when open reviewers are closed instead. */
   private readonly subjects = new Map<string, CouncilSubject>();
+  /** Child runs whose stopChild() failed and must be retried or released once terminal. */
+  private readonly pendingChildCleanups = new Map<string, { roundId: string; timer: NodeJS.Timeout | null }>();
 
   constructor(private readonly store: CouncilStore, private readonly host: CouncilHost) {}
 
@@ -266,11 +269,68 @@ export class CouncilService {
     review.failureMessage = failureMessage;
   }
 
+  private async releaseChildRun(childRunId: string): Promise<void> {
+    await this.host.releaseChild(childRunId).catch((error: unknown) => {
+      this.host.logError("Could not remove a validation workspace.", error, { childRunId });
+    });
+  }
+
   private async releaseChild(review: CouncilReview): Promise<void> {
     if (!review.childRunId) return;
-    await this.host.releaseChild(review.childRunId).catch((error: unknown) => {
-      this.host.logError("Could not remove a validation workspace.", error, { childRunId: review.childRunId });
-    });
+    await this.releaseChildRun(review.childRunId);
+  }
+
+  private clearPendingChildCleanup(childRunId: string): void {
+    const entry = this.pendingChildCleanups.get(childRunId);
+    if (!entry) return;
+    if (entry.timer) clearTimeout(entry.timer);
+    this.pendingChildCleanups.delete(childRunId);
+  }
+
+  private scheduleChildCleanupRetry(roundId: string, childRunId: string, attempt = 0): void {
+    this.clearPendingChildCleanup(childRunId);
+    const delay = CHILD_CLEANUP_RETRY_DELAYS_MS[attempt];
+    if (delay === undefined) {
+      // Keep the child registered so a later onChildTerminal still releases its workspace.
+      this.pendingChildCleanups.set(childRunId, { roundId, timer: null });
+      return;
+    }
+    const timer = setTimeout(() => {
+      void this.exclusive(async () => {
+        if (!this.pendingChildCleanups.has(childRunId)) return;
+        try {
+          await this.host.stopChild(childRunId);
+        } catch (error) {
+          this.host.logError("Could not stop a validation child during cleanup retry.", error, {
+            roundId,
+            childRunId,
+            attempt: attempt + 1,
+          });
+          this.scheduleChildCleanupRetry(roundId, childRunId, attempt + 1);
+          return;
+        }
+        this.clearPendingChildCleanup(childRunId);
+        await this.releaseChildRun(childRunId);
+      }).catch((error: unknown) => {
+        this.host.logError("Validation child cleanup retry failed.", error, { roundId, childRunId });
+      });
+    }, delay);
+    timer.unref?.();
+    this.pendingChildCleanups.set(childRunId, { roundId, timer });
+  }
+
+  private async stopAndReleaseChild(roundId: string, review: CouncilReview, failureMessage: string): Promise<void> {
+    const childRunId = review.childRunId;
+    if (!childRunId) return;
+    try {
+      await this.host.stopChild(childRunId);
+    } catch (error) {
+      this.host.logError(failureMessage, error, { roundId, childRunId });
+      this.scheduleChildCleanupRetry(roundId, childRunId);
+      return;
+    }
+    this.clearPendingChildCleanup(childRunId);
+    await this.releaseChildRun(childRunId);
   }
 
   private recordChildUsage(review: CouncilReview, result: CouncilChildResult): void {
@@ -283,6 +343,11 @@ export class CouncilService {
   /** Called whenever a council child run stops, for any reason. */
   onChildTerminal(childRunId: string): Promise<void> {
     return this.exclusive(async () => {
+      if (this.pendingChildCleanups.has(childRunId)) {
+        this.clearPendingChildCleanup(childRunId);
+        await this.releaseChildRun(childRunId);
+        return;
+      }
       const round = this.store.listCouncilRoundsWithStatuses(["reviewing", "assessing"]).find((candidate) =>
         candidate.assessment?.childRunId === childRunId || candidate.reviews.some((review) => review.childRunId === childRunId));
       if (!round) return;
@@ -531,37 +596,14 @@ export class CouncilService {
     if (round.status === "reviewing") {
       for (const review of round.reviews.filter(reviewIsOpen)) {
         this.closeReview(review, "failed", "timeout", "The reviewer did not finish in time.");
-        if (review.childRunId) {
-          try {
-            await this.host.stopChild(review.childRunId);
-          } catch (error) {
-            this.host.logError("Could not stop a timed-out validation reviewer before releasing its workspace.", error, {
-              roundId: round.id,
-              childRunId: review.childRunId,
-            });
-            continue;
-          }
-          await this.releaseChild(review);
-        }
+        await this.stopAndReleaseChild(round.id, review, "Could not stop a timed-out validation reviewer before releasing its workspace.");
       }
       this.save(round);
       await this.finishReviewsIfSettled(round);
     } else if (round.status === "assessing" && round.assessment) {
-      const { childRunId } = round.assessment;
       this.closeReview(round.assessment, "failed", "timeout", "The assessment did not finish in time.");
-      let assessmentStopped = true;
-      if (childRunId) {
-        try {
-          await this.host.stopChild(childRunId);
-        } catch (error) {
-          assessmentStopped = false;
-          this.host.logError("Could not stop a timed-out validation assessment before releasing its workspace.", error, {
-            roundId: round.id,
-            childRunId,
-          });
-        }
-      }
-      await this.completeWithoutAssessment(round, "The assessment did not finish in time.", assessmentStopped);
+      await this.stopAndReleaseChild(round.id, round.assessment, "Could not stop a timed-out validation assessment before releasing its workspace.");
+      await this.completeWithoutAssessment(round, "The assessment did not finish in time.", false);
     }
   }
 
@@ -576,17 +618,7 @@ export class CouncilService {
       this.finish(round, "cancelled");
       this.save(round);
       for (const child of children) {
-        if (!child.childRunId) continue;
-        try {
-          await this.host.stopChild(child.childRunId);
-        } catch (error) {
-          this.host.logError("Could not stop a cancelled validation child before releasing its workspace.", error, {
-            roundId: round.id,
-            childRunId: child.childRunId,
-          });
-          continue;
-        }
-        await this.releaseChild(child);
+        await this.stopAndReleaseChild(round.id, child, "Could not stop a cancelled validation child before releasing its workspace.");
       }
       return round;
     });
@@ -629,5 +661,6 @@ export class CouncilService {
 
   dispose(): void {
     for (const roundId of [...this.deadlines.keys()]) this.clearDeadline(roundId);
+    for (const childRunId of [...this.pendingChildCleanups.keys()]) this.clearPendingChildCleanup(childRunId);
   }
 }
