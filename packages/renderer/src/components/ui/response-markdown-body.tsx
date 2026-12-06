@@ -1,19 +1,57 @@
 import { Fragment, memo, useEffect, useMemo, useState, type ComponentProps } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
-import rehypeRaw from "rehype-raw";
 import rehypeSanitize from "rehype-sanitize";
 import rehypeSlug from "rehype-slug";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
-import remarkGemoji from "remark-gemoji";
 import { splitResponseMarkdownBlocks } from "./response-markdown-blocks";
 import { prepareResponseMarkdown } from "./response-markdown-preparation";
 import { responseAlerts } from "./response-alerts";
 import { markdownSanitizeSchema, responseMediaLayout, responseUrlTransform } from "./response-markdown";
 
+type RemarkPlugins = NonNullable<ComponentProps<typeof ReactMarkdown>["remarkPlugins"]>;
 // `$x$` is normalized to `$$x$$` beforehand only when it is clearly math; see `response-math.ts`.
-// remark-gemoji turns GitHub shortcodes (`:rocket:`) into emoji, outside code only.
-const remarkPlugins: NonNullable<ComponentProps<typeof ReactMarkdown>["remarkPlugins"]> = [remarkGfm, [remarkMath, { singleDollarTextMath: false }], remarkGemoji];
+const baseRemarkPlugins: RemarkPlugins = [remarkGfm, [remarkMath, { singleDollarTextMath: false }]];
+
+/**
+ * A plugin that only some responses need loads the first time one does; until then such a response
+ * renders without it (shortcodes stay text, raw HTML stays out) and re-renders once it has loaded.
+ */
+const optionalPlugin = <Plugin,>(load: () => Promise<{ default: Plugin }>) => {
+  let loaded: Plugin | null = null;
+  let pending: Promise<Plugin> | null = null;
+  return {
+    current: () => loaded,
+    load: (): Promise<Plugin> => (pending ??= load().then((module) => (loaded = module.default)).catch((error: unknown) => {
+      pending = null;
+      throw error;
+    })),
+  };
+};
+const useOptionalPlugin = <Plugin,>(plugin: ReturnType<typeof optionalPlugin<Plugin>>, needed: boolean): Plugin | null => {
+  const [loaded, setLoaded] = useState<Plugin | null>(plugin.current);
+  useEffect(() => {
+    if (!needed || loaded) return;
+    let active = true;
+    void plugin.load().then((value) => {
+      if (active) setLoaded(() => value);
+    }, () => undefined);
+    return () => {
+      active = false;
+    };
+  }, [loaded, needed, plugin]);
+  return needed ? loaded : null;
+};
+// remark-gemoji turns GitHub shortcodes (`:rocket:`) into emoji, outside code only. Its table is ~30 KB.
+const gemojiPlugin = optionalPlugin(() => import("remark-gemoji"));
+const SHORTCODE_SYNTAX = /:[a-z\d_+-]+:/i;
+// rehype-raw parses HTML written in Markdown with a full HTML parser (~125 KB). Without it the
+// sanitizer drops raw HTML, so any `<` that may start a tag, comment or declaration loads it.
+const rawHtmlPlugin = optionalPlugin(() => import("rehype-raw"));
+const HTML_SYNTAX = /<[a-z!?/]/i;
+/** Loads the shortcode and raw HTML plugins; static rendering (tests) needs them loaded beforehand. */
+// eslint-disable-next-line react-refresh/only-export-components
+export const loadOptionalMarkdownPlugins = () => Promise.all([gemojiPlugin.load(), rawHtmlPlugin.load()]);
 
 // After sanitizing: KaTeX output is generated, not model-written. `trust: false` disables \href,
 // \url, \includegraphics and \html*; the limits stop formulas from blowing up layout or CPU.
@@ -64,13 +102,17 @@ type MarkdownProps = {
 export const ResponseMarkdownBlock = memo(function ResponseMarkdownBlock({ content, components }: MarkdownProps) {
   const prepared = useMemo(() => prepareResponseMarkdown(content), [content]);
   const mathPlugin = useMathRendering(prepared.markdown);
+  const gemoji = useOptionalPlugin(gemojiPlugin, SHORTCODE_SYNTAX.test(prepared.markdown));
+  const rehypeRaw = useOptionalPlugin(rawHtmlPlugin, HTML_SYNTAX.test(prepared.markdown));
+  const remarkPlugins = useMemo<RemarkPlugins>(() => gemoji ? [...baseRemarkPlugins, gemoji] : baseRemarkPlugins, [gemoji]);
   const rehypePlugins = useMemo<RehypePlugins>(() => {
     // Slugs before sanitizing: it prefixes them with `user-content-`, which `response-anchors.ts` expects.
-    const plugins: RehypePlugins = [rehypeRaw, prepared.rehypeRestoreImages, rehypeSlug, [rehypeSanitize, markdownSanitizeSchema]];
+    const plugins: RehypePlugins = [prepared.rehypeRestoreImages, rehypeSlug, [rehypeSanitize, markdownSanitizeSchema]];
+    if (rehypeRaw) plugins.unshift(rehypeRaw);
     if (mathPlugin) plugins.push([mathPlugin, katexOptions]);
     plugins.push(responseAlerts, responseMediaLayout);
     return plugins;
-  }, [mathPlugin, prepared]);
+  }, [mathPlugin, prepared, rehypeRaw]);
   return <ReactMarkdown remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins}
     urlTransform={responseUrlTransform} components={components}>{prepared.markdown}</ReactMarkdown>;
 });
