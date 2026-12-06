@@ -1,4 +1,5 @@
 import { appendFileSync, mkdirSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
+import { appendFile } from "node:fs/promises";
 import { join } from "node:path";
 
 type LogLevel = "info" | "warn" | "error";
@@ -10,6 +11,11 @@ const MAX_ROTATED_LOG_FILES = 10;
 
 let currentLogDirPath: string | null = null;
 let currentLogFilePath: string | null = null;
+let currentLogFileBytes = 0;
+let pendingLogChunks: string[] = [];
+let logFlushInFlight = false;
+let logDrainScheduled = false;
+let exitFlushRegistered = false;
 
 const normalizeError = (value: unknown) => {
   if (value instanceof Error) {
@@ -63,24 +69,21 @@ const buildRotationTimestamp = (date: Date) => {
 };
 
 const rotateLogFileIfNeeded = () => {
-  if (!currentLogDirPath || !currentLogFilePath) {
+  if (!currentLogDirPath || !currentLogFilePath || currentLogFileBytes < MAX_LOG_FILE_BYTES) {
     return;
   }
+
+  const rotatedPath = join(currentLogDirPath, `main-${buildRotationTimestamp(new Date())}.log`);
   try {
-    const currentSize = statSync(currentLogFilePath).size;
-    if (currentSize < MAX_LOG_FILE_BYTES) {
-      return;
-    }
+    renameSync(currentLogFilePath, rotatedPath);
   } catch (error) {
-    const code = error && typeof error === "object" && "code" in error ? (error as NodeJS.ErrnoException).code : undefined;
-    if (code === "ENOENT") {
+    if (errorCode(error) === "ENOENT") {
+      currentLogFileBytes = 0;
       return;
     }
     throw error;
   }
-
-  const rotatedPath = join(currentLogDirPath, `main-${buildRotationTimestamp(new Date())}.log`);
-  renameSync(currentLogFilePath, rotatedPath);
+  currentLogFileBytes = 0;
 
   const rotatedFiles = readdirSync(currentLogDirPath)
     .filter((name) => /^main-\d{8}-\d{6}-\d{3}\.log$/.test(name))
@@ -141,6 +144,57 @@ const writeToConsole = (level: LogLevel, message: string, metadata: LogMetadata)
   }
 };
 
+export const flushAppLoggerSync = (): void => {
+  if (!currentLogFilePath || pendingLogChunks.length === 0) return;
+  const payload = pendingLogChunks.join("");
+  pendingLogChunks = [];
+  try {
+    rotateLogFileIfNeeded();
+    appendFileSync(currentLogFilePath, payload, "utf8");
+    currentLogFileBytes += Buffer.byteLength(payload, "utf8");
+  } catch (error) {
+    writeToConsole("error", "Failed to write log line", { error: normalizeError(error) });
+  }
+};
+
+const drainPendingLogChunks = (): void => {
+  if (logFlushInFlight || !currentLogFilePath || pendingLogChunks.length === 0) return;
+  const targetPath = currentLogFilePath;
+  const payload = pendingLogChunks.join("");
+  pendingLogChunks = [];
+  logFlushInFlight = true;
+  try {
+    rotateLogFileIfNeeded();
+  } catch (error) {
+    logFlushInFlight = false;
+    writeToConsole("error", "Failed to rotate log file", { error: normalizeError(error) });
+    return;
+  }
+  void appendFile(targetPath, payload, "utf8")
+    .then(() => {
+      if (currentLogFilePath === targetPath) {
+        currentLogFileBytes += Buffer.byteLength(payload, "utf8");
+      }
+    })
+    .catch((error) => {
+      writeToConsole("error", "Failed to write log line", { error: normalizeError(error) });
+    })
+    .finally(() => {
+      logFlushInFlight = false;
+      if (pendingLogChunks.length > 0) drainPendingLogChunks();
+    });
+};
+
+const scheduleLogDrain = (): void => {
+  if (logDrainScheduled || logFlushInFlight || !currentLogFilePath || pendingLogChunks.length === 0) return;
+  logDrainScheduled = true;
+  const timer = setImmediate(() => {
+    logDrainScheduled = false;
+    drainPendingLogChunks();
+  });
+  timer.unref?.();
+};
+
 const writeLogLine = (level: LogLevel, message: string, metadata?: LogMetadata) => {
   const line = safeJsonStringify({
     timestamp: new Date().toISOString(),
@@ -150,12 +204,12 @@ const writeLogLine = (level: LogLevel, message: string, metadata?: LogMetadata) 
   });
   // The file comes first, so a line is kept even when the console fails.
   if (currentLogFilePath) {
-    try {
-      rotateLogFileIfNeeded();
-      appendFileSync(currentLogFilePath, `${line}
-`, "utf8");
-    } catch (error) {
-      writeToConsole("error", "Failed to write log line", { error: normalizeError(error) });
+    pendingLogChunks.push(`${line}\n`);
+    if (level === "error") {
+      // Flush errors synchronously so fatal/crash logs are durable before process exit.
+      flushAppLoggerSync();
+    } else {
+      scheduleLogDrain();
     }
   }
   writeToConsole(level, message, metadata);
@@ -165,9 +219,19 @@ export const initializeAppLogger = (logDirPath: string) => {
   if (currentLogDirPath === logDirPath && currentLogFilePath) {
     return;
   }
+  flushAppLoggerSync();
   mkdirSync(logDirPath, { recursive: true });
   currentLogDirPath = logDirPath;
   currentLogFilePath = join(logDirPath, "main.log");
+  try {
+    currentLogFileBytes = statSync(currentLogFilePath).size;
+  } catch {
+    currentLogFileBytes = 0;
+  }
+  if (!exitFlushRegistered) {
+    exitFlushRegistered = true;
+    process.once("exit", flushAppLoggerSync);
+  }
   writeLogLine("info", "Application logger initialized.", {
     logDirPath,
     logFilePath: currentLogFilePath,

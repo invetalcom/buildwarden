@@ -1,4 +1,5 @@
-import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { execFile, spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { join } from "node:path";
 
 export interface TextGenerationProcessOptions {
   command: string;
@@ -35,10 +36,17 @@ export const resolveTextGenerationProcessLaunch = (
 
 const terminate = (child: ChildProcessWithoutNullStreams): void => {
   if (process.platform === "win32" && child.pid !== undefined) {
-    const killed = spawnSync("C:\\Windows\\System32\\taskkill.exe", ["/pid", String(child.pid), "/T", "/F"], {
-      stdio: "ignore", windowsHide: true,
+    const taskkill = join(process.env.SystemRoot ?? "C:\\Windows", "System32", "taskkill.exe");
+    execFile(taskkill, ["/pid", String(child.pid), "/T", "/F"], { windowsHide: true }, (error) => {
+      if (error) {
+        try {
+          child.kill("SIGKILL");
+        } catch {
+          /* Process already exited. */
+        }
+      }
     });
-    if (!killed.error && killed.status === 0) return;
+    return;
   }
   if (process.platform !== "win32" && child.pid !== undefined) {
     try {

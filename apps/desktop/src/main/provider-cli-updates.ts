@@ -1,4 +1,4 @@
-import { spawn, spawnSync } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { accessSync, closeSync, constants, existsSync, openSync, statSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
@@ -694,7 +694,17 @@ export const spawnProviderCliProcess = (
       if (stopped) return;
       stopped = true;
       if (!posix && child.pid !== undefined) {
-        spawnSync("C:\\Windows\\System32\\taskkill.exe", ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
+        const taskkill = join(process.env.SystemRoot ?? "C:\\Windows", "System32", "taskkill.exe");
+        execFile(taskkill, ["/pid", String(child.pid), "/T", "/F"], { windowsHide: true }, (error) => {
+          if (error) {
+            try {
+              child.kill();
+            } catch {
+              /* Process already exited. */
+            }
+          }
+        });
+        return;
       } else if (child.pid !== undefined) {
         try {
           process.kill(-child.pid, "SIGKILL");

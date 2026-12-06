@@ -81,7 +81,7 @@ import {
 import { AppController } from "./app-controller";
 import { DesignThemeService } from "./design-theme-service";
 import { registerAttentionInboxIpc } from "./attention-inbox-ipc";
-import { getAppLogDirPath, initializeAppLogger, logError, logInfo, logWarn } from "./logger";
+import { flushAppLoggerSync, getAppLogDirPath, initializeAppLogger, logError, logInfo, logWarn } from "./logger";
 import { createMainProcessErrorHandlers } from "./main-process-errors";
 import { loadRemoteAuthKey } from "./remote-auth-key";
 import { ElectronSecretStore } from "./secret-store";
@@ -547,7 +547,10 @@ const bootstrap = async (): Promise<void> => {
     setSetting: (key, value) => db.setSetting(key, value),
     onDesignChanged: () => designChanged.notify(),
   });
-  app.once("will-quit", () => activeWorkPower.dispose());
+  app.once("will-quit", () => {
+    activeWorkPower.dispose();
+    flushAppLoggerSync();
+  });
   const controller = new AppController(
     db,
     secretStore,
