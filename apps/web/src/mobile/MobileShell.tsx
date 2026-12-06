@@ -2,7 +2,7 @@ import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from "react
 import { APP_SETTING_KEYS, parseDesignScheme, type DeepLinkTarget } from "@buildwarden/shared";
 import { applyDesignSchemeToDocument } from "@buildwarden/renderer/design-scheme";
 import type { BuildWardenClient } from "@buildwarden/renderer";
-import { DeepLinkNavigationContext, InstanceBadge, useInstanceContext, useResolveDeepLink, parseScopedId } from "@buildwarden/renderer";
+import { DeepLinkNavigationContext, InstanceBadge, LazyPanelErrorBoundary, useInstanceContext, useResolveDeepLink, parseScopedId } from "@buildwarden/renderer";
 import { FolderGit2, Plus, Settings } from "lucide-react";
 import { MobileAppProvider, useMobileApp, type MobileAppValue } from "./data/mobile-app-context";
 import { countRunsNeedingAttention, defaultProjectId, flattenRuns, isActiveRun } from "./data/selectors";
@@ -14,16 +14,10 @@ import { ApprovalSheet } from "./components/ApprovalSheet";
 import { Drawer } from "./components/Drawer";
 import { TabBar } from "./components/TabBar";
 import { Badge, Button, CenteredSpinner, EmptyState, ListRow, SectionLabel } from "./components/primitives";
-import { BookmarksScreen } from "./screens/BookmarksScreen";
 import { ChatsScreen } from "./screens/ChatsScreen";
 import { HomeScreen } from "./screens/HomeScreen";
 import { MoreScreen } from "./screens/MoreScreen";
-import { NewRunScreen } from "./screens/NewRunScreen";
-import { ProjectScreen } from "./screens/ProjectScreen";
-import { ProjectsScreen } from "./screens/ProjectsScreen";
 import { RunsScreen } from "./screens/RunsScreen";
-import { SearchScreen } from "./screens/SearchScreen";
-import { SettingsScreen } from "./screens/SettingsScreen";
 
 /**
  * The two transcript screens are the only ones that render Markdown or parse diffs, which together
@@ -34,6 +28,16 @@ const RunDetailScreen = lazy(() => import("./screens/RunDetailScreen").then((m) 
 const ChatDetailScreen = lazy(() => import("./screens/ChatDetailScreen").then((m) => ({ default: m.ChatDetailScreen })));
 /** Opt-in and rarely opened, so it stays out of the initial bundle too. */
 const UsageScreen = lazy(() => import("./screens/UsageScreen").then((m) => ({ default: m.UsageScreen })));
+/**
+ * Only the four tab screens load with the shell. The rest are opened from a tab, and two of them
+ * bring large editors: New Run the composer and attachments, Settings the theme editor.
+ */
+const NewRunScreen = lazy(() => import("./screens/NewRunScreen").then((m) => ({ default: m.NewRunScreen })));
+const SettingsScreen = lazy(() => import("./screens/SettingsScreen").then((m) => ({ default: m.SettingsScreen })));
+const ProjectScreen = lazy(() => import("./screens/ProjectScreen").then((m) => ({ default: m.ProjectScreen })));
+const ProjectsScreen = lazy(() => import("./screens/ProjectsScreen").then((m) => ({ default: m.ProjectsScreen })));
+const BookmarksScreen = lazy(() => import("./screens/BookmarksScreen").then((m) => ({ default: m.BookmarksScreen })));
+const SearchScreen = lazy(() => import("./screens/SearchScreen").then((m) => ({ default: m.SearchScreen })));
 
 const ProjectDrawerContent = ({ onClose }: { onClose: () => void }) => {
   const instances = useInstanceContext();
@@ -219,6 +223,8 @@ export const MobileShell = ({
     <MobileAppProvider value={value}>
       <div className="m-shell">
         <div className="relative flex min-h-0 flex-1 flex-col">
+          {/* A screen whose code failed to load offers a reload; another route gets a fresh boundary. */}
+          <LazyPanelErrorBoundary key={router.route.name} label="screen">
           <Suspense fallback={<CenteredSpinner />}>
             {pendingLink
               ? failedLinkKey === pendingLink.key
@@ -232,6 +238,7 @@ export const MobileShell = ({
                 : <CenteredSpinner label="Opening link" />
               : <CurrentScreen />}
           </Suspense>
+          </LazyPanelErrorBoundary>
         </div>
         <TabBar
           active={router.activeTab}

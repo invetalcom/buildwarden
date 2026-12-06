@@ -1,11 +1,14 @@
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
-import { BuildWardenClientProvider, Button, ErrorNotification, InstanceContextProvider, ModalDialog, RemoteHostProjectDialog, setActiveBuildWardenClient, parseScopedId, scopedId, type BuildWardenClient, type InstanceContextValue } from "@buildwarden/renderer";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
+import { BuildWardenClientProvider, Button, ErrorNotification, InstanceContextProvider, LazyPanelErrorBoundary, ModalDialog, setActiveBuildWardenClient, parseScopedId, scopedId, type BuildWardenClient, type InstanceContextValue } from "@buildwarden/renderer";
 import { pairingDetailsFromFragment } from "../remote-pairing-code";
 import { InstanceManager } from "./instance-manager";
 import { FederatedWorkspace } from "./federated-client";
 import { InstanceSettings } from "./InstanceSettings";
 import { useConnectionError } from "./use-connection-error";
 import "./integrated-instances.css";
+
+/** Opened only to add a project on a host, so it loads on first use. */
+const RemoteHostProjectDialog = lazy(() => import("@buildwarden/renderer/remote-host-project-dialog").then((m) => ({ default: m.RemoteHostProjectDialog })));
 
 /** Connection infrastructure only: the existing app remains the only navigation shell. */
 export const IntegratedRemoteApp = ({ children, standaloneNotifications = false }: { children: (client: BuildWardenClient, manage: () => void) => ReactNode; standaloneNotifications?: boolean }) => {
@@ -63,6 +66,6 @@ export const IntegratedRemoteApp = ({ children, standaloneNotifications = false 
     }>
       {settings}
     </ModalDialog>}
-    {addProject && projectHost?.client && <RemoteHostProjectDialog client={projectHost.client} open onClose={() => setAddProject(null)} onProjectAdded={() => { void manager.refresh(projectHost.connection.id); setAddProject(null); }} />}
+    {addProject && projectHost?.client && <LazyPanelErrorBoundary floating label="project dialog"><Suspense fallback={null}><RemoteHostProjectDialog client={projectHost.client} open onClose={() => setAddProject(null)} onProjectAdded={() => { void manager.refresh(projectHost.connection.id); setAddProject(null); }} /></Suspense></LazyPanelErrorBoundary>}
   </BuildWardenClientProvider></InstanceContextProvider>;
 };

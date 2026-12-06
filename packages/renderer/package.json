@@ -18,6 +18,7 @@
     "./icons": "./src/icons.ts",
     "./design-scheme": "./src/lib/design-scheme.ts",
     "./response-content": "./src/response-content.ts",
+    "./remote-host-project-dialog": "./src/components/app/RemoteHostProjectDialog.tsx",
     "./response-content.css": "./src/components/ui/response-content.css",
     "./styles.css": "./src/styles.css",
     "./instance-controls.css": "./src/instance-controls.css"
