@@ -431,4 +431,19 @@ describe("startup recovery", () => {
     expect(reconcileSpy).not.toHaveBeenCalled();
     expect(db.getCouncilRound(staleRoundId).status).toBe("reviewing");
   });
+
+  it("does not auto-start council validation before interrupted-session reconciliation has succeeded", async () => {
+    const { db, controller, addRun } = await fixture();
+    const { run } = addRun("codex-cli", "Completed run");
+    db.updateRunStatus(run.id, "completed");
+
+    const councilRunService = serviceOf(controller, "council");
+    const councilService = councilRunService.getCouncilService();
+    const autoStartSpy = vi.spyOn(councilService, "autoStart").mockResolvedValue(undefined);
+    const onRunTerminalSpy = vi.spyOn(councilService, "onRunTerminal").mockResolvedValue(false);
+
+    councilRunService.handleCouncilRunTerminal(run.id, true);
+    await vi.waitFor(() => expect(onRunTerminalSpy).toHaveBeenCalledWith(run.id));
+    expect(autoStartSpy).not.toHaveBeenCalled();
+  });
 });

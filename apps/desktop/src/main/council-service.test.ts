@@ -463,6 +463,21 @@ describe("CouncilService", () => {
     );
   });
 
+  it("does not release an assessment workspace when stopping a timed-out assessment fails", async () => {
+    const { service, host, finishChild, childFor, latest } = setup({ reviewers: [{ modelId: "gpt" }], timeoutMinutes: 5 });
+    await service.start("run");
+    await finishChild(childFor("gpt").id, REPORT);
+    const assessmentChildId = childFor("author").id;
+    vi.mocked(host.releaseChild).mockClear();
+    vi.mocked(host.stopChild).mockRejectedValueOnce(new Error("database is locked"));
+
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+
+    expect(host.stopChild).toHaveBeenCalledWith(assessmentChildId);
+    expect(host.releaseChild).not.toHaveBeenCalledWith(assessmentChildId);
+    expect(latest()).toMatchObject({ status: "ready", assessmentError: "The assessment did not finish in time." });
+  });
+
   describe("automatic validation", () => {
     it("runs for code runs with changes and never for ask runs", async () => {
       const code = setup({ autoRun: true });

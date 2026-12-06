@@ -432,10 +432,10 @@ export class CouncilService {
   }
 
   /** The findings are still worth having, so a failed assessment shows them ungrouped. */
-  private async completeWithoutAssessment(round: CouncilRound, reason: string): Promise<void> {
+  private async completeWithoutAssessment(round: CouncilRound, reason: string, releaseAssessment = true): Promise<void> {
     round.assessmentError = reason;
     round.groups = ungroupedCouncilFindings(round.findings);
-    if (round.assessment) await this.releaseChild(round.assessment);
+    if (releaseAssessment && round.assessment) await this.releaseChild(round.assessment);
     this.finish(round, "ready");
     this.save(round);
   }
@@ -549,8 +549,19 @@ export class CouncilService {
     } else if (round.status === "assessing" && round.assessment) {
       const { childRunId } = round.assessment;
       this.closeReview(round.assessment, "failed", "timeout", "The assessment did not finish in time.");
-      if (childRunId) await this.host.stopChild(childRunId).catch(() => undefined);
-      await this.completeWithoutAssessment(round, "The assessment did not finish in time.");
+      let assessmentStopped = true;
+      if (childRunId) {
+        try {
+          await this.host.stopChild(childRunId);
+        } catch (error) {
+          assessmentStopped = false;
+          this.host.logError("Could not stop a timed-out validation assessment before releasing its workspace.", error, {
+            roundId: round.id,
+            childRunId,
+          });
+        }
+      }
+      await this.completeWithoutAssessment(round, "The assessment did not finish in time.", assessmentStopped);
     }
   }
 
