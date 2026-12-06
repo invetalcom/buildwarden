@@ -984,25 +984,8 @@ const runSafeCommand = async (
       };
     };
 
-    const finish = (result: { content: string; metadata: Record<string, unknown> }) => {
-      if (settled) {
-        return;
-      }
-      settled = true;
-      if (throttleTimer) {
-        clearTimeout(throttleTimer);
-        throttleTimer = undefined;
-      }
-      if (abortSettleTimer) {
-        clearTimeout(abortSettleTimer);
-        abortSettleTimer = undefined;
-      }
-      options?.signal?.removeEventListener("abort", onAbort);
-      resolve(result);
-    };
-
     const emitStream = (force: boolean) => {
-      if (!options?.onStream) {
+      if (settled || !options?.onStream) {
         return;
       }
       const now = Date.now();
@@ -1023,6 +1006,39 @@ const runSafeCommand = async (
       const trimmedRaw = raw.trim();
       const accumulated = trimmedRaw ? truncate(trimmedRaw) : "";
       options.onStream({ command: trimmed, accumulated });
+    };
+
+    const appendChunk = (chunk: string | Buffer) => {
+      if (settled) {
+        return;
+      }
+      const text = typeof chunk === "string" ? chunk : chunk.toString("utf8");
+      raw += text;
+      if (raw.length > MAX_SHELL_STREAM_RAW_CHARS) {
+        raw = raw.slice(-MAX_SHELL_STREAM_RAW_CHARS);
+      }
+      emitStream(false);
+    };
+
+    const finish = (result: { content: string; metadata: Record<string, unknown> }) => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      if (throttleTimer) {
+        clearTimeout(throttleTimer);
+        throttleTimer = undefined;
+      }
+      if (abortSettleTimer) {
+        clearTimeout(abortSettleTimer);
+        abortSettleTimer = undefined;
+      }
+      options?.signal?.removeEventListener("abort", onAbort);
+      child?.stdout?.off("data", appendChunk);
+      child?.stderr?.off("data", appendChunk);
+      child?.stdout?.resume();
+      child?.stderr?.resume();
+      resolve(result);
     };
 
     const terminateShellTree = () => {
@@ -1102,15 +1118,6 @@ const runSafeCommand = async (
     });
 
     options?.signal?.addEventListener("abort", onAbort);
-
-    const appendChunk = (chunk: string | Buffer) => {
-      const text = typeof chunk === "string" ? chunk : chunk.toString("utf8");
-      raw += text;
-      if (raw.length > MAX_SHELL_STREAM_RAW_CHARS) {
-        raw = raw.slice(-MAX_SHELL_STREAM_RAW_CHARS);
-      }
-      emitStream(false);
-    };
 
     child.stdout?.on("data", appendChunk);
     child.stderr?.on("data", appendChunk);
