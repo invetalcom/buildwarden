@@ -3583,8 +3583,10 @@ export class BuildWardenDatabase {
   }
 
   deleteProviderAccount(providerAccountId: string): void {
-    this.run("delete from models where provider_account_id = ?", [providerAccountId]);
-    this.run("delete from provider_accounts where id = ?", [providerAccountId]);
+    this.transaction(() => {
+      this.run("delete from models where provider_account_id = ?", [providerAccountId]);
+      this.run("delete from provider_accounts where id = ?", [providerAccountId]);
+    });
   }
 
   getProviderAccount(id: string): ProviderAccountRecord {
@@ -4871,12 +4873,39 @@ export class BuildWardenDatabase {
     const row = this.first<{ count: number }>(
       `
       select
-        (select count(*) from runs where provider_account_id = ?) +
+        (select count(*) from runs where provider_account_id = ?
+          or model_id in (select id from models where provider_account_id = ?)) +
+        (select count(*) from chats where provider_account_id = ?
+          or model_id in (select id from models where provider_account_id = ?)) +
         (select count(*) from project_automations automation
           join models model on model.id = automation.model_id
+          where model.provider_account_id = ?) +
+        (select count(*) from project_insights insight
+          join models model on model.id = insight.model_id
+          where model.provider_account_id = ?) +
+        (select count(*) from project_lab_threads thread
+          where thread.implementation_model_id in (select id from models where provider_account_id = ?)
+            or thread.review_model_id in (select id from models where provider_account_id = ?)) +
+        (select count(*) from project_loops loop
+          where loop.runner_model_id in (select id from models where provider_account_id = ?)
+            or loop.review_model_id in (select id from models where provider_account_id = ?)) +
+        (select count(*) from orchestration_tasks task
+          join models model on model.id = task.model_id
           where model.provider_account_id = ?) as count
       `,
-      [providerAccountId, providerAccountId],
+      [
+        providerAccountId,
+        providerAccountId,
+        providerAccountId,
+        providerAccountId,
+        providerAccountId,
+        providerAccountId,
+        providerAccountId,
+        providerAccountId,
+        providerAccountId,
+        providerAccountId,
+        providerAccountId,
+      ],
     );
 
     return Number(row?.count ?? 0);

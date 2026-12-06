@@ -361,11 +361,14 @@ export class ProviderAccountService extends AppService<
     const referenceCount = this.db.countProviderAccountReferences(providerAccountId);
 
     if (referenceCount > 0) {
-      throw new Error("This provider cannot be deleted because existing runs or automations reference it.");
+      throw new Error(
+        "This provider cannot be deleted because existing runs, chats, automations, insights, Lab threads, loops, or tasks reference it.",
+      );
     }
 
-    await this.secrets.deleteSecret(provider.apiKeyRef);
+    // Delete the DB rows first so a foreign-key rejection never wipes a live API key secret.
     this.db.deleteProviderAccount(providerAccountId);
+    await this.secrets.deleteSecret(provider.apiKeyRef);
     this.services.providerRuntime.forgetSessionCapabilities(providerAccountId);
   }
 
