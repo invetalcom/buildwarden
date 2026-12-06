@@ -34,6 +34,9 @@ overrides:
   # rehype-katex must render with the katex whose stylesheet the renderer imports: 0.18 prefixed its classes.
   "rehype-katex>katex": ^0.19.1
   "micromark-extension-math>katex": ^0.19.1
+  # Mermaid 12 asks for katex ^0.18; one copy instead of two (~250 KB). Mermaid writes math as
+  # MathML into a diagram shown as an image, so the class names that changed in 0.19 do not matter.
+  "mermaid>katex": ^0.19.1
 patchedDependencies:
   "@electron/asar@3.4.1": patches/@electron__asar@3.4.1.patch
   "node-gyp@12.4.0": patches/node-gyp@12.4.0.patch
