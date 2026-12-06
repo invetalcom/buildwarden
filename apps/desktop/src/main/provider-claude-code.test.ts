@@ -20,6 +20,7 @@ import {
   parseClaudeCodeVersion,
   parseClaudeCodeStreamEvent,
   resolveClaudeCodeProcessLaunch,
+  splitLaunchArgs,
 } from "../../../../packages/provider-claude-code/src";
 
 describe("ClaudeCodeProviderAdapter", () => {
@@ -95,6 +96,7 @@ describe("ClaudeCodeProviderAdapter", () => {
     if (process.platform === "win32") {
       expect(launch.command.toLowerCase()).toContain("cmd");
       expect(launch.args.at(-1)).toBe('"C:\\Program Files\\nodejs\\claude.cmd" "--model" "claude-sonnet-4-5"');
+      expect(launch.windowsVerbatimArguments).toBe(true);
     } else {
       expect(launch.command).toBe(binaryPath);
     }
@@ -106,9 +108,15 @@ describe("ClaudeCodeProviderAdapter", () => {
     if (process.platform === "win32") {
       expect(launch.command.toLowerCase()).toContain("cmd");
       expect(launch.args.at(-1)).toBe('claude "--version"');
+      expect(launch.windowsVerbatimArguments).toBe(true);
     } else {
       expect(launch).toEqual({ command: "claude", args: ["--version"] });
     }
+  });
+
+  it("preserves Windows path backslashes in configured launch args", () => {
+    const args = splitLaunchArgs('--add-dir C:\\work\\shared --add-dir "C:\\Program Files\\Shared"');
+    expect(args).toEqual(["--add-dir", "C:\\work\\shared", "--add-dir", "C:\\Program Files\\Shared"]);
   });
 
   it("maps old BuildWarden Claude model ids to current Claude Code model ids", () => {
