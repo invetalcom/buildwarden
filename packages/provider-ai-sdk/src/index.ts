@@ -1948,12 +1948,22 @@ export const buildAiSdkStartingMessages = (
   return messages;
 };
 
+/** Tools whose execution has no external side effects and can safely be replayed if a step fails before checkpointing. */
+const READ_ONLY_RETRYABLE_TOOL_NAMES = new Set([
+  "read_file",
+  "list_files",
+  "search_repo",
+  "update_plan",
+  "buildwarden_load_skill",
+  "buildwarden_read_skill_resource",
+]);
+
 const createAiSdkRunTools = (
   input: RunExecutionRequest,
   toolContext: HarnessToolContext,
   isChat: boolean,
   onChunk: (chunk: HarnessRunChunk) => void,
-  mutationState: { successfulCalls: number },
+  mutationState: { successfulCalls: number; sideEffectCalls: number },
 ): ToolSet => {
   const runTools: ToolSet = Object.fromEntries(
     toolContext.tools.map((runTool) => [
@@ -1971,6 +1981,9 @@ const createAiSdkRunTools = (
             metadata: { toolName: runTool.name, arguments: parsedArgs, callId },
           });
 
+          if (!READ_ONLY_RETRYABLE_TOOL_NAMES.has(runTool.name)) {
+            mutationState.sideEffectCalls += 1;
+          }
           const result = await toolContext.executeTool({ id: callId, name: runTool.name, arguments: parsedArgs });
           if (
             result.ok &&
@@ -2107,7 +2120,7 @@ export class AiSdkHarnessAdapter implements HarnessAdapter {
     let accumulatedUsage: RunTokenUsage = { inputTokens: 0, outputTokens: 0 };
     let completedToolRounds = 0;
 
-    const mutationState = { successfulCalls: 0 };
+    const mutationState = { successfulCalls: 0, sideEffectCalls: 0 };
     const runTools = createAiSdkRunTools(input, toolContext, isChat, onChunk, mutationState);
     // A chat offers skills and the app's theme tools; its questions go through request_user_input below.
     const chatSkillTools = Object.fromEntries(Object.entries(runTools).filter(([name]) => name === "buildwarden_load_skill" || name === "buildwarden_read_skill_resource" || isThemeToolName(name)));
@@ -2119,6 +2132,7 @@ export class AiSdkHarnessAdapter implements HarnessAdapter {
         inputSchema: jsonSchema<{ questions: RunUserInputRequest["questions"] }>(USER_INPUT_TOOL_SCHEMA),
         execute: async ({ questions }) => {
           signal.throwIfAborted();
+          mutationState.sideEffectCalls += 1;
           return { answers: await requestInput({ questions: parseUserInputQuestions(questions), title: "Question" }) };
         },
       });
@@ -2132,14 +2146,14 @@ export class AiSdkHarnessAdapter implements HarnessAdapter {
     let maxSteps: number = MODE_POLICIES[input.mode].maxToolRounds;
     if (isChat) maxSteps = Object.keys(tools).length > 0 ? 6 : 1;
     let attemptOutputRevision = 0;
-    let attemptMutationSnapshot = 0;
+    let attemptSideEffectSnapshot = 0;
     const result = await withProviderRetry(
       isChat ? "chat request" : "agent run",
       signal,
       onChunk,
       async () => {
         attemptOutputRevision = streamState.outputRevision;
-        attemptMutationSnapshot = mutationState.successfulCalls;
+        attemptSideEffectSnapshot = mutationState.sideEffectCalls;
         const { instructions: attemptInstructions, messages: attemptMessages } = splitSystemMessagesIntoInstructions(
           persistedMessages as Array<Record<string, unknown>>,
         );
@@ -2199,7 +2213,7 @@ export class AiSdkHarnessAdapter implements HarnessAdapter {
             if (!isChat && stepResult.toolCalls.length > 0) {
               completedToolRounds += 1;
               attemptOutputRevision = streamState.outputRevision;
-              attemptMutationSnapshot = mutationState.successfulCalls;
+              attemptSideEffectSnapshot = mutationState.sideEffectCalls;
               onChunk({
                 type: "status",
                 title: "Checkpoint updated",
@@ -2240,7 +2254,7 @@ export class AiSdkHarnessAdapter implements HarnessAdapter {
       },
       () =>
         streamState.outputRevision === attemptOutputRevision &&
-        mutationState.successfulCalls === attemptMutationSnapshot,
+        mutationState.sideEffectCalls === attemptSideEffectSnapshot,
     );
 
     if (openAiChatTools) {
