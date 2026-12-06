@@ -344,7 +344,7 @@ export const RunDetailScreen = ({ runId, segment }: { runId: string; segment: Ru
       ) : null}
 
       {activeSegment === "files" ? (
-        <RunFilesPanel runId={runId} diff={store.diff} />
+        <RunFilesPanel runId={runId} diff={store.diff} omittedFiles={store.diffOmittedFiles} />
       ) : null}
 
       {activeSegment === "validation" ? <RunValidationPanel run={detail.run} council={council} available={councilAvailable} /> : null}

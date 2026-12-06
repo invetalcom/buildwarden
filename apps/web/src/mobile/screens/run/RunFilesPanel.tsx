@@ -16,14 +16,16 @@ const UNAVAILABLE_MESSAGES: Record<string, string> = {
   "read-error": "The host could not read that file.",
 };
 
+const NO_FILES: readonly string[] = [];
+
 /**
  * Read-only workspace file viewer. The host exposes single-file reads rather than a tree, so the
  * changed-file list from the diff acts as the index, with a path field for anything else.
  *
  * The diff itself is requested by `RunDetailScreen` when the files segment becomes active; this
- * panel only consumes it.
+ * panel only consumes it. Files a large diff left out are listed after the files it shows.
  */
-export const RunFilesPanel = ({ runId, diff }: { runId: string; diff: string }) => {
+export const RunFilesPanel = ({ runId, diff, omittedFiles = NO_FILES }: { runId: string; diff: string; omittedFiles?: readonly string[] }) => {
   const { client } = useMobileApp();
   const [path, setPath] = useState("");
   const [draft, setDraft] = useState("");
@@ -31,7 +33,11 @@ export const RunFilesPanel = ({ runId, diff }: { runId: string; diff: string }) 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const files = useMemo(() => summarizeDiffStats(diff).files, [diff]);
+  const files = useMemo(() => {
+    const shown = summarizeDiffStats(diff).files.map((file) => file.path);
+    const listed = new Set(shown);
+    return [...shown, ...omittedFiles.filter((path) => !listed.has(path))].map((path) => ({ path }));
+  }, [diff, omittedFiles]);
 
   useEffect(() => {
     if (!path) {
