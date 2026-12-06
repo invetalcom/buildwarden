@@ -623,6 +623,11 @@ const bootstrap = async (): Promise<void> => {
     hostEvents.publish("appSettingsChanged", undefined);
   };
 
+  const DESIGN_MENU_SETTING_KEYS = new Set<string>([
+    APP_SETTING_KEYS.designScheme,
+    APP_SETTING_KEYS.uiTheme,
+    APP_SETTING_KEYS.darkMode,
+  ]);
   const refreshAppMenu = () => {
     currentDesignScheme = parseDesignScheme(db.getSettings());
     writeCachedDesignScheme(currentDesignScheme);
@@ -634,6 +639,11 @@ const bootstrap = async (): Promise<void> => {
       onDesignSchemeChange: (schemeId) => void applySelectedDesignScheme(schemeId),
     });
     applyWindowTheme(currentDesignScheme);
+  };
+  const refreshAppMenuIfNeeded = (key: string) => {
+    if (DESIGN_MENU_SETTING_KEYS.has(key)) {
+      refreshAppMenu();
+    }
   };
   refreshAppMenu();
   designChanged.notify = () => {
@@ -1564,7 +1574,7 @@ const bootstrap = async (): Promise<void> => {
     defineRemoteArgsValidator<"setProjectRevisionVerificationPolicy">((args) => args.length === 2 && typeof args[0] === "string" && typeof args[1] === "boolean"), "admin", true);
   remoteOperations.register("setAppSetting", async (key, value) => {
     await controller.setAppSetting(key, value);
-    refreshAppMenu();
+    refreshAppMenuIfNeeded(key);
   }, validateAppSetting, "admin", true);
   remoteOperations.register("saveNetworkProxySettings", (input) => controller.saveNetworkProxySettings(input), validateNetworkProxySettings, "admin", true);
   remoteOperations.register("saveProjectForgeAuthToken", async (projectId, token) => {
@@ -2109,7 +2119,7 @@ const bootstrap = async (): Promise<void> => {
     controller.getAppSettings(Array.isArray(keys) ? keys.filter((key): key is string => typeof key === "string") : []));
   ipcMain.handle(IPC_CHANNELS.setAppSetting, async (_, key: string, value: string) => {
     await controller.setAppSetting(key, value);
-    refreshAppMenu();
+    refreshAppMenuIfNeeded(key);
     if (key === APP_SETTING_KEYS.remoteAccessEnabled || key === APP_SETTING_KEYS.remoteAccessTailscaleEnabled || key === APP_SETTING_KEYS.remoteAccessExposure) {
       await syncRemoteAccessServer();
     }
