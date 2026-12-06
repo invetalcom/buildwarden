@@ -195,9 +195,14 @@ export const RunDiffPanel = ({
         {statusText ? <LoadingBar className="absolute inset-x-0 -bottom-px" /> : null}
       </div>
       <RunDiffLoadError error={diffLoadError} hasPatch={hasPatch} pending={diffPending} onRetry={() => onRequestDiff(runId)} />
-      <div className="app-scrollbar min-h-0 flex-1 overflow-y-auto p-2">
+      <div
+        className={cn(
+          "min-h-0 flex-1 p-2",
+          diffStats.files.length >= 25 ? "flex flex-col overflow-hidden" : "app-scrollbar overflow-y-auto",
+        )}
+      >
         {review && showReviewPanel ? (
-          <div className="mb-2">
+          <div className="mb-2 shrink-0">
             <DiffReviewPanel state={review.state} onRun={review.onRun} disabled={!review.canRun} defaultExpanded compact hideRunButton />
           </div>
         ) : null}
@@ -206,7 +211,8 @@ export const RunDiffPanel = ({
           diffText={diffText}
           pendingFiles={diffStats.files}
           loading={loading}
-          className="max-h-none overflow-visible"
+          className={diffStats.files.length >= 25 ? "min-h-0 flex-1 max-h-none" : "max-h-none overflow-visible"}
+          virtualizeFileSections={diffStats.files.length >= 25}
           emptyMessage={
             diffLoadError ? "Changes unavailable. Retry to load the diff."
               : "No diff generated yet. This can happen if the run completed without repository changes or git has not refreshed yet."

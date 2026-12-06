@@ -219,6 +219,23 @@ export const ChatDetailPage = ({
     ?? null;
   const latestUserMessageOptions = useMemo(() => getLatestUserMessageOptions(steps), [steps]);
   const contextHistoryText = useMemo(() => buildVisibleConversationHistory(steps), [steps]);
+  const transcriptItems = useMemo(() => activityEntries.map(({ step }) => step), [activityEntries]);
+  const pinnedToBottomRef = useRef(true);
+
+  useEffect(() => {
+    pinnedToBottomRef.current = true;
+  }, [chat.id]);
+
+  useEffect(() => {
+    const container = activityContainerRef.current;
+    if (!container) return;
+    const handleScroll = () => {
+      const distanceFromBottom = container.scrollHeight - container.scrollTop - container.clientHeight;
+      pinnedToBottomRef.current = distanceFromBottom <= 72;
+    };
+    container.addEventListener("scroll", handleScroll, { passive: true });
+    return () => container.removeEventListener("scroll", handleScroll);
+  }, [chat.id]);
 
   useEffect(() => {
     if (loadingEarlier) return;
@@ -226,6 +243,7 @@ export const ChatDetailPage = ({
       suppressNextAutoScrollRef.current = false;
       return;
     }
+    if (!pinnedToBottomRef.current) return;
     const container = activityContainerRef.current;
     const end = activityEndRef.current;
     if (!container || !end) {
@@ -268,6 +286,7 @@ export const ChatDetailPage = ({
         const { prompt: queuedPrompt, ...options } = input;
         await followUpQueue.queueFollowUp(queuedPrompt, options, delivery);
       } else {
+        pinnedToBottomRef.current = true;
         await onFollowUp(input);
       }
       draft.clearSubmitted(draft);
@@ -309,7 +328,7 @@ export const ChatDetailPage = ({
             ref={activityContainerRef}
             endRef={activityEndRef}
             className="app-scrollbar h-full min-h-0 overflow-auto py-1 pr-10"
-            items={activityEntries.map(({ step }) => step)}
+            items={transcriptItems}
             emptyMessage="No messages yet."
             showLoading={isChatActive}
           />
