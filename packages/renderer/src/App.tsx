@@ -716,6 +716,29 @@ export const App = () => {
    * streaming snapshot refresh.
    */
   const snapshotProjectsRef = useLatestRef(snapshot.projects);
+  const loopAvailabilityGenRef = useRef<Record<string, number>>({});
+  const refreshProjectLoopAvailability = useCallback(
+    async (projectId: string, isDisposed?: () => boolean) => {
+      if (!buildwarden) {
+        return;
+      }
+      const generation = (loopAvailabilityGenRef.current[projectId] ?? 0) + 1;
+      loopAvailabilityGenRef.current[projectId] = generation;
+      try {
+        const availability = await buildwarden.getProjectLoopAvailability(projectId);
+        if (isDisposed?.() || loopAvailabilityGenRef.current[projectId] !== generation) {
+          return;
+        }
+        setLoopAvailabilityByProjectId((current) => ({
+          ...current,
+          [projectId]: availability,
+        }));
+      } catch {
+        /* project without resolvable remote: leave it unavailable */
+      }
+    },
+    [buildwarden],
+  );
   const loopAvailabilityProjectsKey = useMemo(
     () => snapshot.projects.map((entry) => `${entry.project.id}:${entry.project.kind}`).join("|"),
     [snapshot.projects],
@@ -724,10 +747,22 @@ export const App = () => {
     if (!buildwarden) {
       return;
     }
+    const gitProjects = snapshotProjectsRef.current.filter((entry) => entry.project.kind === "git");
+    const gitProjectIds = new Set(gitProjects.map((entry) => entry.project.id));
+    setLoopAvailabilityByProjectId((current) => {
+      let pruned = false;
+      const next: Record<string, ProjectLoopAvailability> = {};
+      for (const [projectId, availability] of Object.entries(current)) {
+        if (gitProjectIds.has(projectId)) {
+          next[projectId] = availability;
+        } else {
+          pruned = true;
+        }
+      }
+      return pruned ? next : current;
+    });
     let disposed = false;
     void (async () => {
-      const gitProjects = snapshotProjectsRef.current.filter((entry) => entry.project.kind === "git");
-      const next: Record<string, ProjectLoopAvailability> = {};
       const concurrency = 4;
       let cursor = 0;
       await Promise.all(
@@ -737,22 +772,15 @@ export const App = () => {
             cursor += 1;
             const entry = gitProjects[index];
             if (!entry) break;
-            try {
-              next[entry.project.id] = await buildwarden.getProjectLoopAvailability(entry.project.id);
-            } catch {
-              /* project without resolvable remote: leave it unavailable */
-            }
+            await refreshProjectLoopAvailability(entry.project.id, () => disposed);
           }
         }),
       );
-      if (!disposed) {
-        setLoopAvailabilityByProjectId(next);
-      }
     })();
     return () => {
       disposed = true;
     };
-  }, [buildwarden, loopAvailabilityProjectsKey, snapshotProjectsRef]);
+  }, [buildwarden, loopAvailabilityProjectsKey, refreshProjectLoopAvailability, snapshotProjectsRef]);
 
   useEffect(() => {
     if (!buildwarden || (projectPageTab !== "loops" && projectPageTab !== "reviews")) {
@@ -764,21 +792,11 @@ export const App = () => {
       return;
     }
     let disposed = false;
-    void buildwarden
-      .getProjectLoopAvailability(activeProject.project.id)
-      .then((availability) => {
-        if (!disposed) {
-          setLoopAvailabilityByProjectId((current) => ({
-            ...current,
-            [activeProject.project.id]: availability,
-          }));
-        }
-      })
-      .catch(() => undefined);
+    void refreshProjectLoopAvailability(activeProject.project.id, () => disposed);
     return () => {
       disposed = true;
     };
-  }, [buildwarden, projectPageTab, runProjectId, snapshotProjectsRef]);
+  }, [buildwarden, projectPageTab, refreshProjectLoopAvailability, runProjectId, snapshotProjectsRef]);
 
   const loopEnabledProjectIds = useMemo(
     () =>
