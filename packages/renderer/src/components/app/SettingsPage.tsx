@@ -515,8 +515,9 @@ export const SettingsPage = ({
         <div className="mx-auto max-w-5xl">
         <InstanceTargetSelector />
         {instanceContext && <p className="my-2 text-xs text-[var(--ec-muted)]">Appearance and layout apply to this browser across all instances. Provider, workspace, execution, and network settings apply only to the instance above.{!buildwarden.capabilities.settings ? " This instance is read-only." : ""}</p>}
-      <fieldset disabled={Boolean(instanceContext && activeTab !== "user" && activeTab !== "appearance" && !buildwarden.capabilities.settings)} className="min-w-0 border-0 p-0">
+      {/* The boundary stays outside the read-only fieldset, so its reload button works there too. */}
       <LazyPanelErrorBoundary key={activeTab} label="settings tab">
+      <fieldset disabled={Boolean(instanceContext && activeTab !== "user" && activeTab !== "appearance" && !buildwarden.capabilities.settings)} className="min-w-0 border-0 p-0">
       <Suspense fallback={<SettingsTabFallback />}>
       {activeTab === "provider-models" ? (
         <ProviderModelsSettingsTab
@@ -777,8 +778,8 @@ export const SettingsPage = ({
         />
       ) : null}
       </Suspense>
-      </LazyPanelErrorBoundary>
       </fieldset>
+      </LazyPanelErrorBoundary>
       <footer className="mt-8 overflow-x-auto border-t border-[var(--ec-border)] pt-4 pb-1 text-center text-[11px] text-[var(--ec-muted)]">
         <p className="whitespace-nowrap">
           <span className="font-medium text-[var(--ec-muted)]">
