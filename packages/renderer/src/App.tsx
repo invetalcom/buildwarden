@@ -408,6 +408,7 @@ export const App = () => {
   }, [runDetailsById]);
   const diffRefreshTimersRef = useRef<Partial<Record<string, ReturnType<typeof setTimeout>>>>({});
   const runDetailLoadTokenRef = useRef<Record<string, number>>({});
+  const handledSelectedRunLoadRef = useRef<string | null>(null);
   const diffLoadPromisesRef = useRef<Partial<Record<string, Promise<void>>>>({});
   const getCachedRunDetail = useCallback((runId: string): RunDetail | null => {
     const live = runDetailsByIdRef.current[runId];
@@ -1610,7 +1611,15 @@ export const App = () => {
   }, [buildwarden, projectPath, shouldCheckProjectFolderGitStatus]);
 
   useEffect(() => {
-    void loadRunDetail(selectedRunId);
+    if (!selectedRunId) {
+      handledSelectedRunLoadRef.current = null;
+      return;
+    }
+    if (handledSelectedRunLoadRef.current === selectedRunId) {
+      handledSelectedRunLoadRef.current = null;
+      return;
+    }
+    void loadRunDetail(selectedRunId).catch(() => undefined);
   }, [loadRunDetail, selectedRunId]);
 
   useEffect(() => {
@@ -3001,6 +3010,7 @@ export const App = () => {
       const nextProjectId = projectId ?? target?.project.project.id ?? runDetailsByIdRef.current[runId]?.run.projectId ?? "";
 
       setFocusedRunPane(paneId);
+      handledSelectedRunLoadRef.current = runId;
       setSelectedRunId(runId);
       selectedRunIdRef.current = runId;
       if (nextProjectId) {
@@ -3536,6 +3546,7 @@ export const App = () => {
     // while loadRunDetail fetches the current state.
     const cachedDetail = getCachedRunDetail(runId);
     setRunDetailsById(cachedDetail ? { [runId]: cachedDetail } : {});
+    handledSelectedRunLoadRef.current = runId;
     setSelectedRunId(runId);
     selectedRunIdRef.current = runId;
     setRunDetail(cachedDetail);
