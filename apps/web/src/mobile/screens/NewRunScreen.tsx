@@ -433,7 +433,7 @@ export const NewRunScreen = ({ projectId, taskId }: { projectId?: string; taskId
             >
               {snapshot.projects.map((entry) => (
                 <option key={entry.project.id} value={entry.project.id}>
-                  {entry.project.name}{instances ? ` ? ${instances.instances.find((host) => host.id === parseScopedId(entry.project.id)?.instanceId)?.label ?? "Unknown instance"}` : ""}
+                  {entry.project.name}{instances ? ` · ${instances.instances.find((host) => host.id === parseScopedId(entry.project.id)?.instanceId)?.label ?? "Unknown instance"}` : ""}
                 </option>
               ))}
             </select>

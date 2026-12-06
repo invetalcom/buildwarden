@@ -66,14 +66,17 @@ export const Sheet = ({ open, onClose, title, dismissable = true, children, foot
         className={cn(
           "m-sheet-enter relative flex min-h-0 flex-col rounded-t-2xl border-t border-[var(--ec-border)]",
           "bg-[var(--ec-bg-elevated)] shadow-[var(--ec-popover-shadow)]",
-          full ? "h-[100dvh] rounded-t-none" : "max-h-[88dvh]",
+          full ? "h-[var(--m-visual-viewport-height,100dvh)] rounded-t-none" : "max-h-[calc(var(--m-visual-viewport-height,100dvh)*0.88)]",
         )}
-        style={{ paddingBottom: "var(--m-safe-bottom)" }}
+        style={{
+          paddingTop: full ? "var(--m-safe-top)" : undefined,
+          paddingBottom: "var(--m-safe-bottom)",
+        }}
       >
         <header className="flex shrink-0 items-center gap-2 border-b border-[var(--ec-border)] px-2 py-1.5">
           {full ? null : <span className="absolute inset-x-0 -top-2 mx-auto h-1 w-9 rounded-full bg-[var(--ec-border-strong)]" />}
           <h2 className="min-w-0 flex-1 truncate px-2 text-sm font-semibold">{title}</h2>
-          <IconButton label="Close" onClick={onClose}>
+          <IconButton label="Close" onClick={dismissable ? onClose : undefined} disabled={!dismissable}>
             <X className="size-5" />
           </IconButton>
         </header>

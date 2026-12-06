@@ -74,7 +74,7 @@ const MAX_TRACKED_AUDIT_KEYS = 1_000;
 const PAIRING_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
 const PAIRING_RATE_LIMIT_WINDOW_MS = 60_000;
 const PAIRING_RATE_LIMIT_ATTEMPTS = 5;
-const DEFAULT_WEBSOCKET_AUTHENTICATION_TIMEOUT_MS = 5_000;
+const DEFAULT_WEBSOCKET_AUTHENTICATION_TIMEOUT_MS = 15_000;
 /**
  * Event sockets are pinged this often, and one that has not answered the previous ping is closed.
  * Phones drop connections without closing them, and idle proxies drop quiet ones.
@@ -2031,7 +2031,7 @@ export class RemoteAccessServer {
       this.sendWebSocketMessage(socket, message);
     });
     const authenticationTimer = connection.token ? null : setTimeout(() => {
-      socket.close(1008, "Authentication timeout");
+      socket.close(4008, "Authentication timeout");
     }, this.options.webSocketAuthenticationTimeoutMs ?? DEFAULT_WEBSOCKET_AUTHENTICATION_TIMEOUT_MS);
     socket.once("close", () => {
       if (authenticationTimer) clearTimeout(authenticationTimer);

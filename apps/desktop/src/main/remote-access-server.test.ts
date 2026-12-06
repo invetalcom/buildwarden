@@ -820,7 +820,7 @@ describe("remote access authentication", () => {
       { headers: { Origin: hostedOrigin } },
     );
     const closed = new Promise<number>((resolve) => socket.once("close", (code) => resolve(code)));
-    await expect(closed).resolves.toBe(1008);
+    await expect(closed).resolves.toBe(4008);
   });
 
   it("serves the shared web client without exposing authenticated APIs", async () => {

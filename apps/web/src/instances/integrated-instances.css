@@ -1,4 +1,4 @@
-.bw-instance-gate { min-height:100svh; padding:24px; background:var(--ec-bg); color:var(--ec-text); }
+.bw-instance-gate { min-height:100svh; padding:calc(24px + env(safe-area-inset-top, 0px)) calc(24px + env(safe-area-inset-right, 0px)) calc(24px + env(safe-area-inset-bottom, 0px)) calc(24px + env(safe-area-inset-left, 0px)); background:var(--ec-bg); color:var(--ec-text); }
 .bw-instance-dialog { width:min(680px,calc(100% - 24px)); max-height:85svh; overflow:auto; }
 .bw-instance-settings { max-width:680px; margin:auto; font-size:13px; }
 .bw-instance-settings h2 { font-size:16px; font-weight:600; margin-bottom:8px; }

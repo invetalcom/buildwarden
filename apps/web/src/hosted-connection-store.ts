@@ -23,7 +23,17 @@ const STORE_NAME = "connection";
 const ACTIVE_KEY = "active";
 
 const openDatabase = (): Promise<IDBDatabase> => new Promise((resolve, reject) => {
-  const request = indexedDB.open(DATABASE_NAME, 1);
+  if (typeof indexedDB === "undefined") {
+    reject(new Error("Browser storage is unavailable."));
+    return;
+  }
+  let request: IDBOpenDBRequest;
+  try {
+    request = indexedDB.open(DATABASE_NAME, 1);
+  } catch (error) {
+    reject(error instanceof Error ? error : new Error("Could not open browser storage."));
+    return;
+  }
   request.onupgradeneeded = () => {
     if (!request.result.objectStoreNames.contains(STORE_NAME)) request.result.createObjectStore(STORE_NAME);
   };
@@ -68,23 +78,30 @@ export const clearHostedConnection = async (): Promise<void> => {
 
 /** Migrate the old single connection atomically without revoking its session. */
 export const readInstanceConnections = async (): Promise<InstanceConnection[]> => {
-  const database = await openDatabase();
+  if (typeof indexedDB === "undefined") return [];
+  let database: IDBDatabase;
+  try {
+    database = await openDatabase();
+  } catch {
+    return [];
+  }
   try {
     return await new Promise((resolve, reject) => {
       const transaction = database.transaction(STORE_NAME, "readwrite");
       const store = transaction.objectStore(STORE_NAME);
       const result: InstanceConnection[] = [];
+      let migrated: InstanceConnection | null = null;
       const cursor = store.openCursor();
       cursor.onsuccess = () => {
         const row = cursor.result;
         if (!row) {
-          for (const connection of result) store.put(connection, INSTANCE_PREFIX + connection.id);
+          if (migrated) store.put(migrated, INSTANCE_PREFIX + migrated.id);
           return;
         }
         if (String(row.key).startsWith(INSTANCE_PREFIX)) result.push(row.value as InstanceConnection);
         if (row.key === ACTIVE_KEY) {
           const legacy = row.value as HostedConnection;
-          const migrated = { ...legacy, id: crypto.randomUUID(), name: defaultInstanceName(legacy.hostOrigin) };
+          migrated = { ...legacy, id: crypto.randomUUID(), name: defaultInstanceName(legacy.hostOrigin) };
           // Write after the cursor finishes, so the migrated record is not visited twice.
           result.push(migrated);
           row.delete();
@@ -100,9 +117,19 @@ export const readInstanceConnections = async (): Promise<InstanceConnection[]> =
 };
 
 export const saveInstanceConnection = async (connection: InstanceConnection): Promise<void> => {
-  await withStore("readwrite", (store) => store.put(connection, INSTANCE_PREFIX + connection.id));
+  if (typeof indexedDB === "undefined") return;
+  try {
+    await withStore("readwrite", (store) => store.put(connection, INSTANCE_PREFIX + connection.id));
+  } catch {
+    /* Allow cookie-only sessions to continue when site storage is restricted. */
+  }
 };
 
 export const removeInstanceConnection = async (id: string): Promise<void> => {
-  await withStore("readwrite", (store) => store.delete(INSTANCE_PREFIX + id));
+  if (typeof indexedDB === "undefined") return;
+  try {
+    await withStore("readwrite", (store) => store.delete(INSTANCE_PREFIX + id));
+  } catch {
+    /* Ignore unavailable storage when removing an in-memory instance. */
+  }
 };
