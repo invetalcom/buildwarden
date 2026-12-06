@@ -182,11 +182,15 @@ describe("HostBrowserService", () => {
     await vi.advanceTimersByTimeAsync(0);
     const preview = await service.getPreview("r");
     expect(preview).toMatchObject({ state: { activeAction: { callId: "wait", action: "wait" }, currentUrl: "https://example.com/", owner: "agent" }, thumbnail: { mimeType: "image/jpeg", dataBase64: Buffer.from("unchanged-frame").toString("base64") } });
-    await service.getPreview("r");
+    const known = await service.getPreview("r", preview?.thumbnailCapturedAt);
+    expect(preview?.thumbnailCapturedAt).toEqual(expect.any(Number));
+    expect(known).toMatchObject({ thumbnail: null, thumbnailUnchanged: true, thumbnailCapturedAt: preview?.thumbnailCapturedAt });
     expect(webContents.capturePage).toHaveBeenCalledTimes(1);
     await vi.advanceTimersByTimeAsync(1000);
     await service.getPreview("r");
     expect(webContents.capturePage).toHaveBeenCalledTimes(2);
+    // The second capture produced the same frame, so it is still the one the caller has.
+    expect(await service.getPreview("r", preview?.thumbnailCapturedAt)).toMatchObject({ thumbnailUnchanged: true });
     await vi.advanceTimersByTimeAsync(1000);
     await waiting;
     expect(await service.getPreview("r")).toMatchObject({ state: { previewSessionActive: true, activeAction: null } });

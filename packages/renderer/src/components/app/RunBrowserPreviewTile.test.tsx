@@ -35,7 +35,8 @@ describe("browser preview tile", () => {
     await act(async () => render());
     expect(container.textContent).toBe("");
     getPreview.mockResolvedValue(sample);
-    await act(async () => { await vi.advanceTimersByTimeAsync(500); });
+    // Without a session the tile only checks every few seconds whether one started.
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
     expect(container.textContent).toContain("Browser in use");
     expect(container.querySelector("img")?.getAttribute("src")).toBe("data:image/jpeg;base64,cGFnZQ==");
     await act(async () => container.querySelector("button")!.click());
@@ -50,7 +51,7 @@ describe("browser preview tile", () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(500); });
     expect(container.textContent).toBe("");
     getPreview.mockResolvedValue(sample);
-    await act(async () => { await vi.advanceTimersByTimeAsync(500); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
     await act(async () => render(false));
     expect(container.textContent).toBe("");
     const callsAtCompletion = getPreview.mock.calls.length;
@@ -60,6 +61,23 @@ describe("browser preview tile", () => {
     await act(async () => render(true, "other-run"));
     expect(container.textContent).toBe("");
     if (platform === "web") expect(client.onRunBrowserEvent).not.toHaveBeenCalled();
+  });
+
+  it("polls slowly without a session and does not download an unchanged thumbnail again", async () => {
+    const getPreview = vi.fn<(runId: string, known?: number) => Promise<RunBrowserPreview | null>>().mockResolvedValue(null);
+    const client = { capabilities: { platform: "web", browserControl: true }, getRunBrowserPreview: getPreview, onRunEvent: () => () => undefined } as unknown as BuildWardenClient;
+    await act(async () => root.render(<BuildWardenClientProvider client={client}><RunBrowserPreviewTile runId="r" active onOpen={() => undefined} /></BuildWardenClientProvider>));
+    await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
+    expect(getPreview.mock.calls.length).toBeLessThanOrEqual(5);
+    getPreview.mockResolvedValue({ ...sample, thumbnailCapturedAt: 7 });
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+    expect(container.querySelector("img")?.getAttribute("src")).toBe("data:image/jpeg;base64,cGFnZQ==");
+    getPreview.mockResolvedValue({ ...sample, thumbnail: null, thumbnailCapturedAt: 7, thumbnailUnchanged: true });
+    await act(async () => { await vi.advanceTimersByTimeAsync(500); });
+    expect(getPreview).toHaveBeenLastCalledWith("r", 7);
+    expect(container.querySelector("img")?.getAttribute("src")).toBe("data:image/jpeg;base64,cGFnZQ==");
+    await act(async () => { await vi.advanceTimersByTimeAsync(500); });
+    expect(getPreview).toHaveBeenLastCalledWith("r", 7);
   });
 
   it("does not restore an in-flight thumbnail after the desktop session ended", async () => {

@@ -5514,6 +5514,10 @@ export interface RunBrowserPreview {
   state: RunBrowserState;
   /** Last successfully captured host-page JPEG; retained while the next frame loads. */
   thumbnail: { dataBase64: string; mimeType: "image/jpeg" } | null;
+  /** When the host captured that thumbnail. Hosts that send it accept it back to skip an unchanged image. */
+  thumbnailCapturedAt?: number;
+  /** The thumbnail the caller already has is still current, so the host left it out. */
+  thumbnailUnchanged?: boolean;
 }
 
 export interface RunBrowserLocatorSegment {
@@ -5919,7 +5923,8 @@ export interface DesktopApi {
   /** Open an arbitrary folder (e.g. a project's repo path) in the given IDE (must be configured under {@link APP_SETTING_KEYS.idePaths}). */
   openFolderInIde(folderPath: string, ideKind: SupportedIdeKind): Promise<void>;
   ensureRunBrowser(input: EnsureRunBrowserInput): Promise<RunBrowserState>;
-  getRunBrowserPreview(runId: string): Promise<RunBrowserPreview | null>;
+  /** Pass the `thumbnailCapturedAt` of the last answer to receive no image when it is unchanged. */
+  getRunBrowserPreview(runId: string, knownThumbnailCapturedAt?: number): Promise<RunBrowserPreview | null>;
   navigateRunBrowser(input: NavigateRunBrowserInput): Promise<void>;
   runBrowserAction(input: RunBrowserActionInput): Promise<void>;
   setRunBrowserViewport(input: SetRunBrowserViewportInput): Promise<void>;

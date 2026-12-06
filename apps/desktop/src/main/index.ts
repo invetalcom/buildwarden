@@ -875,6 +875,11 @@ const bootstrap = async (): Promise<void> => {
   const validateSuggestPullRequestDraft = defineRemoteArgsValidator<"suggestRunPullRequestDraft">(
     (args) => args.length === 2 && args.every((value) => typeof value === "string"),
   );
+  // Hosts before 0.7.4 accept the run id only; clients send the capture time once a host has returned one.
+  const validateBrowserPreviewArgs = defineRemoteArgsValidator<"getRunBrowserPreview">(
+    (args) => (args.length === 1 || args.length === 2) && typeof args[0] === "string" &&
+      (args[1] == null || (typeof args[1] === "number" && Number.isFinite(args[1]))),
+  );
   const validateOptionalSecondString = defineRemoteArgsValidator<"publishRunBranch">(
     (args) => (args.length === 1 || args.length === 2) && typeof args[0] === "string" &&
       (args[1] === undefined || typeof args[1] === "string"),
@@ -1651,7 +1656,7 @@ const bootstrap = async (): Promise<void> => {
   remoteOperations.register("runTerminalResize", async (input) => hostTerminal.resize(input), validateTerminalResize, "terminal:operate", true);
   remoteOperations.register("runTerminalKill", async (sessionId) => hostTerminal.kill(sessionId), validateSingleRemoteStringArg, "terminal:operate", true);
   remoteOperations.register("ensureRunBrowser", (input) => hostBrowser.ensure(input), validateRunBrowserEnsure, "browser:operate");
-  remoteOperations.register("getRunBrowserPreview", (runId) => hostBrowser.getPreview(runId), validateSingleRemoteStringArg, "browser:operate");
+  remoteOperations.register("getRunBrowserPreview", (runId, knownCapturedAt) => hostBrowser.getPreview(runId, knownCapturedAt ?? undefined), validateBrowserPreviewArgs, "browser:operate");
   remoteOperations.register("navigateRunBrowser", (input) => hostBrowser.navigate(input), validateRunBrowserNavigate, "browser:operate");
   remoteOperations.register("runBrowserAction", (input) => hostBrowser.action(input), validateRunBrowserAction, "browser:operate");
   remoteOperations.register("setRunBrowserViewport", async (input) => hostBrowser.setViewport(input), validateRunBrowserViewport, "browser:operate");
@@ -2268,7 +2273,7 @@ const bootstrap = async (): Promise<void> => {
   ipcMain.handle(IPC_CHANNELS.openExternalUrl, (_, url: string) =>
     typeof url === "string" && deepLinks.handleUrl(url) ? { ok: true } : desktopPlatform.openExternalUrl(url));
   ipcMain.handle(IPC_CHANNELS.ensureRunBrowser, (_, input) => hostBrowser.ensure(input));
-  ipcMain.handle(IPC_CHANNELS.getRunBrowserPreview, (_, runId: string) => hostBrowser.getPreview(runId));
+  ipcMain.handle(IPC_CHANNELS.getRunBrowserPreview, (_, runId: string, knownCapturedAt?: number) => hostBrowser.getPreview(runId, typeof knownCapturedAt === "number" ? knownCapturedAt : undefined));
   ipcMain.handle(IPC_CHANNELS.navigateRunBrowser, (_, input) => hostBrowser.navigate(input));
   ipcMain.handle(IPC_CHANNELS.runBrowserAction, (_, input) => hostBrowser.action(input));
   ipcMain.handle(IPC_CHANNELS.setRunBrowserViewport, (_, input) => hostBrowser.setViewport(input));
