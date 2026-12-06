@@ -84,7 +84,7 @@ import { createMainProcessErrorHandlers } from "./main-process-errors";
 import { loadRemoteAuthKey } from "./remote-auth-key";
 import { ElectronSecretStore } from "./secret-store";
 import { registerRunTerminalIpc } from "./run-terminal-ipc";
-import { reconcileStartupState } from "./startup-reconciliation";
+import { reconcileCriticalStartupState, reconcileDeferredStartupState } from "./startup-reconciliation";
 import type { DesktopPlatformServices } from "./desktop-platform-services";
 import { ElectronDesktopPlatformServices, isSafeExternalUrl } from "./electron-desktop-platform";
 import { isAppNavigationUrl, routeLeavingNavigation } from "./main-window-navigation";
@@ -570,7 +570,22 @@ const bootstrap = async (): Promise<void> => {
       mainWindow.webContents.send(IPC_CHANNELS.runBrowserEvent, event);
     }
   });
-  const startupReconciliation = reconcileStartupState(controller, logError)
+  // Settles shortly after the first snapshot is served, so the renderer can draw it before optional
+  // startup work (orchestration/loop reconciliation, Tailscale CLI, pull request checks) competes for CPU.
+  let markFirstSnapshotServed: () => void = () => undefined;
+  const afterFirstContent = headless ? Promise.resolve() : new Promise<void>((resolve) => {
+    const fallback = setTimeout(resolve, FIRST_CONTENT_FALLBACK_MS);
+    markFirstSnapshotServed = () => {
+      markFirstSnapshotServed = () => undefined;
+      clearTimeout(fallback);
+      setTimeout(resolve, FIRST_CONTENT_SETTLE_MS);
+    };
+  });
+  // Only critical orphan-status reconciliation blocks the first snapshot; heavier orchestration,
+  // WAL checkpoint, backfill, council, and loop recovery run after first content is served.
+  const criticalStartupReconciliation = reconcileCriticalStartupState(controller, logError);
+  void Promise.all([criticalStartupReconciliation, afterFirstContent])
+    .then(([runsReconciled]) => reconcileDeferredStartupState(controller, logError, runsReconciled))
     .finally(() => {
       controller.startAutomationScheduler();
       if (currentLaunch.kind === "serve") {
@@ -642,25 +657,14 @@ const bootstrap = async (): Promise<void> => {
     }
     logError("Remote operation failed.", { method, requestId, error });
   }, db);
-  // Settles shortly after the first snapshot is served, so the renderer can draw it before optional
-  // startup work (Tailscale CLI, pull request checks) competes for the CPU. Without a window, at once.
-  let markFirstSnapshotServed: () => void = () => undefined;
-  const afterFirstContent = headless ? Promise.resolve() : new Promise<void>((resolve) => {
-    const fallback = setTimeout(resolve, FIRST_CONTENT_FALLBACK_MS);
-    markFirstSnapshotServed = () => {
-      markFirstSnapshotServed = () => undefined;
-      clearTimeout(fallback);
-      setTimeout(resolve, FIRST_CONTENT_SETTLE_MS);
-    };
-  });
   remoteOperations.register("getSnapshot", async () => {
-    await startupReconciliation;
+    await criticalStartupReconciliation;
     const snapshot = await controller.getSnapshot();
     markFirstSnapshotServed();
     return snapshot;
   }, validateNoRemoteArgs);
   remoteOperations.register("refreshSnapshot", async () => {
-    await startupReconciliation;
+    await criticalStartupReconciliation;
     const snapshot = await controller.refreshSnapshot();
     markFirstSnapshotServed();
     return snapshot;
