@@ -2879,12 +2879,37 @@ const unquoteGitPath = (quoted: string): string => {
   return new TextDecoder().decode(new Uint8Array(bytes));
 };
 
-/** The new path a `diff --git` header names. */
-const diffHeaderPath = (header: string): string => {
+// The lines before a file's first hunk that name its new path: a rename or copy target, or `+++`.
+const NEW_PATH_LINE = /^(?:(?:rename|copy) to |\+\+\+ (?="?b\/))(.*)$/m;
+
+/** A path from a rename, copy or `+++` line, without its `b/` prefix. */
+const readGitPathField = (field: string, prefix: string): string => {
+  // Git ends a plain name that has a space with a tab; such a name never has a tab itself.
+  const path = field.startsWith("\"") && field.endsWith("\"") ? unquoteGitPath(field.slice(1, -1)) : field.split("\t")[0] ?? "";
+  return path.startsWith(prefix) ? path.slice(prefix.length) : path;
+};
+
+/** The new path of a file, from the start of its section of a patch. */
+const diffFilePath = (section: string): string => {
+  const lineEnd = section.indexOf("\n");
+  const header = lineEnd === -1 ? section : section.slice(0, lineEnd);
   const quoted = QUOTED_NEW_PATH.exec(header);
   if (quoted) return unquoteGitPath(quoted[1] ?? "");
+  // Git leaves a path with spaces unquoted, so "a/docs b/x b/docs b/x" splits only in the middle.
+  const names = header.slice("diff --git ".length);
+  const half = (names.length - 1) / 2;
+  if (Number.isInteger(half) && names.startsWith("a/") && names.slice(half, half + 3) === " b/" && names.slice(2, half) === names.slice(half + 3)) {
+    return names.slice(half + 3);
+  }
+  // A rename has two different names; its rename line or `+++` line names the new one.
+  const hunk = section.indexOf("\n@@");
+  const named = NEW_PATH_LINE.exec(hunk === -1 ? section : section.slice(0, hunk));
+  if (named) return readGitPathField(named[1] ?? "", named[0].startsWith("+++") ? "b/" : "");
   return UNQUOTED_NEW_PATH.exec(header)?.[1] ?? "";
 };
+
+/** The longest start of a file section that names its path. */
+const FILE_SECTION_HEAD_CHARS = 8192;
 
 /**
  * Keeps the whole files of a patch that fit within the limit and lists the files left out. A lock
@@ -2902,7 +2927,10 @@ export const capRunDiffForDisplay = (result: RunWorktreeDiffResult, limit = RUN_
   return {
     ...result,
     diff: result.diff.slice(0, cut),
-    omittedFiles: headers.slice(kept).map((header) => diffHeaderPath(header[0])),
+    omittedFiles: headers.slice(kept).map((header, index) => {
+      const end = headers[kept + index + 1]?.index ?? result.diff.length;
+      return diffFilePath(result.diff.slice(header.index, Math.min(end, header.index + FILE_SECTION_HEAD_CHARS)));
+    }),
     omittedChars: result.diff.length - cut,
   };
 };

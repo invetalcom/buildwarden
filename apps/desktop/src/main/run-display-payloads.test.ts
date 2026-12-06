@@ -45,6 +45,14 @@ describe("diffs sent for display", () => {
       .toEqual(["notes\t\u{1F680}.md"]);
   });
 
+  it("names files whose plain paths contain ' b/', including renames", () => {
+    const spaced = `diff --git a/docs b/guide.md b/docs b/guide.md\n--- a/docs b/guide.md\t\n+++ b/docs b/guide.md\t\n@@ -0,0 +1 @@\n${"+line\n".repeat(20)}`;
+    const renamed = "diff --git a/old b/x.md b/new b/x.md\nsimilarity index 90%\nrename from old b/x.md\nrename to new b/x.md\n";
+    const deleted = "diff --git a/gone b/y.md b/gone b/y.md\ndeleted file mode 100644\n--- a/gone b/y.md\t\n+++ /dev/null\n";
+    const result = capRunDiffForDisplay({ diff: filePatch("a.ts", 1) + spaced + renamed + deleted, worktreeUnavailable: false }, 80);
+    expect(result.omittedFiles).toEqual(["docs b/guide.md", "new b/x.md", "gone b/y.md"]);
+  });
+
   it("lists every file when even the first one is too large", () => {
     const result = capRunDiffForDisplay({ diff: filePatch("big.json", 100) + filePatch("small.ts", 1), worktreeUnavailable: false }, 50);
     expect(result.diff).toBe("");
