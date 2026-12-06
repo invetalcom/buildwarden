@@ -364,15 +364,37 @@ const buildDisallowedShellOperatorsMessage = (command: string) => {
 type ShellScanState = { quote: "'" | '"' | null; escaped: boolean };
 type ShellScanResult = { state: ShellScanState; operator?: string };
 
-const scanShellCharacter = (state: ShellScanState, char: string, next: string | undefined): ShellScanResult => {
+const scanShellCharacter = (
+  state: ShellScanState,
+  char: string,
+  next: string | undefined,
+  platform: NodeJS.Platform,
+): ShellScanResult => {
+  if (char === "\n" || char === "\r") {
+    return { state, operator: char };
+  }
   if (state.escaped) {
     return { state: { ...state, escaped: false } };
   }
-  if (char === "\\") {
-    return { state: { ...state, escaped: true } };
+  const backslashEscapes = platform !== "win32";
+  if (state.quote === "'") {
+    // Neither POSIX shells nor PowerShell treat backslash as an escape inside single quotes.
+    return { state: { ...state, quote: char === "'" ? null : "'" } };
   }
-  if (state.quote) {
-    return { state: { ...state, quote: char === state.quote ? null : state.quote } };
+  if (state.quote === '"') {
+    if (backslashEscapes && char === "\\" && (next === '"' || next === "\\" || next === "$" || next === "`")) {
+      return { state: { ...state, escaped: true } };
+    }
+    if (char === "$" && next === "(") {
+      return { state, operator: "$(" };
+    }
+    if (char === "`") {
+      return { state, operator: char };
+    }
+    return { state: { ...state, quote: char === '"' ? null : '"' } };
+  }
+  if (backslashEscapes && char === "\\") {
+    return { state: { ...state, escaped: true } };
   }
   if (char === "'" || char === '"') {
     return { state: { ...state, quote: char } };
@@ -383,20 +405,29 @@ const scanShellCharacter = (state: ShellScanState, char: string, next: string | 
   if (char === "$" && next === "(") {
     return { state, operator: "$(" };
   }
-  if (["|", ";", ">", "<", "`"].includes(char)) {
+  if (["&", "|", ";", ">", "<", "`"].includes(char)) {
     return { state, operator: char };
   }
   return { state };
 };
 
-const findDisallowedShellOperator = (command: string): { operator: string; index: number } | null => {
+export const findDisallowedShellOperator = (
+  command: string,
+  platform: NodeJS.Platform = process.platform,
+): { operator: string; index: number } | null => {
   let state: ShellScanState = { quote: null, escaped: false };
   for (let index = 0; index < command.length; index += 1) {
-    const result = scanShellCharacter(state, command[index], command[index + 1]);
+    const result = scanShellCharacter(state, command[index]!, command[index + 1], platform);
     if (result.operator) {
       return { operator: result.operator, index };
     }
     state = result.state;
+  }
+  if (state.quote) {
+    return { operator: state.quote, index: command.length - 1 };
+  }
+  if (state.escaped) {
+    return { operator: "\\", index: command.length - 1 };
   }
   return null;
 };

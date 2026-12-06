@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { afterEach, describe, expect, it } from "vitest";
 import { buildInitialRepoContext } from "./initial-repo-context";
-import { createRunToolContext } from "./run-tools";
+import { authorizeShellCommand, createRunToolContext, findDisallowedShellOperator } from "./run-tools";
 import { GitService } from "@buildwarden/git-service";
 import { compileShellAllowlistRegExes } from "./shell-allowlist";
 
@@ -786,6 +786,36 @@ describe("run tool context", () => {
       expect(result.ok).toBe(false);
       expect(result.content).toContain("Shell command contains disallowed operators.");
     }
+  });
+
+  it("blocks shell scanner bypasses including newlines, single &, quoted substitutions, and quote escapes", async () => {
+    const universalBypasses = [
+      "cat README.md\nwhoami",
+      "cat README.md\r\nwhoami",
+      "cat README.md & whoami",
+      'cat "$(whoami)"',
+      'cat "`whoami`"',
+      "cat 'foo\\' ; id",
+      'cat "unclosed',
+    ];
+
+    for (const command of universalBypasses) {
+      expect(findDisallowedShellOperator(command, "linux"), `linux: ${command}`).not.toBeNull();
+      expect(findDisallowedShellOperator(command, "win32"), `win32: ${command}`).not.toBeNull();
+      await expect(authorizeShellCommand(command, {})).rejects.toThrow("Shell command contains disallowed operators.");
+    }
+
+    // PowerShell treats backslash as literal inside and outside double quotes.
+    expect(findDisallowedShellOperator('cat "foo\\" ; calc', "win32")).not.toBeNull();
+    expect(findDisallowedShellOperator("cat foo\\; calc", "win32")).not.toBeNull();
+    // PowerShell backtick escape inside double quotes is also blocked.
+    expect(findDisallowedShellOperator('cat "`" ; calc"', "win32")).not.toBeNull();
+    // On POSIX, escaped double-quote leaving a dangling quote is also rejected.
+    expect(findDisallowedShellOperator('cat "foo\\" ; id', "linux")).not.toBeNull();
+    // Legitimate quoted strings and escaped sequences stay allowed.
+    expect(findDisallowedShellOperator('echo "TODO|FIXME"', "win32")).toBeNull();
+    expect(findDisallowedShellOperator('echo "TODO\\|FIXME"', "linux")).toBeNull();
+    expect(findDisallowedShellOperator(".\\mvnw.cmd test", "win32")).toBeNull();
   });
 
   it("bypasses shell allowlist, approval, and composition checks when YOLO mode is enabled", async () => {
