@@ -93,4 +93,4 @@
 .response-markdown [tabindex="-1"]:focus { outline: none; }
 .response-anchor-flash { border-radius: 4px; animation: response-anchor-flash 1.6s ease-out; }
 @keyframes response-anchor-flash { 0%, 30% { background-color: color-mix(in srgb, var(--ec-accent) 22%, transparent); } 100% { background-color: transparent; } }
-.chat-working-indicator { position: sticky; bottom: 0; z-index: 10; flex-shrink: 0; align-self: stretch; }
+.chat-working-indicator { flex-shrink: 0; align-self: stretch; }
