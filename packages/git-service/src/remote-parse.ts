@@ -5,6 +5,9 @@ export interface ParsedGitRemote {
 
 const stripGitSuffixAndTrailingSlashes = (value: string): string => {
   let normalized = value;
+  while (normalized.endsWith("/")) {
+    normalized = normalized.slice(0, -1);
+  }
   if (normalized.toLowerCase().endsWith(".git")) {
     normalized = normalized.slice(0, -4);
   }
@@ -17,24 +20,31 @@ const stripGitSuffixAndTrailingSlashes = (value: string): string => {
 const normalizeGithubRemoteUrl = (remoteUrl: string): string | null => {
   const trimmed = remoteUrl.trim();
 
-  if (trimmed.startsWith("https://github.com/")) {
-    return trimmed.replace(/\.git$/i, "");
+  if (/^https?:\/\/github\.com\//i.test(trimmed)) {
+    try {
+      const parsed = new URL(trimmed);
+      const path = stripGitSuffixAndTrailingSlashes(parsed.pathname);
+      return path && path !== "/" ? `https://github.com${path}` : null;
+    } catch {
+      return null;
+    }
   }
 
   if (/^ssh:\/\//i.test(trimmed)) {
     try {
       const parsed = new URL(trimmed);
-      if (parsed.hostname === "github.com") {
-        return `https://github.com${stripGitSuffixAndTrailingSlashes(parsed.pathname)}`;
+      if (parsed.hostname.toLowerCase() === "github.com") {
+        const path = stripGitSuffixAndTrailingSlashes(parsed.pathname);
+        return path && path !== "/" ? `https://github.com${path}` : null;
       }
     } catch {
       return null;
     }
   }
 
-  const sshMatch = /^git@github\.com:(.+?)(?:\.git)?$/i.exec(trimmed);
+  const sshMatch = /^git@github\.com:(.+?)(?:\.git)?\/?$/i.exec(trimmed);
   if (sshMatch?.[1]) {
-    return `https://github.com/${sshMatch[1]}`;
+    return `https://github.com/${stripGitSuffixAndTrailingSlashes(sshMatch[1])}`;
   }
 
   return null;
@@ -64,22 +74,25 @@ export function parseGitRemoteToWebBase(remoteUrl: string): ParsedGitRemote | nu
         return null;
       }
 
+      const isSsh = parsed.protocol.toLowerCase() === "ssh:";
+      const scheme = isSsh ? "https:" : parsed.protocol.toLowerCase();
+      const authority = isSsh ? parsed.hostname : parsed.host;
       return {
         provider: "gitlab",
-        webBaseUrl: `${parsed.protocol}//${parsed.host}${path}`,
+        webBaseUrl: `${scheme}//${authority}${path}`,
       };
     } catch {
       return null;
     }
   }
 
-  const sshMatch = /^(?:[^@]+@)?([^:]+):(.+?)(?:\.git)?$/.exec(trimmed);
+  const sshMatch = /^(?:[^@]+@)?([^:]+):(.+?)(?:\.git)?\/?$/.exec(trimmed);
   if (!sshMatch?.[1] || !sshMatch[2]) {
     return null;
   }
 
   return {
     provider: "gitlab",
-    webBaseUrl: `https://${sshMatch[1]}/${sshMatch[2]}`,
+    webBaseUrl: `https://${sshMatch[1]}/${stripGitSuffixAndTrailingSlashes(sshMatch[2])}`,
   };
 }
