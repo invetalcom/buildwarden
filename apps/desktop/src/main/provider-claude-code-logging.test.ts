@@ -56,9 +56,9 @@ describe("Claude dev logging", () => {
     await setup(true).run();
     await setup(false).run();
     expect(sdk.query.mock.calls.map(([request]) => request.options.permissionMode)).toEqual(["default", "plan"]);
-    // An allow rule in the user's Claude settings must not let a chat edit files.
+    // An allow rule in the user's Claude settings must not let a chat edit files or enter plan mode.
     expect(sdk.query.mock.calls.map(([request]) => request.options.disallowedTools)).toEqual([
-      ["Edit", "Write", "MultiEdit", "NotebookEdit"], undefined,
+      ["Edit", "Write", "MultiEdit", "NotebookEdit", "EnterPlanMode"], undefined,
     ]);
   });
 

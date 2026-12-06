@@ -2540,11 +2540,12 @@ const buildClaudeTurnSdkOptions = (
   const { binaryPath, launchArgs, autoCompactWindow } = resolveClaudeCodeConfig(options.config);
   // Plan mode makes Claude ask to leave it before any change, which a chat cannot approve. A chat
   // still cannot edit files. In default mode an allow rule from the user's Claude settings would
-  // approve an edit before canUseTool sees it, so the edit tools are removed outright.
+  // approve an edit before canUseTool sees it, so the edit tools are removed outright. So is
+  // EnterPlanMode: a chat that entered plan mode could never leave it.
   let permissionMode: ClaudeAgentOptions["permissionMode"] = options.isChat ? "default" : "plan";
   if (options.inputMode === "code") permissionMode = "acceptEdits";
   if (options.yoloMode === true) permissionMode = "bypassPermissions";
-  const disallowedTools = permissionMode === "default" ? [...CLAUDE_FILE_CHANGE_TOOLS] : undefined;
+  const disallowedTools = permissionMode === "default" ? [...CLAUDE_FILE_CHANGE_TOOLS, "EnterPlanMode"] : undefined;
   const effort = resolveClaudeCodeEffort(options.providerOptions);
   const settings = resolveClaudeCodeSettings(options.providerOptions, autoCompactWindow);
   const systemPromptAppend = buildClaudeSystemPromptAppend(options);
