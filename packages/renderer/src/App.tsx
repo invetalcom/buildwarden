@@ -1052,7 +1052,9 @@ export const App = () => {
       const previous = runDetailsByIdRef.current[runId];
       replaceRunDetailForRun(runId, {
         ...fast,
+        // The host never sends which files a capped patch left out; they belong to the kept patch.
         diff: previous?.diff ?? "",
+        diffOmittedFiles: previous?.diffOmittedFiles,
         diffRevision: previous?.diff ? null : undefined,
         diffLoaded: false,
         diffPending: false,
@@ -1237,8 +1239,10 @@ export const App = () => {
         ...fast,
         steps: historyWasExpanded && previous ? mergeOrderedRecords(fast.steps, previous.steps) : fast.steps,
         historyPage: historyWasExpanded && previous ? previous.historyPage : fast.historyPage,
-        // Retain the visible patch while its replacement loads, including expansion state.
+        // Retain the visible patch while its replacement loads, including expansion state and the
+        // files it left out, which only the client knows.
         diff: previous?.diff ?? "",
+        diffOmittedFiles: previous?.diffOmittedFiles,
         diffRevision: options?.refreshDiff ? null : previous?.diffRevision,
         diffLoaded: options?.refreshDiff ? false : (previous?.diffLoaded ?? false),
         diffLoadError: previous?.diffLoadError,
