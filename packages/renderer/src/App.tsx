@@ -782,8 +782,11 @@ export const App = () => {
     };
   }, [buildwarden, loopAvailabilityProjectsKey, refreshProjectLoopAvailability, snapshotProjectsRef]);
 
+  const previousProjectPageTabRef = useRef<ProjectPageTab>(projectPageTab);
   useEffect(() => {
-    if (!buildwarden || (projectPageTab !== "loops" && projectPageTab !== "reviews")) {
+    const previousTab = previousProjectPageTabRef.current;
+    previousProjectPageTabRef.current = projectPageTab;
+    if (!buildwarden || (projectPageTab !== "loops" && projectPageTab !== "reviews" && previousTab !== "settings")) {
       return;
     }
     const activeProject =
@@ -5188,6 +5191,7 @@ export const App = () => {
               onOpenLoopRun={(runId) => void handleRunSelect(project.project.id, runId)}
               onLoopsChanged={loadSnapshot}
               onBranchesChanged={loadProjectBranches}
+              onForgeTokenChanged={() => void refreshProjectLoopAvailability(project.project.id)}
               onDeleteProject={() => void deleteProject(project.project.id)}
               onOpenProjectSettings={projectPageOnOpenProjectSettings}
               reviewRequestTarget={reviewRequestTarget?.projectId === project.project.id ? reviewRequestTarget : null}
