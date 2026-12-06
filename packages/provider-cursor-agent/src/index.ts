@@ -1856,9 +1856,11 @@ const selectPermissionOption = (params: unknown, kinds: readonly string[]): stri
     if (!isRecord(option)) {
       continue;
     }
+    // The declared kind decides; the id is only a hint when an option has no kind, since ACP lets
+    // an option of kind `allow_always` carry the id `allow_once`.
     const kind = normalizeToken(asString(option.kind));
     const optionId = asString(option.optionId)?.trim();
-    if (optionId && (normalizedKinds.has(kind) || normalizedKinds.has(normalizeToken(optionId)))) {
+    if (optionId && normalizedKinds.has(kind || normalizeToken(optionId))) {
       return optionId;
     }
   }

@@ -188,6 +188,11 @@ describe("CursorAgentProviderAdapter", () => {
     expect(selectCursorPermissionOptions({ options: [option("once", "allow_once")] })).toEqual({ allowOnce: "once", allowAlways: "once", reject: undefined });
     // A request that offers only a rejection gets that rejection for every decision.
     expect(selectCursorPermissionOptions({ options: [option("no", "reject_once")] })).toEqual({ allowOnce: "no", allowAlways: "no", reject: "no" });
+    // The declared kind decides, whatever the id says; an option without a kind is read by its id.
+    expect(selectCursorPermissionOptions({ options: [option("allow_once", "allow_always"), option("reject_once", "allow_once")] }))
+      .toEqual({ allowOnce: "reject_once", allowAlways: "allow_once", reject: undefined });
+    expect(selectCursorPermissionOptions({ options: [{ optionId: "allow-once", name: "Allow" }] }))
+      .toEqual({ allowOnce: "allow-once", allowAlways: "allow-once", reject: undefined });
     // Nothing offered: no option id at all, so the answer is `cancelled`.
     expect(selectCursorPermissionOptions({})).toEqual({ allowOnce: undefined, allowAlways: undefined, reject: undefined });
   });
