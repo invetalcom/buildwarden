@@ -499,8 +499,10 @@ export const createRemoteBuildWardenClient = (options: RemoteBuildWardenClientOp
   const fetchSnapshot = async (method: "getSnapshot" | "refreshSnapshot"): Promise<AppSnapshot> => {
     if (method === "refreshSnapshot" && conditionalRefresh) {
       try {
-        const update = await invoke("refreshSnapshotIfChanged", [knownSnapshot?.revision ?? null]);
-        const snapshot = update.snapshot ? expandRemoteSnapshot(update.snapshot) : knownSnapshot?.snapshot;
+        // Refreshes can overlap; "unchanged" refers to the snapshot of the revision this one sent.
+        const sent = knownSnapshot;
+        const update = await invoke("refreshSnapshotIfChanged", [sent?.revision ?? null]);
+        const snapshot = update.snapshot ? expandRemoteSnapshot(update.snapshot) : sent?.snapshot;
         if (snapshot) {
           knownSnapshot = { revision: update.revision, snapshot };
           return snapshot;

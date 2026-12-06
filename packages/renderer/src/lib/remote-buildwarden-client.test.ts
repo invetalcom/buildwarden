@@ -240,6 +240,31 @@ describe("remote BuildWarden client", () => {
     });
   });
 
+  it("answers an unchanged refresh with the snapshot of the revision it sent, also when refreshes overlap", async () => {
+    const answers: Array<(body: unknown) => void> = [];
+    const sent: unknown[] = [];
+    const fetcher = vi.fn((_url: string | URL | Request, init?: RequestInit) => {
+      sent.push((JSON.parse(String(init?.body)) as { args: unknown[] }).args[0]);
+      return new Promise<Response>((resolve) => { answers.push((body) => resolve(rpcResponse(body))); });
+    });
+    const named = (id: string) => ({ ...snapshot, projects: [{ project: { id }, runs: [], forLaterRuns: [], orchestratedRuns: [], tasks: [], insights: [], labThreads: [], loops: [] }] });
+    const client = createRemoteBuildWardenClient({ fetch: fetcher as typeof fetch });
+    const older = client.refreshSnapshot();
+    await vi.waitFor(() => expect(answers).toHaveLength(1));
+    const newer = client.refreshSnapshot();
+    await vi.waitFor(() => expect(answers).toHaveLength(2));
+    answers[1]!({ revision: "r2", snapshot: named("new") });
+    await newer;
+    const unchanged = client.refreshSnapshot();
+    await vi.waitFor(() => expect(answers).toHaveLength(3));
+    expect(sent[2]).toBe("r2");
+    // The older request answers last of the two that sent no revision.
+    answers[0]!({ revision: "r1", snapshot: named("old") });
+    await older;
+    answers[2]!({ revision: "r2", snapshot: null });
+    expect((await unchanged).projects[0]?.project.id).toBe("new");
+  });
+
   it("skips the snapshot body while it is unchanged and falls back on older hosts", async () => {
     const project = { project: { id: "p" }, runs: [
       { id: "live", status: "running" }, { id: "done", status: "completed" }, { id: "coordinator", status: "completed", orchestrationStatus: "waiting" },
