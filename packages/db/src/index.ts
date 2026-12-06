@@ -1050,7 +1050,7 @@ export class BuildWardenDatabase {
         automations: this.listProjectAutomationItems(project.id, allRuns),
         insights: this.listProjectInsightSummaries(project.id),
         labThreads: this.listProjectLabThreadSummaries(project.id, allRuns),
-        loops: this.listProjectLoopListItems(project.id),
+        loops: this.listProjectLoopListItems(project.id, allRuns),
       } satisfies ProjectSnapshot;
     });
 
@@ -1875,16 +1875,48 @@ export class BuildWardenDatabase {
   }
 
   listProjectAutomationItems(projectId: string, projectRuns: RunListItem[]): ProjectAutomationListItem[] {
-    const runs = projectRuns.filter((run) => run.kind === "automation" && run.automationId);
-    return this.all<StoredProjectAutomationSummary>(
+    const automations = this.all<StoredProjectAutomationSummary>(
       `${PROJECT_AUTOMATION_SUMMARY_SELECT} where project_id = ? order by name collate nocase asc`,
       [projectId],
-    ).map((stored) => {
+    );
+    if (automations.length === 0) {
+      return [];
+    }
+
+    const runsByAutomationId = new Map<string, RunListItem[]>();
+    for (const run of projectRuns) {
+      if (run.kind !== "automation" || !run.automationId) continue;
+      const bucket = runsByAutomationId.get(run.automationId);
+      if (bucket) bucket.push(run);
+      else runsByAutomationId.set(run.automationId, [run]);
+    }
+
+    const workflowRunsByAutomationId = new Map<string, AutomationWorkflowRun[]>();
+    const workflowRows = this.all<{ automationId: string; recordJson: string }>(
+      `select automation_id as automationId, record_json as recordJson
+       from (
+         select automation_id, record_json, created_at, id,
+                row_number() over (partition by automation_id order by created_at desc, id desc) as rn
+         from automation_workflow_runs
+         where project_id = ?
+       )
+       where rn <= ?
+       order by created_at desc, id desc`,
+      [projectId, AUTOMATION_WORKFLOW_RUNS_IN_LIST],
+    );
+    for (const row of workflowRows) {
+      const parsed = JSON.parse(row.recordJson) as AutomationWorkflowRun;
+      const bucket = workflowRunsByAutomationId.get(row.automationId);
+      if (bucket) bucket.push(parsed);
+      else workflowRunsByAutomationId.set(row.automationId, [parsed]);
+    }
+
+    return automations.map((stored) => {
       const automation = this.hydrateProjectAutomationOptions(stored);
       return {
         automation,
-        runs: runs.filter((run) => run.automationId === automation.id),
-        workflowRuns: this.listAutomationWorkflowRuns({ automationId: automation.id, limit: AUTOMATION_WORKFLOW_RUNS_IN_LIST }),
+        runs: runsByAutomationId.get(automation.id) ?? [],
+        workflowRuns: workflowRunsByAutomationId.get(automation.id) ?? [],
       };
     });
   }
@@ -2795,7 +2827,7 @@ export class BuildWardenDatabase {
     return this.getProjectLoopUiReview(reviewId);
   }
 
-  listProjectLoopListItems(projectId: string): ProjectLoopListItem[] {
+  listProjectLoopListItems(projectId: string, preloadedRuns?: readonly RunListItem[]): ProjectLoopListItem[] {
     const loops = this.all<ProjectLoopListItem["loop"]>(
       `select id, project_id as projectId, name, status, base_branch as baseBranch,
        created_at as createdAt, updated_at as updatedAt from project_loops where project_id = ? order by created_at desc`,
@@ -2834,10 +2866,18 @@ export class BuildWardenDatabase {
       for (const row of reviewCounts) pendingReviewsByLoopId.set(row.loopId, Number(row.count));
     }
 
-    const runsById = new Map(
-      this.listRunsByIds(allIterations.flatMap((iteration) => (iteration.runId ? [iteration.runId] : [])), true)
-        .map((run) => [run.id, run] as const),
+    const runsById = new Map<string, RunListItem>();
+    for (const run of preloadedRuns ?? []) {
+      runsById.set(run.id, run);
+    }
+    const missingRunIds = allIterations.flatMap((iteration) =>
+      iteration.runId && !runsById.has(iteration.runId) ? [iteration.runId] : [],
     );
+    if (missingRunIds.length > 0) {
+      for (const run of this.listRunsByIds(missingRunIds, true)) {
+        runsById.set(run.id, run);
+      }
+    }
     return loops.map((loop) => {
       const iterations = iterationsByLoopId.get(loop.id) ?? [];
       const runs = iterations.flatMap((iteration) => {
