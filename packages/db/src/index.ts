@@ -1908,32 +1908,15 @@ export class BuildWardenDatabase {
       else runsByAutomationId.set(run.automationId, [run]);
     }
 
-    const workflowRunsByAutomationId = new Map<string, AutomationWorkflowRun[]>();
-    const workflowRows = this.all<{ automationId: string; recordJson: string }>(
-      `select automation_id as automationId, record_json as recordJson
-       from (
-         select automation_id, record_json, created_at, id,
-                row_number() over (partition by automation_id order by created_at desc, id desc) as rn
-         from automation_workflow_runs
-         where project_id = ?
-       )
-       where rn <= ?
-       order by created_at desc, id desc`,
-      [projectId, AUTOMATION_WORKFLOW_RUNS_IN_LIST],
-    );
-    for (const row of workflowRows) {
-      const parsed = JSON.parse(row.recordJson) as AutomationWorkflowRun;
-      const bucket = workflowRunsByAutomationId.get(row.automationId);
-      if (bucket) bucket.push(parsed);
-      else workflowRunsByAutomationId.set(row.automationId, [parsed]);
-    }
-
     return automations.map((stored) => {
       const automation = this.hydrateProjectAutomationOptions(stored);
       return {
         automation,
         runs: runsByAutomationId.get(automation.id) ?? [],
-        workflowRuns: workflowRunsByAutomationId.get(automation.id) ?? [],
+        workflowRuns: this.listAutomationWorkflowRuns({
+          automationId: automation.id,
+          limit: AUTOMATION_WORKFLOW_RUNS_IN_LIST,
+        }),
       };
     });
   }

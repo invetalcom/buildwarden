@@ -348,6 +348,7 @@ export const CORE_SCHEMA_SQL = `
         record_json text not null
       );
       create index if not exists idx_automation_workflow_runs_automation on automation_workflow_runs(automation_id, created_at);
+      create index if not exists idx_automation_workflow_runs_automation_desc on automation_workflow_runs(automation_id, created_at desc, id desc);
       create index if not exists idx_automation_workflow_runs_status on automation_workflow_runs(status);
 
       create table if not exists project_insights (
