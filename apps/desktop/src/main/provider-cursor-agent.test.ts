@@ -178,8 +178,11 @@ describe("CursorAgentProviderAdapter", () => {
     const option = (optionId: string, kind: string) => ({ optionId, name: optionId, kind });
     expect(selectCursorPermissionOptions({ options: [option("once", "allow_once"), option("always", "allow_always"), option("no", "reject_once")] }))
       .toEqual({ allowOnce: "once", allowAlways: "always", reject: "no" });
+    // A one-time approval never becomes a lasting one: without allow_once it is rejected.
     expect(selectCursorPermissionOptions({ options: [option("always", "allow_always"), option("no", "reject_once")] }))
-      .toEqual({ allowOnce: "always", allowAlways: "always", reject: "no" });
+      .toEqual({ allowOnce: "no", allowAlways: "always", reject: "no" });
+    expect(selectCursorPermissionOptions({ options: [option("always", "allow_always")] }))
+      .toEqual({ allowOnce: undefined, allowAlways: "always", reject: undefined });
     expect(selectCursorPermissionOptions({ options: [option("once", "allow_once")] })).toEqual({ allowOnce: "once", allowAlways: "once", reject: undefined });
     // A request that offers only a rejection gets that rejection for every decision.
     expect(selectCursorPermissionOptions({ options: [option("no", "reject_once")] })).toEqual({ allowOnce: "no", allowAlways: "no", reject: "no" });

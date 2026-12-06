@@ -1876,14 +1876,15 @@ const selectRejectOption = (params: unknown): string | undefined =>
 
 /**
  * The option that answers each decision on a permission request. ACP accepts only an offered
- * option: an allow falls back to the other allow option the request offers, then to its rejection.
- * Undefined means the request offers no fitting option, and the answer is `cancelled`.
+ * option. A one-time allow never takes `allow_always`, which Cursor remembers for later calls, so
+ * without `allow_once` it is a rejection. A lasting allow may settle for `allow_once`. Undefined
+ * means the request offers no fitting option, and the answer is `cancelled`.
  */
 export const selectCursorPermissionOptions = (params: unknown): { allowOnce?: string; allowAlways?: string; reject?: string } => {
   const once = selectAllowOnceOption(params);
   const always = selectAllowAlwaysOption(params);
   const reject = selectRejectOption(params);
-  return { allowOnce: once ?? always ?? reject, allowAlways: always ?? once ?? reject, reject };
+  return { allowOnce: once ?? reject, allowAlways: always ?? once ?? reject, reject };
 };
 
 const permissionResponse = (optionId: string | undefined): Record<string, unknown> => {
