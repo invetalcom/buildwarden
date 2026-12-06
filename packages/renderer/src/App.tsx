@@ -3075,12 +3075,19 @@ export const App = () => {
         return;
       }
 
-      await enqueueNavigationEffects(async () => {
-        await buildwarden.activateRun(runId);
-        await loadSnapshot();
-      });
-      // Outside the queue: the diff summary can be slow and must not hold back later navigation.
-      await loadRunDetailForRun(runId);
+      // Load detail independently of activateRun so an activation/checkout error never leaves the pane stuck loading,
+      // and keep the diff summary outside the navigation queue so it cannot hold back later navigation.
+      const results = await Promise.allSettled([
+        enqueueNavigationEffects(async () => {
+          await buildwarden.activateRun(runId);
+          await loadSnapshot();
+        }),
+        loadRunDetailForRun(runId),
+      ]);
+      const rejected = results.find((result): result is PromiseRejectedResult => result.status === "rejected");
+      if (rejected) {
+        throw rejected.reason;
+      }
     },
     [buildwarden, enqueueNavigationEffects, getCachedRunDetail, loadRunDetailForRun, loadSnapshot, runDetailsByIdRef, selectedRunIdRef, snapshot.projects],
   );
