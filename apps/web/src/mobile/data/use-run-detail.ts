@@ -123,6 +123,8 @@ export const useRunDetail = (client: BuildWardenClient, runId: string | null): R
       setDetail((detail) => detail?.run.id === runId && detail.historyPage?.beforeCursor === request.beforeCursor
         ? { ...detail, steps: mergeOrderedRecords(result.steps, detail.steps), historyPage: result.page }
         : detail);
+    } catch (err) {
+      if (current()) setError(err instanceof Error ? err.message : String(err));
     } finally {
       if (current()) setHistoryLoading(false);
     }

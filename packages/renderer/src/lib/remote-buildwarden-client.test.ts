@@ -50,6 +50,28 @@ describe("remote BuildWarden client", () => {
     expect(listRemoteMutationMethodsMissingScopePolicy()).toEqual([]);
   });
 
+  it("allows history pagination, run user-input search, and admin-scoped ACP registry listing", async () => {
+    const called: string[] = [];
+    const fetcher = vi.fn<typeof fetch>(async (_url, init) => {
+      const { method } = JSON.parse(String(init?.body)) as { method: string };
+      called.push(method);
+      if (method === "searchRunUserInput") return rpcResponse(["run-1"]);
+      if (method === "listAcpRegistryAgents") return rpcResponse([]);
+      return rpcResponse({ steps: [], page: { hasMore: false, beforeCursor: null, snapshotRevision: "1" }, stale: false });
+    });
+
+    const readClient = createRemoteBuildWardenClient({ fetch: fetcher, scopes: ["state:read"] });
+    await readClient.getEarlierRunHistory("run-1", { beforeCursor: "c1", snapshotRevision: "1" });
+    await readClient.getEarlierChatHistory("chat-1", { beforeCursor: "c1", snapshotRevision: "1" });
+    await expect(readClient.searchRunUserInput("hello")).resolves.toEqual(["run-1"]);
+    await expect(readClient.listAcpRegistryAgents()).rejects.toThrow("missing admin");
+    expect(called).toEqual(["getEarlierRunHistory", "getEarlierChatHistory", "searchRunUserInput"]);
+
+    const adminClient = createRemoteBuildWardenClient({ fetch: fetcher, scopes: ["state:read", "admin"] });
+    await expect(adminClient.listAcpRegistryAgents()).resolves.toEqual([]);
+    expect(called.at(-1)).toBe("listAcpRegistryAgents");
+  });
+
   it("gets saved items and chat matches from a host that is too old to list and search them itself", async () => {
     const savedRun = { id: "saved-run", originalRunId: "run", projectName: "Kanban", prompt: "Redesign", title: null, bookmarkedAt: "2026-10-28T10:00:00Z",
       steps: [{ title: "Summary", eventType: "output", content: "Improved contrast" }] };

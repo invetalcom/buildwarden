@@ -54,11 +54,11 @@ export const REMOTE_READ_METHODS = new Set<RemoteApiMethod>([
   "getProjectLabThreadDetail", "getProjectInsights",
   "getAttentionInbox",
   "getRunRewindHistory", "getSnapshot", "refreshSnapshot", "refreshSnapshotIfChanged", "getNetworkProxySettings", "getUsageCostReport", "getProjectBranches", "getProjectCurrentBranch",
-  "getRunVerification", "getCouncilRounds", "queryProjectActivity", "checkProjectFolderGitStatus", "getRunDetail", "getOrchestrationDetail",
+  "getRunVerification", "getCouncilRounds", "queryProjectActivity", "checkProjectFolderGitStatus", "getRunDetail", "getEarlierRunHistory", "searchRunUserInput", "getOrchestrationDetail",
   "getOrchestrationTaskDetail", "getOrchestrationAdoptionPreview", "getRunDeletionImpact", "getModelDeletionImpact",
   "getRunWorktreeDiff", "getRunWorktreeDiffSummary", "getRunWorkspaceFile", "getProjectLoopUiReviewImage",
   "getProjectLoopDetail", "getProjectLoopAvailability", "getProjectTask", "getProjectAutomation", "getRunChat",
-  "getChatDetail", "getAttachmentBlob", "getVisualReplyFrame", "getStepContent", "listChatsWithSteps", "getBookmarksWithSteps", "getChatBookmarksWithSteps", "getRunPublishOptions",
+  "getChatDetail", "getEarlierChatHistory", "getAttachmentBlob", "getVisualReplyFrame", "getStepContent", "listChatsWithSteps", "getBookmarksWithSteps", "getChatBookmarksWithSteps", "getRunPublishOptions",
   "listChats", "searchChats", "listBookmarkEntries", "getBookmarkWithSteps", "searchBookmarks",
   "getProjectBranchOverview", "getProjectBranchDeleteImpact", "getProjectForgeAuthStatus",
   "getProjectForgePrMonitorSettings", "listProjectForgeRequests", "getProjectForgeRequestDetails",
@@ -108,7 +108,7 @@ export const REMOTE_MUTATION_METHODS = new Set<RemoteApiMethod>([
   "saveProjectForgePrMonitorSettings", "runTerminalList", "runTerminalStart", "runTerminalWrite", "runTerminalResize", "runTerminalKill",
   "checkProviderCliUpdates", "runProviderCliUpdate", "manageRunOwnedProcesses", "manageChatOwnedProcesses",
   "setRunForgeLink", "startPrWatch", "stopPrWatch", "resumePrWatch", "saveProjectPrWatchInstructions",
-  "listAcpAgentSessions", "importAcpAgentSession",
+  "listAcpRegistryAgents", "listAcpAgentSessions", "importAcpAgentSession",
 ]);
 
 export const REMOTE_MUTATION_SCOPES = new Map<RemoteApiMethod, readonly RemoteAccessScope[]>([
@@ -146,7 +146,7 @@ export const REMOTE_MUTATION_SCOPES = new Map<RemoteApiMethod, readonly RemoteAc
     "generateProjectInsight", "runProjectLab",
     "deleteProjectLabThread", "createProjectLoop", "cancelProjectLoop", "resumeProjectLoop", "deleteProjectLoop",
     "respondToProjectLoopUiReview", "checkProviderCliUpdates", "runProviderCliUpdate", "useSubscriptionReset",
-    "importSkill", "removeImportedSkill", "setSessionSkills",
+    "importSkill", "removeImportedSkill", "setSessionSkills", "listAcpRegistryAgents",
   ].map((method) => [method as RemoteApiMethod, ["admin"] as const] as const),
   ...["runTerminalList", "runTerminalStart", "runTerminalWrite", "runTerminalResize", "runTerminalKill"]
     .map((method) => [method as RemoteApiMethod, ["terminal:operate"] as const] as const),
