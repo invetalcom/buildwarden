@@ -59,7 +59,7 @@ it.each(recoveries)("does not finish a pending wake with a %s of the previous tu
       status: "stopped", cwd, runtimeMode: "code", resumeCursor: { sessionId: "session" },
     });
   } else {
-    db.setSetting(`runCheckpoint:${run.id}`, JSON.stringify({ round: 3, memo: "Resume the earlier task" }));
+    db.setRunCheckpointJson(run.id, JSON.stringify({ round: 3, memo: "Resume the earlier task" }));
   }
   const now = new Date().toISOString();
   db.appendRunStep(run.id, "log", "Follow-up command", "[PR watch] Fix the failing check.",

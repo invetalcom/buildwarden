@@ -39,8 +39,6 @@ import type { RunStartAttempt } from "./run-start-cancelled";
 import { buildPriorRunMessagesFromSteps, extractInitialRunAttachmentsFromSteps, isTurnStartMetadata, parseMetadataRecord } from "./run-step-content";
 import type { WorkerDoneResult } from "./worker-payloads";
 
-const runCheckpointSettingKey = (runId: string) => `runCheckpoint:${runId}`;
-
 /** Reads and writes what a turn needs to continue: checkpoints, restore points, native sessions and execution options. */
 export class TurnStateStore extends AppService {
   /**
@@ -262,24 +260,24 @@ export class TurnStateStore extends AppService {
   getRunCheckpoint(runId: string):
     | RunResumeCheckpoint
     | undefined {
-    const raw = this.db.getSettings()[runCheckpointSettingKey(runId)];
+    const raw = this.db.getRunCheckpointJson(runId);
     if (!raw) {
       return undefined;
     }
     try {
       return JSON.parse(raw) as RunResumeCheckpoint;
     } catch {
-      this.db.deleteSetting(runCheckpointSettingKey(runId));
+      this.db.deleteRunCheckpoint(runId);
       return undefined;
     }
   }
 
   setRunCheckpoint(runId: string, checkpoint: RunResumeCheckpoint): void {
-    this.db.setSetting(runCheckpointSettingKey(runId), JSON.stringify({ ...checkpoint, skills: this.db.getSessionSkills("run", runId) ?? undefined }));
+    this.db.setRunCheckpointJson(runId, JSON.stringify({ ...checkpoint, skills: this.db.getSessionSkills("run", runId) ?? undefined }));
   }
 
   clearRunCheckpoint(runId: string): void {
-    this.db.deleteSetting(runCheckpointSettingKey(runId));
+    this.db.deleteRunCheckpoint(runId);
   }
 
   getRunPromptRestorePoint(runId: string): RunPromptRestorePoint | undefined {

@@ -298,11 +298,18 @@ describe("skill state through the controller and worker boundary", () => {
     const worker = nextWorker();
     expect(worker.request?.skills?.snapshot.packages[0]?.metadata.id).toBe(skill.id);
     await expect(harness.controller.setSessionSkills("run", run.id, [])).rejects.toThrow("active run");
+    const publishedEvents: Array<{ metadata?: Record<string, unknown> }> = [];
+    harness.controller.onRunEvent((event) => publishedEvents.push(event));
     await worker.emitMessage({ type: "chunk", chunk: { type: "status", value: "Loaded", metadata: { skillEvent: true, skillId: skill.id, skillStatus: "loaded" } } });
     await worker.emitMessage({ type: "chunk", chunk: { type: "status", value: "Checkpoint", metadata: { checkpoint: true, silent: true, resumeCheckpoint: { round: 2, messages: [{ role: "user", content: "Task" }] } } } });
     expect((await harness.controller.getSessionSkills("run", run.id))?.loadedIds).toEqual([skill.id]);
-    const checkpoint = Object.values(harness.db.getSettings()).map((value) => { try { return JSON.parse(value) as { round?: number; skills?: { loadedIds: string[] } }; } catch { return null; } }).find((value) => value?.round === 2);
-    expect(checkpoint?.skills?.loadedIds).toEqual([skill.id]);
+    const checkpoint = JSON.parse(harness.db.getRunCheckpointJson(run.id) ?? "{}") as { round?: number; skills?: { loadedIds: string[] } };
+    expect(checkpoint.round).toBe(2);
+    expect(checkpoint.skills?.loadedIds).toEqual([skill.id]);
+    // The checkpoint holds the model conversation: it reaches neither the settings nor clients.
+    expect(Object.keys(harness.db.getSettings()).filter((key) => key.startsWith("runCheckpoint:"))).toEqual([]);
+    expect(publishedEvents.some((event) => event.metadata?.checkpoint === true)).toBe(true);
+    expect(publishedEvents.filter((event) => event.metadata && "resumeCheckpoint" in event.metadata)).toEqual([]);
     await completeWorker(worker, usage(1, 1), harness.repoPath, "skills-run");
     await harness.controller.setSessionSkills("run", run.id, null);
     harness.db.setSetting(APP_SETTING_KEYS.projectActiveSkills, JSON.stringify({ [harness.project.id]: [] }));

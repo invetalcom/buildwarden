@@ -53,7 +53,7 @@ async function fixture(providerType: "claude-code" | "codex-cli" = "claude-code"
   db.appendRunStep(run.id, "output", "Answer", "discarded answer");
   db.upsertProviderSessionRuntime({ ownerId: run.id, ownerKind: "run", providerAccountId: provider.id, providerType,
     harnessType: providerType === "codex-cli" ? "codex-app-server" : "claude-code", status: "ready", cwd, modelId: "test", runtimeMode: "code", resumeCursor: { threadId: "thread-one" }, runtimePayload: {} });
-  db.setSetting(`runCheckpoint:${run.id}`, JSON.stringify({ round: 2, memo: "stale memory" }));
+  db.setRunCheckpointJson(run.id, JSON.stringify({ round: 2, memo: "stale memory" }));
   db.updateRunStatus(run.id, "completed", { summary: "discarded summary", lastProviderResponseId: "stale-response" });
   writeFileSync(join(cwd, "app.txt"), "second turn and manual edits");
   const input: RunRewindInput = { runId: run.id, restorePointId: point.id, mode: "conversation-and-files" };
@@ -73,7 +73,7 @@ describe("coordinated prompt rewind", () => {
     expect(h.db.getRunRewindHistory(h.run.id)[0]?.steps.map((step) => step.content)).toContain("discarded answer");
     expect(h.db.getRun(h.run.id)).toMatchObject({ lastProviderResponseId: null, summary: null, goalText: "keep goal" });
     expect(h.db.getProviderAccountSessionRuntime(h.run.id, "run", h.provider.id)).toBeNull();
-    expect(h.db.getSettings()[`runCheckpoint:${h.run.id}`]).toBeUndefined();
+    expect(h.db.getRunCheckpointJson(h.run.id)).toBeNull();
     expect(h.db.listRunTurnRestorePoints(h.run.id).map((point) => point.id)).toEqual([h.firstPoint.id]);
     expect(h.db.getPendingRunRewind(h.run.id)).toBeNull();
   });

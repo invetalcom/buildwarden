@@ -274,6 +274,7 @@ const HISTORY_SEARCH_MAX_STEP_CHARS = 20_000;
 const HISTORY_SEARCH_EVENT_TYPES = "('output', 'log')";
 const SQLITE_VARIABLE_BATCH_SIZE = 900;
 const LEGACY_RUN_PROMPT_RESTORE_POINT_SETTING_PREFIX = "runPromptRestorePoint:";
+const LEGACY_RUN_CHECKPOINT_SETTING_PREFIX = "runCheckpoint:";
 
 const nowIso = () => new Date().toISOString();
 
@@ -3449,12 +3450,46 @@ export class BuildWardenDatabase {
     );
   }
 
+  /** One transaction, so a failed statement cannot leave a project listed without its history. */
   deleteProject(projectId: string): void {
+    this.transaction(() => this.deleteProjectRows(projectId));
+  }
+
+  /**
+   * The orchestrations of a project's runs. Without this, their rows outlive the project and the
+   * recovery at the next start fails on a coordinator run that no longer exists.
+   */
+  private deleteOrchestrationRowsForProject(projectId: string): void {
+    const orchestrations = "select id from orchestrations where project_id = ?";
+    for (const table of [
+      "orchestration_adoptions",
+      "orchestration_operations",
+      "orchestration_effects",
+      "orchestration_task_messages",
+      "orchestration_events",
+      "orchestration_tasks",
+      "orchestration_waves",
+    ]) {
+      this.run(`delete from ${table} where orchestration_id in (${orchestrations})`, [projectId]);
+    }
+    this.run(
+      `
+      delete from orchestration_cleanup_jobs
+      where orchestration_id in (${orchestrations})
+        or coordinator_run_id in (select id from runs where project_id = ?)
+      `,
+      [projectId, projectId],
+    );
+    this.run("delete from orchestrations where project_id = ?", [projectId]);
+  }
+
+  private deleteProjectRows(projectId: string): void {
     const runIds = this.all<{ id: string }>("select id from runs where project_id = ?", [projectId]).map(({ id }) => id);
     for (const runId of runIds) {
       this.derivedRunStateCache.delete(runId);
     }
 
+    this.deleteOrchestrationRowsForProject(projectId);
     this.run("delete from automation_workflow_runs where project_id = ?", [projectId]);
     this.run("delete from project_automations where project_id = ?", [projectId]);
     this.run("delete from run_forge_links where run_id in (select id from runs where project_id = ?)", [projectId]);
@@ -3493,9 +3528,10 @@ export class BuildWardenDatabase {
     this.run("delete from chats where run_id in (select id from runs where project_id = ?)", [projectId]);
     this.run("delete from run_workspace_setup where run_id in (select id from runs where project_id = ?)", [projectId]);
     this.run("delete from run_organization where run_id in (select id from runs where project_id = ?)", [projectId]);
-    this.run("delete from runs where project_id = ?", [projectId]);
+    // Before the runs: a Lab thread refers to its implementation run, and foreign keys are enforced.
     this.run("delete from project_lab_events where thread_id in (select id from project_lab_threads where project_id = ?)", [projectId]);
     this.run("delete from project_lab_threads where project_id = ?", [projectId]);
+    this.run("delete from runs where project_id = ?", [projectId]);
     // Defense in depth: the app controller deletes loops (with their runs and stored
     // screenshots) before calling this, but the DB-level cascade keeps the tables
     // consistent for any other caller.
@@ -4074,6 +4110,8 @@ export class BuildWardenDatabase {
       this.run("delete from run_organization where run_id = ?", [runId]);
       this.derivedRunStateCache.delete(runId);
       this.run("update project_tasks set run_id = null, updated_at = ? where run_id = ?", [nowIso(), runId]);
+      // A Lab thread outlives its implementation run; the reference would block deleting the run.
+      this.run("update project_lab_threads set implementation_run_id = null, updated_at = ? where implementation_run_id = ?", [nowIso(), runId]);
       this.run("delete from attention_acknowledgements where run_id = ?", [runId]);
       this.run("delete from run_notes where run_id = ?", [runId]);
       this.run("delete from queued_follow_ups where owner_kind = 'run' and owner_id = ?", [runId]);
@@ -4869,8 +4907,10 @@ export class BuildWardenDatabase {
       `,
       [
         status,
-        fields?.summary ?? existing.summary,
-        fields?.errorMessage ?? existing.errorMessage,
+        // Null clears the text: a turn that starts or completes must not keep the previous turn's error.
+        fields?.summary !== undefined ? fields.summary : existing.summary,
+        fields?.errorMessage !== undefined ? fields.errorMessage : existing.errorMessage,
+        // A turn without a response id keeps the last one, which the next turn may continue from.
         fields?.lastProviderResponseId ?? existing.lastProviderResponseId,
         fields?.inputTokens ?? existing.inputTokens,
         fields?.outputTokens ?? existing.outputTokens,
@@ -5485,7 +5525,7 @@ export class BuildWardenDatabase {
       // Invalidate every account, including providers switched away from. No stale session can return.
       this.deleteProviderSessionRuntime(operation.input.runId, "run");
       this.run("update runs set last_provider_response_id = null where id = ?", [operation.input.runId]);
-      this.deleteSetting("runCheckpoint:" + operation.input.runId);
+      this.deleteRunCheckpoint(operation.input.runId);
     });
   }
 
@@ -5555,6 +5595,28 @@ export class BuildWardenDatabase {
 
   deleteRunPromptRestorePoint(runId: string): void {
     this.run("delete from run_restore_points where run_id = ?", [runId]);
+  }
+
+  /**
+   * The saved state an interrupted turn resumes from, as JSON. It can hold the whole model
+   * conversation, so it has a table of its own and is in neither the settings nor a snapshot.
+   */
+  getRunCheckpointJson(runId: string): string | null {
+    return this.first<{ checkpointJson: string }>(
+      "select checkpoint_json as checkpointJson from run_checkpoints where run_id = ?", [runId],
+    )?.checkpointJson ?? null;
+  }
+
+  setRunCheckpointJson(runId: string, checkpointJson: string): void {
+    this.run(
+      `insert into run_checkpoints (run_id, checkpoint_json, updated_at) values (?, ?, ?)
+       on conflict(run_id) do update set checkpoint_json = excluded.checkpoint_json, updated_at = excluded.updated_at`,
+      [runId, checkpointJson, nowIso()],
+    );
+  }
+
+  deleteRunCheckpoint(runId: string): void {
+    this.run("delete from run_checkpoints where run_id = ?", [runId]);
   }
 
   deleteSetting(key: string): void {
@@ -6825,6 +6887,17 @@ export class BuildWardenDatabase {
     this.run("delete from orchestration_cleanup_jobs where id = ?", [id]);
   }
 
+  listOrchestrationIdsForProject(projectId: string): string[] {
+    return this.all<{ id: string }>("select id from orchestrations where project_id = ? order by created_at asc", [projectId]).map(({ id }) => id);
+  }
+
+  /** Orchestrations left behind by a coordinator run that was removed without them. */
+  listOrchestrationIdsWithoutCoordinator(): string[] {
+    return this.all<{ id: string }>(
+      "select id from orchestrations where not exists (select 1 from runs where runs.id = orchestrations.coordinator_run_id) order by created_at asc",
+    ).map(({ id }) => id);
+  }
+
   deleteOrchestrationData(orchestrationId: string): void {
     this.transaction(() => {
       this.run("delete from orchestration_adoptions where orchestration_id = ?", [orchestrationId]);
@@ -7083,7 +7156,35 @@ export class BuildWardenDatabase {
       end;
     `);
     this.migrateRunWorkspaceLayoutsFromSettings();
+    // One row per run instead of a settings value: a checkpoint can hold the whole model
+    // conversation, and every settings read and snapshot carried it.
+    this.exec(`
+      create table if not exists run_checkpoints (
+        run_id text primary key,
+        checkpoint_json text not null,
+        updated_at text not null
+      );
+      create trigger if not exists run_checkpoint_run_delete after delete on runs begin
+        delete from run_checkpoints where run_id = old.id;
+      end;
+    `);
+    this.migrateRunCheckpointsFromSettings();
     this.thinRemoteSessionAuthenticationAudit();
+  }
+
+  /** Moves checkpoints of earlier versions out of the settings. One of a deleted run is dropped. */
+  private migrateRunCheckpointsFromSettings(): void {
+    const legacyRows = this.all<{ key: string; value: string }>(
+      "select key, value from app_settings where key like ?",
+      [`${LEGACY_RUN_CHECKPOINT_SETTING_PREFIX}%`],
+    );
+    for (const row of legacyRows) {
+      const runId = row.key.slice(LEGACY_RUN_CHECKPOINT_SETTING_PREFIX.length);
+      if (runId && this.first<{ id: string }>("select id from runs where id = ?", [runId])) {
+        this.setRunCheckpointJson(runId, row.value);
+      }
+      this.run("delete from app_settings where key = ?", [row.key]);
+    }
   }
 
   /**
@@ -7417,6 +7518,7 @@ export const databaseSchemaSignature = (): string => {
       HISTORY_SEARCH_EVENT_TYPES,
       DEFAULT_RUN_SECTION_COLOR,
       LEGACY_RUN_PROMPT_RESTORE_POINT_SETTING_PREFIX,
+      LEGACY_RUN_CHECKPOINT_SETTING_PREFIX,
       APP_SETTING_KEYS,
     }))
     .update(BuildWardenDatabase.toString())
