@@ -592,6 +592,27 @@ describe("chats", () => {
     expect(dispatchSpy).toHaveBeenCalledWith("chat", chat.id);
   });
 
+  it.each([
+    ["done", doneMessage("Answer")],
+    ["reported error", { type: "error", error: "provider failed" }],
+  ] as const)("lets Stop recover a chat whose terminal status write failed on %s", async (_label, payload) => {
+    const { db, controller, provider, model, chatEvents } = await setup();
+    const chat = await controller.createChat({ providerAccountId: provider.id, modelId: model.id, prompt: "Hi" });
+    const updateStatus = vi.spyOn(db, "updateChatStatus").mockImplementation(() => {
+      throw new Error("database is locked");
+    });
+    workers.instances[0]!.emit("message", payload);
+    await vi.waitFor(() => expect(serviceOf(controller, "activeWorkers").chatWorkers.has(chat.id)).toBe(false));
+    expect(db.getChat(chat.id).status).toBe("running");
+
+    updateStatus.mockRestore();
+    await controller.cancelChat(chat.id);
+
+    expect(db.getChat(chat.id).status).toBe("cancelled");
+    expect(chatEvents.at(-1)).toMatchObject({ chatId: chat.id, type: "status", title: "Chat cancelled" });
+    await expect(controller.followUpChat(chat.id, "Retry")).resolves.toMatchObject({ status: "running" });
+  });
+
   it("keeps the selected chat when another chat is deleted", async () => {
     const { db, controller, provider, model } = await setup();
     const kept = db.createChat(provider.id, model.id, "Kept");
