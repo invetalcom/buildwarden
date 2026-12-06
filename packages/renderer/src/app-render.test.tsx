@@ -28,15 +28,15 @@ afterAll(() => {
 });
 
 describe("App initial render", () => {
-  it("renders the startup retention gate before the preload snapshot arrives", () => {
+  it("renders the main shell immediately on Electron without blocking on background startup checks", () => {
     const client = createElectronBuildWardenClient((window as unknown as { buildwarden: DesktopApi }).buildwarden);
     const markup = renderToStaticMarkup(
       <BuildWardenClientProvider client={client}>
         <App />
       </BuildWardenClientProvider>,
     );
-    expect(markup).toContain("Checking saved data");
-    expect(markup).not.toContain("Select project");
+    expect(markup).toContain("Select project");
+    expect(markup).not.toContain("Checking saved data");
   });
 
   it("renders the main shell when the startup gate does not apply", () => {

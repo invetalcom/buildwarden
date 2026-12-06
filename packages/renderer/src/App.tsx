@@ -627,8 +627,11 @@ export const App = () => {
       const result = await buildwarden.getStartupAutomationCatchUp();
       const items = Array.isArray(result) ? result : [];
       if (items.length === 0) {
-        await buildwarden.resolveStartupAutomationCatchUp([]);
         setStartupAutomationState({ status: "ready" });
+        // Release the automation scheduler in the background without holding up the UI.
+        void buildwarden.resolveStartupAutomationCatchUp([]).catch((caught) => {
+          console.warn("Could not release startup automation scheduler.", caught);
+        });
       } else {
         setStartupAutomationState({ status: "review", items });
       }
@@ -1491,10 +1494,10 @@ export const App = () => {
   }, [checkStartupDataRetention, snapshotLoaded]);
 
   useEffect(() => {
-    if (!snapshotLoaded || startupDataRetentionState.status !== "ready" || startupAutomationCheckStartedRef.current) return;
+    if (!snapshotLoaded || startupAutomationCheckStartedRef.current) return;
     startupAutomationCheckStartedRef.current = true;
     void checkStartupAutomations();
-  }, [checkStartupAutomations, snapshotLoaded, startupDataRetentionState.status]);
+  }, [checkStartupAutomations, snapshotLoaded]);
 
   useEffect(() => {
     if (buildwarden.capabilities.liveEvents) return;
@@ -5266,7 +5269,7 @@ export const App = () => {
     </>
   );
 
-  if (startupDataRetentionState.status !== "ready") {
+  if (startupDataRetentionState.status !== "ready" && startupDataRetentionState.status !== "checking") {
     const sidebarContrastStyle = { "--ec-sidebar-contrast-strength": `${sidebarContrastStrength}%` } as CSSProperties;
     return (
       <div
@@ -5297,7 +5300,7 @@ export const App = () => {
     );
   }
 
-  if (startupAutomationState.status !== "ready") {
+  if (startupAutomationState.status !== "ready" && startupAutomationState.status !== "checking") {
     return (
       <div
         className={cn("app-shell flex h-screen min-h-0 flex-col overflow-hidden", uiTheme === "light" ? "theme-light" : "theme-dark", sidebarContrastStrength > 0 && "sidebar-contrast")}
