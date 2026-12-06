@@ -128,4 +128,5 @@ export {
 } from "./components/app/run-forge-ui";
 export { isVisibleChatStep } from "./lib/chat-transcript";
 export { useLatestRef } from "./lib/use-latest-ref";
+export { setVisibleInterval } from "./lib/visible-interval";
 export { hasCouncilSurface, useCouncilRounds } from "./components/app/use-council";

@@ -798,6 +798,51 @@ describe("remote BuildWarden client", () => {
     vi.useRealTimers();
   });
 
+  it("waits for a hidden page to show before reconnecting a lost event socket", () => {
+    vi.useFakeTimers();
+    // These tests run without a DOM; a stand-in document is enough here.
+    const page = Object.assign(new EventTarget(), { hidden: false });
+    vi.stubGlobal("document", page);
+    const setHidden = (hidden: boolean) => {
+      page.hidden = hidden;
+      page.dispatchEvent(new Event("visibilitychange"));
+    };
+    const sockets: Array<{ close: (code?: number) => void; addEventListener: (type: string, listener: (event: { code?: number }) => void) => void }> = [];
+    const client = createRemoteBuildWardenClient({
+      fetch: vi.fn(async () => rpcResponse(snapshot)) as typeof fetch,
+      webSocketFactory: () => {
+        const closeHandlers: Array<(event: { code?: number }) => void> = [];
+        const socket = {
+          readyState: 0,
+          addEventListener: (type: string, listener: (event: { code?: number }) => void) => {
+            if (type === "close") closeHandlers.push(listener);
+          },
+          send: vi.fn(),
+          close: (code?: number) => closeHandlers.forEach((handler) => handler({ code })),
+        };
+        sockets.push(socket);
+        return socket as unknown as WebSocket;
+      },
+    });
+    try {
+      const unsubscribe = client.onRunEvent(vi.fn());
+      setHidden(true);
+      sockets[0].close(1006);
+      vi.advanceTimersByTime(60_000);
+      expect(sockets).toHaveLength(1);
+      setHidden(false);
+      expect(sockets).toHaveLength(2);
+      // Visible pages keep the usual backoff.
+      sockets[1].close(1006);
+      vi.advanceTimersByTime(500);
+      expect(sockets).toHaveLength(3);
+      unsubscribe();
+    } finally {
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
+  });
+
   it("subscribes to validated terminal events only for terminal-enabled sessions", () => {
     type SocketListener = (event: { data?: string; code?: number }) => void;
     const handlers = new Map<string, SocketListener[]>();

@@ -259,6 +259,8 @@ export const createRemoteBuildWardenClient = (options: RemoteBuildWardenClientOp
   let eventSocket: WebSocket | null = null;
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   let reconnectAttempt = 0;
+  /** Set while a lost socket waits for the page to show before it reconnects. */
+  let reconnectWhenVisible: (() => void) | null = null;
 
   const activeEventTypes = (): RemoteStreamEventType[] =>
     [...listeners.entries()].filter(([, handlers]) => handlers.size > 0).map(([event]) => event);
@@ -364,7 +366,21 @@ export const createRemoteBuildWardenClient = (options: RemoteBuildWardenClientOp
         options.onSessionExpired?.();
         return;
       }
-      if (activeEventTypes().length > 0 && reconnectTimer == null) {
+      if (activeEventTypes().length > 0 && reconnectTimer == null && reconnectWhenVisible == null) {
+        // A hidden page (a locked phone, a background tab) does not retry in the background; it
+        // reconnects as soon as it shows again, and the views refresh then.
+        if (typeof document !== "undefined" && document.hidden) {
+          const onVisible = () => {
+            if (document.hidden) return;
+            document.removeEventListener("visibilitychange", onVisible);
+            reconnectWhenVisible = null;
+            reconnectAttempt = 0;
+            connectEvents();
+          };
+          reconnectWhenVisible = onVisible;
+          document.addEventListener("visibilitychange", onVisible);
+          return;
+        }
         const delay = Math.min(10_000, 500 * 2 ** reconnectAttempt++);
         reconnectTimer = setTimeout(() => {
           reconnectTimer = null;
@@ -407,6 +423,8 @@ export const createRemoteBuildWardenClient = (options: RemoteBuildWardenClientOp
       if (activeEventTypes().length === 0) {
         if (reconnectTimer != null) clearTimeout(reconnectTimer);
         reconnectTimer = null;
+        if (reconnectWhenVisible) document.removeEventListener("visibilitychange", reconnectWhenVisible);
+        reconnectWhenVisible = null;
         eventSocket?.close(1000, "No active subscriptions");
         eventSocket = null;
       }

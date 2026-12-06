@@ -123,7 +123,10 @@ export const useSnapshot = (client: BuildWardenClient): SnapshotStore => {
 
   useEffect(() => {
     if (client.capabilities.liveEvents) return;
-    const intervalId = window.setInterval(() => void refresh(), POLL_INTERVAL_MS);
+    // The visibilitychange listener above refreshes when the page shows again.
+    const intervalId = window.setInterval(() => {
+      if (!document.hidden) void refresh();
+    }, POLL_INTERVAL_MS);
     return () => window.clearInterval(intervalId);
   }, [client.capabilities.liveEvents, refresh]);
 

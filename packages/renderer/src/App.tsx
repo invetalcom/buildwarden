@@ -1,4 +1,5 @@
 import { useLatestRef } from "./lib/use-latest-ref";
+import { setVisibleInterval } from "./lib/visible-interval";
 import { createResponseOrderGate } from "./lib/response-order-gate";
 import { recordForgeEvent, replayForgeEventsSince, type RecordedForgeEvents } from "./lib/forge-event-replay";
 import { startRunBatch, type RunBatchProgress, type RunComposerSubmission } from "./lib/run-batch";
@@ -1563,8 +1564,7 @@ export const App = () => {
         void refreshOpenRunDetailForEvent(activeRunId);
       }
     };
-    const intervalId = window.setInterval(refreshRemoteView, 3000);
-    return () => window.clearInterval(intervalId);
+    return setVisibleInterval(refreshRemoteView, 3000);
   }, [buildwarden.capabilities.liveEvents, loadSnapshot, refreshOpenRunDetailForEvent, selectedRunIdRef]);
 
   // Forge changes arrive through onRunForgeRequestChanged, which patches the
@@ -1781,10 +1781,9 @@ export const App = () => {
     if (!selectedProjectHasActiveLabThread || !labThreadsNeedPolling) {
       return;
     }
-    const intervalId = window.setInterval(() => {
+    return setVisibleInterval(() => {
       void loadSnapshot();
     }, LAB_THREAD_FALLBACK_POLL_MS);
-    return () => window.clearInterval(intervalId);
   }, [labThreadsNeedPolling, loadSnapshot, selectedProjectHasActiveLabThread]);
 
   const projectRunStats = useMemo(() => {

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { RunTerminalSummary, TerminalShell } from "@buildwarden/shared";
 import { useBuildWardenClient } from "../../lib/buildwarden-client";
 import { cn } from "../../lib/cn";
+import { setVisibleInterval } from "../../lib/visible-interval";
 import { Button } from "../ui/button";
 import { Select } from "../ui/select";
 import { RunWorktreeTerminal, type RunWorktreeTerminalProps } from "./RunWorktreeTerminal";
@@ -56,9 +57,9 @@ const TerminalWorkspace = (props: RunWorktreeTerminalProps) => {
       .finally(() => { initializing = false; if (!disposed) setOpening(false); });
     const update = () => { if (!disposed && !initializing) void refresh().catch((e: unknown) => { if (!disposed) setError(String(e)); }); };
     // Other viewers and preview startup can create/close terminals on the same host.
-    const timer = window.setInterval(update, 3_000);
+    const stopPolling = setVisibleInterval(update, 3_000);
     const unsubscribe = client.onRunTerminalExit(update);
-    return () => { disposed = true; invalidateRefresh(); window.clearInterval(timer); unsubscribe(); };
+    return () => { disposed = true; invalidateRefresh(); stopPolling(); unsubscribe(); };
   }, [client, props.disabled, props.uiActive, refresh, invalidateRefresh]);
   const act = async (action: () => Promise<void>) => {
     setBusy(true); setError("");
