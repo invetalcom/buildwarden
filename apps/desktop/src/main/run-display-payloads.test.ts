@@ -25,6 +25,19 @@ describe("diffs sent for display", () => {
     expect(capRunDiffForDisplay(folder, 100)).toBe(folder);
   });
 
+  it("cuts at headers Git wrote with quoted paths and names those files", () => {
+    const quoted = (path: string, lines: number) =>
+      `diff --git "a/${path}" "b/${path}"\n--- "a/${path}"\n+++ "b/${path}"\n@@ -0,0 +1,${String(lines)} @@\n${"+line\n".repeat(lines)}`;
+    const umlaut = quoted("docs/\\303\\274bersicht.md", 100);
+    const tab = quoted("data/a\\tb \\\"c\\\".json", 1);
+    const result = capRunDiffForDisplay({ diff: umlaut + tab, worktreeUnavailable: false }, 50);
+    expect(result.diff).toBe("");
+    expect(result.omittedFiles).toEqual(["docs/übersicht.md", "data/a\tb \"c\".json"]);
+    const renamed = `diff --git a/old.md "b/neu \\303\\244.md"\nsimilarity index 100%\n`;
+    expect(capRunDiffForDisplay({ diff: filePatch("a.ts", 1) + renamed + "x".repeat(100), worktreeUnavailable: false }, 80).omittedFiles)
+      .toEqual(["neu ä.md"]);
+  });
+
   it("lists every file when even the first one is too large", () => {
     const result = capRunDiffForDisplay({ diff: filePatch("big.json", 100) + filePatch("small.ts", 1), worktreeUnavailable: false }, 50);
     expect(result.diff).toBe("");

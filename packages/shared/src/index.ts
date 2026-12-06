@@ -2846,7 +2846,41 @@ export const describeOmittedDiffFiles = (files: readonly string[]): string => {
 /** A patch longer than this is cut at a file boundary before it is sent to a window or a phone. */
 export const RUN_DIFF_DISPLAY_LIMIT_CHARS = 2_000_000;
 
-const DIFF_FILE_HEADER = /^diff --git a\/.*? b\/(.*)$/gm;
+// Git quotes a path with non-ASCII characters, tabs, quotes or backslashes (core.quotePath).
+const DIFF_FILE_HEADER = /^diff --git .*$/gm;
+const QUOTED_NEW_PATH = /"b\/((?:[^"\\]|\\.)*)"$/;
+const UNQUOTED_NEW_PATH = /^diff --git (?:"(?:[^"\\]|\\.)*"|a\/.*?) b\/(.*)$/;
+const GIT_PATH_ESCAPES: Record<string, number> = { a: 7, b: 8, t: 9, n: 10, v: 11, f: 12, r: 13, '"': 34, "\\": 92 };
+
+/** Decodes a path Git wrote in C-style quotes, where other bytes of UTF-8 are octal escapes. */
+const unquoteGitPath = (quoted: string): string => {
+  const bytes: number[] = [];
+  const encoder = new TextEncoder();
+  for (let index = 0; index < quoted.length; index += 1) {
+    const char = quoted[index]!;
+    if (char !== "\\") {
+      bytes.push(...encoder.encode(char));
+      continue;
+    }
+    const octal = /^[0-7]{1,3}/.exec(quoted.slice(index + 1, index + 4))?.[0];
+    if (octal) {
+      bytes.push(Number.parseInt(octal, 8) & 0xff);
+      index += octal.length;
+      continue;
+    }
+    const next = quoted[index + 1] ?? "";
+    bytes.push(GIT_PATH_ESCAPES[next] ?? next.charCodeAt(0));
+    index += 1;
+  }
+  return new TextDecoder().decode(new Uint8Array(bytes));
+};
+
+/** The new path a `diff --git` header names. */
+const diffHeaderPath = (header: string): string => {
+  const quoted = QUOTED_NEW_PATH.exec(header);
+  if (quoted) return unquoteGitPath(quoted[1] ?? "");
+  return UNQUOTED_NEW_PATH.exec(header)?.[1] ?? "";
+};
 
 /**
  * Keeps the whole files of a patch that fit within the limit and lists the files left out. A lock
@@ -2864,7 +2898,7 @@ export const capRunDiffForDisplay = (result: RunWorktreeDiffResult, limit = RUN_
   return {
     ...result,
     diff: result.diff.slice(0, cut),
-    omittedFiles: headers.slice(kept).map((header) => header[1] ?? ""),
+    omittedFiles: headers.slice(kept).map((header) => diffHeaderPath(header[0])),
     omittedChars: result.diff.length - cut,
   };
 };
