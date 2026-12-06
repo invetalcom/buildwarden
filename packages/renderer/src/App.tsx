@@ -3275,6 +3275,7 @@ export const App = () => {
     clearRunSelectionState(null);
   }, [clearRunSelectionState, queueLeaveSelectedRun]);
 
+  const chatDetailRef = useLatestRef(chatDetail);
   const openSettingsPage = useCallback(() => {
     if (!buildwarden.capabilities.settings && !instanceContext) return;
     setSettingsPreviousPage({
@@ -3285,12 +3286,12 @@ export const App = () => {
       projectPageTab,
       selectedBookmark,
       selectedChat,
-      chatDetail,
+      chatDetail: chatDetailRef.current,
       selectedRunId,
-      runDetail,
+      runDetail: runDetailRef.current,
       openRunPanes,
       focusedRunPane,
-      runDetailsById,
+      runDetailsById: runDetailsByIdRef.current,
     });
     queueLeaveSelectedRun();
     setSettingsOpen(true);
@@ -3306,7 +3307,7 @@ export const App = () => {
     instanceContext,
     allRunsSelected,
     bookmarksSelected,
-    chatDetail,
+    chatDetailRef,
     chatsSelected,
     clearRunSelectionState,
     focusedRunPane,
@@ -3314,8 +3315,8 @@ export const App = () => {
     openRunPanes,
     projectPageTab,
     queueLeaveSelectedRun,
-    runDetail,
-    runDetailsById,
+    runDetailRef,
+    runDetailsByIdRef,
     selectedBookmark,
     selectedChat,
     selectedRunId,
@@ -3780,8 +3781,9 @@ export const App = () => {
   }, [buildwarden, focusRunPane, getShellApprovalTarget, handleRunSelect, openRunPanesRef]);
 
   const commandPaletteItems = useMemo<CommandPaletteItem[]>(
-    () =>
-      buildCommandPaletteItems({
+    () => {
+      if (!commandPaletteOpen) return [];
+      return buildCommandPaletteItems({
         snapshot,
         targetProjectId: runProjectId || selectedProject?.project.id || snapshot.projects[0]?.project.id || "",
         onSelectLanding: handleLandingSelect,
@@ -3805,8 +3807,10 @@ export const App = () => {
         if (item.id === "workspace-settings" || item.id === "workspace-new-run") return false;
         if (item.section !== "Project") return true;
         return snapshot.projects.some((entry) => item.id === `project-${entry.project.id}`);
-      }),
+      });
+    },
     [
+      commandPaletteOpen,
       handleAllRunsSelect,
       handleUsageSelect,
       usageCostTrackingEnabled,
