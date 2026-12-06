@@ -38,6 +38,13 @@ describe("diffs sent for display", () => {
       .toEqual(["neu ä.md"]);
   });
 
+  it("keeps literal characters outside the Basic Multilingual Plane in quoted paths", () => {
+    // With core.quotePath off, Git quotes a path only for tabs, quotes or backslashes and leaves emoji as they are.
+    const header = `diff --git "a/notes\\t\u{1F680}.md" "b/notes\\t\u{1F680}.md"\n${"+line\n".repeat(20)}`;
+    expect(capRunDiffForDisplay({ diff: filePatch("a.ts", 1) + header, worktreeUnavailable: false }, 80).omittedFiles)
+      .toEqual(["notes\t\u{1F680}.md"]);
+  });
+
   it("lists every file when even the first one is too large", () => {
     const result = capRunDiffForDisplay({ diff: filePatch("big.json", 100) + filePatch("small.ts", 1), worktreeUnavailable: false }, 50);
     expect(result.diff).toBe("");

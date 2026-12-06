@@ -2852,14 +2852,18 @@ const QUOTED_NEW_PATH = /"b\/((?:[^"\\]|\\.)*)"$/;
 const UNQUOTED_NEW_PATH = /^diff --git (?:"(?:[^"\\]|\\.)*"|a\/.*?) b\/(.*)$/;
 const GIT_PATH_ESCAPES: Record<string, number> = { a: 7, b: 8, t: 9, n: 10, v: 11, f: 12, r: 13, '"': 34, "\\": 92 };
 
-/** Decodes a path Git wrote in C-style quotes, where other bytes of UTF-8 are octal escapes. */
+/**
+ * Decodes a path Git wrote in C-style quotes. Other UTF-8 bytes are octal escapes, unless
+ * core.quotePath is off: then characters such as emoji stay literal and are read whole.
+ */
 const unquoteGitPath = (quoted: string): string => {
   const bytes: number[] = [];
   const encoder = new TextEncoder();
   for (let index = 0; index < quoted.length; index += 1) {
-    const char = quoted[index]!;
+    const char = String.fromCodePoint(quoted.codePointAt(index)!);
     if (char !== "\\") {
       bytes.push(...encoder.encode(char));
+      index += char.length - 1;
       continue;
     }
     const octal = /^[0-7]{1,3}/.exec(quoted.slice(index + 1, index + 4))?.[0];
