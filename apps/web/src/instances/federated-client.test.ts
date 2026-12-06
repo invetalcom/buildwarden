@@ -54,6 +54,8 @@ const setup = () => {
     removeImportedSkill: vi.fn(async () => undefined),
     getSessionSkills: vi.fn(async () => ({ packages: [{ metadata: { id: "local:skill" } }], selectedIds: ["local:skill"] })),
     setSessionSkills: vi.fn(async () => undefined),
+    getVisualReplyFrame: vi.fn(async () => ({ kind: "url", url: "https://1.example/visual/ticket" })),
+    getStepContent: vi.fn(async () => "Full output"),
   }));
   const entries = clients.map((client, i) => ({
     connection: { id: i ? "b" : "a", name: "Same name", hostOrigin: `https://${i}.example` },
@@ -349,5 +351,12 @@ describe("integrated multi-instance workspace", () => {
     expect(b.setSessionSkills).toHaveBeenCalledWith("chat", "chat", ["local:skill"]);
     await client.removeImportedSkill("local:skill");
     expect(a.removeImportedSkill).toHaveBeenCalledWith("local:skill");
+  });
+  it("sends step ids to the host that owns them", async () => {
+    const { client, b } = setup();
+    expect(await client.getVisualReplyFrame(scopedId("b", "run"), scopedId("b", "step"))).toEqual({ kind: "url", url: "https://1.example/visual/ticket" });
+    expect(b.getVisualReplyFrame).toHaveBeenCalledWith("run", "step");
+    expect(await client.getStepContent("run", scopedId("b", "step"))).toBe("Full output");
+    expect(b.getStepContent).toHaveBeenCalledWith("run", "step");
   });
 });

@@ -22,6 +22,8 @@ const HOST_METHODS = new Set<Method>([
   "openPathInFileManager", "openFolderInIde", "openSystemTerminalAtPath", "exportDataBackup", "selectDataBackupForImport", "importDataBackup", "resetDatabase", "getDatabaseStorageInfo", "compactDatabase", "showAppMenu",
 ]);
 const HOST_ENTITY_ARGUMENTS = new Set<Method>(["getIntegratedSkillContent", "revokeRemoteAccessSession"]);
+// Methods whose second argument names the item they act on (a run, chat or step); it carries the owner.
+const SECOND_ARGUMENT_ENTITIES = new Set<Method>(["getSessionSkills", "setSessionSkills", "getVisualReplyFrame", "getStepContent"]);
 // Provider catalogs and external forge IDs are not BuildWarden entity IDs.
 const RAW_RESULTS = new Set<Method>(["importSkill", "getSessionSkills", "listIntegratedSkills", "listAvailableProviderModels", "listComposerCommands", "listProjectForgeRequests", "getProjectForgeRequestDetails", "getProjectForgeRequestStatus", "getProjectCodeMap", "getRunForgeRequestDetails", "refreshRunForgeRequest", "updateProjectForgeRequest", "mergeProjectForgeRequest", "updateRunForgeRequest", "mergeRunForgeRequest", "getProviderCliUpdates", "checkProviderCliUpdates", "runProviderCliUpdate"]);
 const ORGANIZATION_METHODS = new Set<Method>(["createRunSection", "setRunSectionColor", "renameRunSection", "deleteRunSection", "reorderRunSections", "updateRunOrganization"]);
@@ -297,7 +299,7 @@ export class FederatedWorkspace {
     }
     const owners = new Set<string>();
     const wireArgs = args.map((arg, index) => {
-      if ((method === "getSessionSkills" || method === "setSessionSkills") && index === 1 && typeof arg === "string") {
+      if (SECOND_ARGUMENT_ENTITIES.has(method) && index === 1 && typeof arg === "string") {
         const ref = parseScopedId(arg); if (ref) { owners.add(ref.instanceId); return ref.id; }
       }
       // Only the first positional string is an entity reference. Other strings can be prompts or tokens.
