@@ -423,6 +423,7 @@ export const RunDetailPage = ({
   const closedNotes = useMemo(() => runNotes.filter((note) => note.status === "closed"), [runNotes]);
   const [selectedReviewModelId, setSelectedReviewModelId] = useState(runDetail.run.modelId);
   const [reviewPanel, setReviewPanel] = useState<ReviewPanelState>({ result: null, busy: false, error: null });
+  const diffReviewRequestRef = useRef(0);
   const restorablePromptStepId = useMemo(() => {
     if (runDetail.promptRestorePoints?.length) return null;
     const restorePoint = runDetail.latestPromptRestorePoint;
@@ -439,12 +440,16 @@ export const RunDetailPage = ({
   }, [orderedSteps, runDetail.latestPromptRestorePoint, runDetail.promptRestorePoints]);
 
   useEffect(() => {
+    diffReviewRequestRef.current += 1;
+    setReviewPanel({ result: null, busy: false, error: null });
+  }, [runDetail.run.id, runDetail.diff]);
+
+  useEffect(() => {
     const defaultModelId = modelOptions.some((option) => option.id === runDetail.run.modelId)
       ? runDetail.run.modelId
       : (modelOptions[0]?.id ?? "");
     setSelectedReviewModelId(defaultModelId);
-    setReviewPanel({ result: null, busy: false, error: null });
-  }, [modelOptions, runDetail.run.id, runDetail.run.modelId, runDetail.diff]);
+  }, [modelOptions, runDetail.run.id, runDetail.run.modelId]);
 
   useEffect(() => {
     setRecoveryConfirmOpen(false);
@@ -459,21 +464,26 @@ export const RunDetailPage = ({
 
   const runDiffReview = async () => {
     if (!canReviewDiff) return;
+    const requestId = diffReviewRequestRef.current + 1;
+    diffReviewRequestRef.current = requestId;
+    const targetRunId = runDetail.run.id;
     setReviewPanel((current) => ({
       ...current,
       busy: true,
       error: null,
     }));
     try {
-      const result = await buildwarden.analyzeRunDiff(runDetail.run.id, {
+      const result = await buildwarden.analyzeRunDiff(targetRunId, {
         modelId: selectedReviewModelId,
       });
+      if (diffReviewRequestRef.current !== requestId) return;
       setReviewPanel({
         result,
         busy: false,
         error: null,
       });
     } catch (error) {
+      if (diffReviewRequestRef.current !== requestId) return;
       setReviewPanel((current) => ({
         ...current,
         busy: false,

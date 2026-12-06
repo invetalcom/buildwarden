@@ -1832,10 +1832,25 @@ export const App = () => {
     [providerAccountById, snapshot.models],
   );
   const runModelLabel = (modelId: string) => snapshot.models.find((model) => model.id === modelId)?.displayName;
-  const modelsForEntity = (id: string) => {
-    const owner = parseScopedId(id)?.instanceId;
-    return owner ? configuredModelOptions.filter((model) => parseScopedId(model.id)?.instanceId === owner) : configuredModelOptions;
-  };
+  const modelsByInstanceId = useMemo(() => {
+    const grouped = new Map<string, typeof configuredModelOptions>();
+    for (const model of configuredModelOptions) {
+      const owner = parseScopedId(model.id)?.instanceId;
+      if (!owner) continue;
+      const list = grouped.get(owner);
+      if (list) list.push(model);
+      else grouped.set(owner, [model]);
+    }
+    return grouped;
+  }, [configuredModelOptions]);
+  const emptyModelOptions = useMemo<typeof configuredModelOptions>(() => [], []);
+  const modelsForEntity = useCallback(
+    (id: string) => {
+      const owner = parseScopedId(id)?.instanceId;
+      return owner ? (modelsByInstanceId.get(owner) ?? emptyModelOptions) : configuredModelOptions;
+    },
+    [configuredModelOptions, emptyModelOptions, modelsByInstanceId],
+  );
   const configuredChatModelOptions = configuredModelOptions.filter((model) => belongsToActiveInstance(model.id));
 
   const configuredIdeKinds = useMemo(() => {
