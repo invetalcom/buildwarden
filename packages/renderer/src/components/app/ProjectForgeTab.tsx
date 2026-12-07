@@ -1,10 +1,13 @@
 import { parseForgeIssueUrl, type ProjectForgeProvider } from "@buildwarden/shared";
 import { CircleDot, GitPullRequest } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { cn } from "../../lib/cn";
-import { ProjectIssuesTab, type ProjectIssuesTabProps } from "./ProjectIssuesTab";
+import { Spinner } from "../ui/motion";
+import type { ProjectIssuesTabProps } from "./ProjectIssuesTab";
 import { ProjectPrMrTab, type ProjectPrMrTabProps } from "./ProjectPrMrTab";
 import { readStoredForgeSegment, writeStoredForgeSegment, type ForgeSegment } from "./project-issues-model";
+
+const ProjectIssuesTab = lazy(() => import("./ProjectIssuesTab").then((module) => ({ default: module.ProjectIssuesTab })));
 
 export interface ProjectForgeTabProps
   extends Omit<ProjectPrMrTabProps, "headerLead" | "onRequestCountChange" | "onProviderChange" | "onOpenIssue">,
@@ -148,30 +151,39 @@ export const ProjectForgeTab = ({ initialRequest = null, ...props }: ProjectForg
       </div>
       {issuesMounted ? (
         <div className={cn("min-h-0 flex-1 flex-col", segment === "issues" ? "flex" : "hidden")}>
-          <ProjectIssuesTab
-            key={projectId}
-            projectId={projectId}
-            baseBranch={props.baseBranch}
-            runs={props.runs}
-            tasks={props.tasks}
-            chats={props.chats}
-            modelOptions={props.modelOptions}
-            defaultModelId={props.defaultModelId}
-            preferences={props.preferences}
-            headerLead={switcher}
-            initialIssue={initialIssue}
-            onIssueCountChange={setIssueCount}
-            onProviderChange={reportProvider}
-            onSavePreferences={props.onSavePreferences}
-            onStartIssueRuns={props.onStartIssueRuns}
-            onAskIssue={props.onAskIssue}
-            onWorkChanged={props.onWorkChanged}
-            onOpenProjectSettings={props.onOpenProjectSettings}
-            onSelectRun={props.onSelectRun}
-            onOpenChat={props.onOpenChat}
-            onOpenTaskBoard={props.onOpenTaskBoard}
-            onOpenRequest={openRequest}
-          />
+          <Suspense
+            fallback={
+              <div className="flex min-h-0 flex-1 items-center justify-center gap-2 text-xs text-[var(--ec-muted)]" role="status">
+                <Spinner className="h-4 w-4 text-[var(--ec-accent)]" aria-hidden />
+                Loading issues...
+              </div>
+            }
+          >
+            <ProjectIssuesTab
+              key={projectId}
+              projectId={projectId}
+              baseBranch={props.baseBranch}
+              runs={props.runs}
+              tasks={props.tasks}
+              chats={props.chats}
+              modelOptions={props.modelOptions}
+              defaultModelId={props.defaultModelId}
+              preferences={props.preferences}
+              headerLead={switcher}
+              initialIssue={initialIssue}
+              onIssueCountChange={setIssueCount}
+              onProviderChange={reportProvider}
+              onSavePreferences={props.onSavePreferences}
+              onStartIssueRuns={props.onStartIssueRuns}
+              onAskIssue={props.onAskIssue}
+              onWorkChanged={props.onWorkChanged}
+              onOpenProjectSettings={props.onOpenProjectSettings}
+              onSelectRun={props.onSelectRun}
+              onOpenChat={props.onOpenChat}
+              onOpenTaskBoard={props.onOpenTaskBoard}
+              onOpenRequest={openRequest}
+            />
+          </Suspense>
         </div>
       ) : null}
     </>

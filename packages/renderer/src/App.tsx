@@ -138,7 +138,8 @@ const ChatBookmarkDetailPage = lazy(() => import("./components/app/ChatBookmarkD
 // load on first navigation and stay cached afterwards.
 const ChatDetailPage = lazy(() => import("./components/app/ChatDetailPage").then((m) => ({ default: m.ChatDetailPage })));
 const ChatPage = lazy(() => import("./components/app/ChatPage").then((m) => ({ default: m.ChatPage })));
-import { CommandPalette, type CommandPaletteItem } from "./components/app/CommandPalette";
+import { type CommandPaletteItem } from "./components/app/CommandPalette";
+const CommandPalette = lazy(() => import("./components/app/CommandPalette").then((m) => ({ default: m.CommandPalette })));
 import { LandingPage, type HomeTab } from "./components/app/LandingPage";
 import { RecentRunDetailCache } from "./components/app/recent-run-details";
 import { pickRandomLandingJoke } from "./components/app/landing-page-jokes";
@@ -5502,11 +5503,15 @@ export const App = () => {
       ) : null}
 
       <div data-ui="app-body" className="flex min-h-0 flex-1 text-[var(--ec-text)]">
-        <CommandPalette
-          open={commandPaletteOpen}
-          items={commandPaletteItems}
-          onClose={() => setCommandPaletteOpen(false)}
-        />
+        {commandPaletteOpen ? (
+          <Suspense fallback={null}>
+            <CommandPalette
+              open
+              items={commandPaletteItems}
+              onClose={() => setCommandPaletteOpen(false)}
+            />
+          </Suspense>
+        ) : null}
         <Sidebar
         projects={snapshot.projects}
         providerAccounts={snapshot.providerAccounts}
