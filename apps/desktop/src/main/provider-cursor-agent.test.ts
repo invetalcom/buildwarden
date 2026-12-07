@@ -1,3 +1,4 @@
+import { EventEmitter } from "node:events";
 import { sessionInstructionPrompt } from "@buildwarden/agent-runtime";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
@@ -40,6 +41,7 @@ import {
   startCursorOrchestrationMcp,
   CursorShutdownCoordinator,
   endCursorProcessTree,
+  terminateCursorProbeTree,
   terminateCursorProcessTree,
   type CursorStoredToolCall,
 } from "@buildwarden/provider-cursor-agent";
@@ -452,6 +454,25 @@ describe("CursorAgentProviderAdapter", () => {
 
     expect(killWindowsTree).toHaveBeenCalledWith(1234);
     expect(kill).not.toHaveBeenCalled();
+  });
+
+  it("ends a timed-out probe tree without blocking and falls back when taskkill fails", () => {
+    const fakeKiller = () => {
+      const emitter = new EventEmitter() as EventEmitter & { unref: () => void };
+      emitter.unref = vi.fn();
+      return emitter;
+    };
+    const kill = vi.fn(() => true);
+    const succeeded = fakeKiller();
+    terminateCursorProbeTree({ pid: 1234, kill }, "win32", () => succeeded);
+    succeeded.emit("close", 0);
+    expect(kill).not.toHaveBeenCalled();
+
+    const failed = fakeKiller();
+    terminateCursorProbeTree({ pid: 1234, kill }, "win32", () => failed);
+    failed.emit("error", new Error("spawn taskkill.exe ENOENT"));
+    failed.emit("close", 1);
+    expect(kill).toHaveBeenCalledOnce();
   });
 
   it("falls back to ordinary Cursor process termination when tree cleanup fails", () => {

@@ -541,6 +541,48 @@ const killCursorWindowsProcessTree: CursorWindowsProcessTreeKiller = (pid) => {
   return !result.error && result.status === 0;
 };
 
+type CursorProbeKiller = {
+  once(event: "error", listener: (error: Error) => void): unknown;
+  once(event: "close", listener: (code: number | null) => void): unknown;
+  unref(): void;
+};
+
+/**
+ * Ends a timed-out probe and its children without blocking: probes run on the Electron main
+ * process, where the synchronous taskkill would stall every window and request. A taskkill that
+ * cannot start or fails falls back to ending the direct child.
+ */
+export const terminateCursorProbeTree = (
+  child: CursorKillableProcess,
+  platform: NodeJS.Platform = process.platform,
+  spawnKiller: (pid: number) => CursorProbeKiller = (pid) => spawn(
+    join(process.env.SystemRoot ?? "C:\\Windows", "System32", "taskkill.exe"),
+    ["/pid", String(pid), "/T", "/F"],
+    { stdio: "ignore", windowsHide: true },
+  ),
+): void => {
+  let fellBack = false;
+  const fallback = () => {
+    if (fellBack) return;
+    fellBack = true;
+    try { child.kill(); } catch { /* the probe already exited */ }
+  };
+  if (platform !== "win32" || child.pid === undefined) {
+    fallback();
+    return;
+  }
+  try {
+    const killer = spawnKiller(child.pid);
+    killer.once("error", fallback);
+    killer.once("close", (code: number | null) => {
+      if (code !== 0) fallback();
+    });
+    killer.unref();
+  } catch {
+    fallback();
+  }
+};
+
 export const terminateCursorProcessTree = (
   child: CursorKillableProcess,
   platform: NodeJS.Platform = process.platform,
@@ -2740,7 +2782,7 @@ const runCursorAbout = async (binaryPath: string, args: string[]): Promise<Curso
     };
 
     const timeout = setTimeout(() => {
-      if (child) terminateCursorProcessTree(child);
+      if (child) terminateCursorProbeTree(child);
       finish({
         status: null,
         stdout,
