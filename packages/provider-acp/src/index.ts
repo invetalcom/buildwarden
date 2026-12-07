@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { lstat, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
+import { lstat, mkdir, open, realpath, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import {
@@ -54,6 +54,8 @@ const ACP_INITIALIZE_TIMEOUT_MS = 60_000;
 /** Reloading replays the whole transcript, so it may take a while, but never forever. */
 const ACP_SESSION_LOAD_TIMEOUT_MS = 5 * 60_000;
 const ACP_MAX_READ_CHARS = 2_000_000;
+const ACP_MAX_READ_BYTES = ACP_MAX_READ_CHARS * 4;
+const ACP_MAX_WRITE_BYTES = 10 * 1024 * 1024;
 const ACP_CANCEL_GRACE_MS = 2_000;
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -175,6 +177,42 @@ export const resolveWorkspacePath = async (workspace: string, requested: unknown
   const canonicalParent = await realpath(existing);
   assertContained(canonicalRoot, canonicalParent);
   return resolve(canonicalParent, ...missing);
+};
+
+/** Rejects writes targeting the workspace root or `.git` internals (config, hooks, etc.). */
+export const resolveWorkspaceWritePath = async (workspace: string, requested: unknown): Promise<string> => {
+  const target = await resolveWorkspacePath(workspace, requested, true);
+  const canonicalRoot = await realpath(resolve(workspace));
+  const rel = relative(canonicalRoot, target);
+  const segments = rel.split(/[\\/]+/).filter(Boolean);
+  if (segments.length === 0 || segments.some((segment) => segment.toLowerCase() === ".git")) {
+    throw new Error("The ACP agent cannot write to the workspace root or .git internals.");
+  }
+  return target;
+};
+
+/** Reads at most `maxBytes` from disk so huge files never exhaust worker memory before slicing. */
+export const readBoundedWorkspaceTextFile = async (
+  filePath: string,
+  maxChars = ACP_MAX_READ_CHARS,
+  maxBytes = ACP_MAX_READ_BYTES,
+): Promise<string> => {
+  const handle = await open(filePath, "r");
+  try {
+    const fileStat = await handle.stat();
+    const toRead = Math.min(fileStat.size, maxBytes);
+    if (toRead <= 0) return "";
+    const buffer = Buffer.allocUnsafe(toRead);
+    let offset = 0;
+    while (offset < toRead) {
+      const { bytesRead } = await handle.read(buffer, offset, toRead - offset, offset);
+      if (bytesRead <= 0) break;
+      offset += bytesRead;
+    }
+    return buffer.subarray(0, offset).toString("utf8").slice(0, maxChars);
+  } finally {
+    await handle.close();
+  }
 };
 
 const httpHeaders = (headers: Record<string, string> | undefined) =>
@@ -636,7 +674,7 @@ export class AcpHarnessAdapter implements HarnessAdapter {
       });
       connection.handleRequest("fs/read_text_file", async (raw) => {
         const params = isRecord(raw) ? raw : {};
-        const text = (await readFile(await resolveWorkspacePath(input.worktreePath, params.path), "utf8")).slice(0, ACP_MAX_READ_CHARS);
+        const text = await readBoundedWorkspaceTextFile(await resolveWorkspacePath(input.worktreePath, params.path));
         const line = typeof params.line === "number" && params.line > 0 ? params.line : null;
         const limit = typeof params.limit === "number" && params.limit > 0 ? params.limit : null;
         if (line === null && limit === null) return { content: text };
@@ -648,7 +686,10 @@ export class AcpHarnessAdapter implements HarnessAdapter {
         if (!writable) throw new Error("Writing files is not allowed in ask or plan mode.");
         const params = isRecord(raw) ? raw : {};
         if (typeof params.content !== "string") throw new Error("File content is required.");
-        const target = await resolveWorkspacePath(input.worktreePath, params.path, true);
+        if (Buffer.byteLength(params.content, "utf8") > ACP_MAX_WRITE_BYTES) {
+          throw new Error("File content exceeds the maximum allowed size for a single write.");
+        }
+        const target = await resolveWorkspaceWritePath(input.worktreePath, params.path);
         await mkdir(dirname(target), { recursive: true });
         await writeFile(target, params.content, "utf8");
         return null;
