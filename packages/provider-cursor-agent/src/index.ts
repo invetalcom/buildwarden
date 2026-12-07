@@ -534,7 +534,9 @@ const killCursorWindowsProcessTree: CursorWindowsProcessTreeKiller = (pid) => {
   const result = spawnSync(
     join(process.env.SystemRoot ?? "C:\\Windows", "System32", "taskkill.exe"),
     ["/pid", String(pid), "/T", "/F"],
-    { stdio: "ignore", windowsHide: true, timeout: 3_000 },
+    // No timeout: cancellation counts as complete once this returns, and nothing else can find the
+    // descendants a stopped taskkill did not reach.
+    { stdio: "ignore", windowsHide: true },
   );
   return !result.error && result.status === 0;
 };
