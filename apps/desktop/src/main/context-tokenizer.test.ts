@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { ContextTokenizerWorkerClient } from "./context-tokenizer-worker-client";
+import { EventEmitter } from "node:events";
+import { ContextTokenizerWorkerClient, type ContextTokenizerWorker } from "./context-tokenizer-worker-client";
 import { MAX_TOKENIZER_HISTORY_CHARS, MAX_TOKENIZER_PROMPT_CHARS, UsageService } from "./services/usage-service";
 import type { AppServiceContext } from "./services/app-service";
 
@@ -78,5 +79,39 @@ describe("ContextTokenizerWorkerClient", () => {
     const third = client.count("three", "");
     pendingResolvers.shift()!({ prompt: 3, history: 0 });
     await expect(third).resolves.toEqual({ prompt: 3, history: 0 });
+  });
+
+  it("ends a worker that timed out, so its queued jobs do not outlive the in-flight cap", async () => {
+    vi.useFakeTimers();
+    try {
+      const workers: Array<EventEmitter & { terminate: ReturnType<typeof vi.fn>; posted: unknown[] }> = [];
+      const createWorker = () => {
+        const worker = Object.assign(new EventEmitter(), {
+          posted: [] as unknown[],
+          postMessage(message: unknown) { worker.posted.push(message); },
+          ref() { return worker; },
+          unref() { return worker; },
+          terminate: vi.fn(async () => 0),
+        });
+        workers.push(worker);
+        return worker as unknown as ContextTokenizerWorker;
+      };
+      const client = new ContextTokenizerWorkerClient({ createWorker, maxInFlight: 1, requestTimeoutMs: 1_000 });
+
+      const first = client.count("one", "");
+      await vi.advanceTimersByTimeAsync(1_000);
+      await expect(first).resolves.toBeNull();
+      expect(workers[0]!.terminate).toHaveBeenCalledTimes(1);
+
+      // The next count gets a fresh worker instead of queuing behind the abandoned job.
+      const second = client.count("two", "");
+      expect(workers).toHaveLength(2);
+      const request = workers[1]!.posted[0] as { requestId: number };
+      workers[1]!.emit("message", { type: "ok", requestId: request.requestId, prompt: 2, history: 0 });
+      await expect(second).resolves.toEqual({ prompt: 2, history: 0 });
+      expect(workers[1]!.terminate).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

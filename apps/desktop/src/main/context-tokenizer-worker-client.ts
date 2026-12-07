@@ -11,6 +11,12 @@ type WorkerReply =
   | { type: "ok"; requestId: number; prompt: number; history: number }
   | { type: "error"; requestId: number };
 
+/** The part of a worker thread the client uses. */
+export type ContextTokenizerWorker = Pick<Worker, "postMessage" | "ref" | "unref" | "terminate"> & {
+  on(event: "message", listener: (message: WorkerReply) => void): unknown;
+  on(event: "error" | "exit", listener: () => void): unknown;
+};
+
 type PendingRequest = {
   resolve: (result: ContextTokenCounts | null) => void;
   timeout: ReturnType<typeof setTimeout>;
@@ -25,6 +31,8 @@ export interface ContextTokenizerClientOptions {
   now?: () => number;
   /** Test seam replacing worker execution when provided. */
   runner?: (prompt: string, history: string) => Promise<ContextTokenCounts | null>;
+  /** Test seam creating the worker thread; null when it cannot run. */
+  createWorker?: () => ContextTokenizerWorker | null;
 }
 
 const DEFAULT_MAX_IN_FLIGHT = 4;
@@ -48,7 +56,7 @@ const cacheKeyFor = (prompt: string, history: string): string =>
  * limiting so local or remote callers cannot freeze the host.
  */
 export class ContextTokenizerWorkerClient {
-  private worker: Worker | null = null;
+  private worker: ContextTokenizerWorker | null = null;
   private nextRequestId = 0;
   private disposing = false;
   private readonly pending = new Map<number, PendingRequest>();
@@ -64,6 +72,7 @@ export class ContextTokenizerWorkerClient {
   private readonly requestTimeoutMs: number;
   private readonly now: () => number;
   private readonly runner?: (prompt: string, history: string) => Promise<ContextTokenCounts | null>;
+  private readonly createWorker: () => ContextTokenizerWorker | null;
 
   constructor(options: ContextTokenizerClientOptions = {}) {
     this.maxInFlight = options.maxInFlight ?? DEFAULT_MAX_IN_FLIGHT;
@@ -73,6 +82,7 @@ export class ContextTokenizerWorkerClient {
     this.requestTimeoutMs = options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
     this.now = options.now ?? Date.now;
     this.runner = options.runner;
+    this.createWorker = options.createWorker ?? createTokenizerWorkerThread;
   }
 
   private failPending(): void {
@@ -88,13 +98,12 @@ export class ContextTokenizerWorkerClient {
     this.failPending();
   }
 
-  private getWorker(): Worker | null {
+  private getWorker(): ContextTokenizerWorker | null {
     if (this.worker) return this.worker;
     if (this.disposing) return null;
-    const workerPath = join(dirname(fileURLToPath(import.meta.url)), "context-tokenizer-worker.js");
-    if (!existsSync(workerPath)) return null;
     try {
-      const instance = new Worker(workerPath, { workerData: getCompileCacheWorkerData() });
+      const instance = this.createWorker();
+      if (!instance) return null;
       instance.on("message", (message: WorkerReply) => {
         const request = this.pending.get(message.requestId);
         if (!request) return;
@@ -118,6 +127,17 @@ export class ContextTokenizerWorkerClient {
     }
   }
 
+  /**
+   * Ends a worker that did not answer in time. Its queue still holds the timed-out job and every job
+   * behind it, so keeping it would let unfinished work grow past the in-flight cap; the requests it
+   * still holds resolve to null, and the next count starts a fresh worker.
+   */
+  private abandonWorker(instance: ContextTokenizerWorker): void {
+    if (this.worker !== instance) return;
+    this.resetWorker();
+    void instance.terminate().catch(() => {});
+  }
+
   private runInWorker(prompt: string, history: string): Promise<ContextTokenCounts | null> {
     if (this.runner) {
       return this.runner(prompt, history).catch(() => null);
@@ -129,9 +149,7 @@ export class ContextTokenizerWorkerClient {
     return new Promise<ContextTokenCounts | null>((resolve) => {
       const requestId = ++this.nextRequestId;
       const timeout = setTimeout(() => {
-        if (!this.pending.delete(requestId)) return;
-        if (this.pending.size === 0) instance.unref();
-        resolve(null);
+        if (this.pending.has(requestId)) this.abandonWorker(instance);
       }, this.requestTimeoutMs);
       this.pending.set(requestId, { resolve, timeout });
       instance.ref();
@@ -207,6 +225,12 @@ export class ContextTokenizerWorkerClient {
       await instance.terminate().catch(() => {});
     }
   }
+}
+
+function createTokenizerWorkerThread(): ContextTokenizerWorker | null {
+  const workerPath = join(dirname(fileURLToPath(import.meta.url)), "context-tokenizer-worker.js");
+  if (!existsSync(workerPath)) return null;
+  return new Worker(workerPath, { workerData: getCompileCacheWorkerData() });
 }
 
 const sharedClient = new ContextTokenizerWorkerClient();
