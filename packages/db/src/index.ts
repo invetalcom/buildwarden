@@ -5616,7 +5616,11 @@ export class BuildWardenDatabase {
    */
   getLatestRunTurnRestorePointId(runId: string): string | null {
     const row = this.first<{ pointJson: string }>("select point_json as pointJson from run_turn_restore_points where run_id = ? order by rowid desc limit 1", [runId]);
-    return row ? this.parseStoredJson<RunTurnRestorePoint>(row.pointJson, "last prompt boundary").id : null;
+    if (!row) return null;
+    const point = this.parseStoredJson<Partial<RunTurnRestorePoint> | null>(row.pointJson, "last prompt boundary");
+    // Valid JSON without an id is just as damaged; null would send Undo down the file-only path.
+    if (typeof point?.id !== "string" || !point.id) throw new Error("The stored last prompt boundary is damaged and cannot be read.");
+    return point.id;
   }
 
   getRunTurnRestorePoint(runId: string, pointId: string): RunTurnRestorePoint | null {

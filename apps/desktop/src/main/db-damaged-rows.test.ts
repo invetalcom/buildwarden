@@ -63,6 +63,17 @@ describe("damaged rows that guard recovery or later writes", () => {
     expect(db.hasCouncilRoundWithStatuses("run-1", ["ready"])).toBe(false);
   });
 
+  it("reports a newest prompt boundary without an id instead of reading it as absent", async () => {
+    const { db, exec } = await makeDb();
+    expect(db.getLatestRunTurnRestorePointId("run-1")).toBeNull();
+    exec("insert into run_turn_restore_points (id, run_id, step_id, patch, point_json) values ('point-1', 'run-1', 'step-1', null, ?)", JSON.stringify({ id: "point-1" }));
+    expect(db.getLatestRunTurnRestorePointId("run-1")).toBe("point-1");
+    for (const [index, json] of ["{}", "null", JSON.stringify({ id: "" }), JSON.stringify({ id: 7 })].entries()) {
+      exec("insert into run_turn_restore_points (id, run_id, step_id, patch, point_json) values (?, 'run-1', 'step-2', null, ?)", `bad-${String(index)}`, json);
+      expect(() => db.getLatestRunTurnRestorePointId("run-1")).toThrow("last prompt boundary is damaged");
+    }
+  });
+
   it("reports a damaged rewind journal instead of reading it as absent", async () => {
     const { db, exec } = await makeDb();
     expect(db.getPendingRunRewind("run-1")).toBeNull();
