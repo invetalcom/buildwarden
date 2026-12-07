@@ -201,6 +201,52 @@ describe("live remote state", () => {
     endLiveRunEventCapture(store, run.id);
   });
 
+  it("drops stale metadata flags like shellStreaming when a command finishes during getRunDetail", () => {
+    const store: Record<string, RecordedRunEvents> = {};
+    const streamingProgressStep: RunStepRecord = {
+      id: "shell-1",
+      runId: run.id,
+      eventType: "tool-progress",
+      title: "Shell command",
+      content: "running...",
+      metadataJson: JSON.stringify({
+        toolName: "run_shell",
+        command: "pnpm test",
+        shellStreaming: true,
+        attachments: [{ fileName: "log.txt", mimeType: "text/plain", blobId: "b".repeat(64), byteLength: 64 }],
+      }),
+      createdAt: "2026-08-28T10:00:01.000Z",
+    };
+
+    const startRevision = beginLiveRunEventCapture(store, run.id);
+    // The final tool-result omits `shellStreaming` to mark the command as finished.
+    recordLiveRunEvent(store, {
+      runId: run.id,
+      type: "tool-result",
+      title: "Shell command",
+      content: "running...\ndone",
+      createdAt: streamingProgressStep.createdAt,
+      step: {
+        ...streamingProgressStep,
+        eventType: "tool-result",
+        content: "running...\ndone",
+        metadataJson: JSON.stringify({ toolName: "run_shell", command: "pnpm test", exitCode: 0, attachmentNames: ["log.txt"] }),
+      },
+    });
+
+    const response = { run, steps: [streamingProgressStep], notes: [], diff: "" } as RunDetail;
+    const replayed = replayLiveRunEventsSince(response, store, run.id, startRevision);
+    const mergedStep = replayed.steps[0]!;
+    const mergedMeta = JSON.parse(mergedStep.metadataJson) as Record<string, unknown>;
+
+    expect(mergedStep.eventType).toBe("tool-result");
+    expect(mergedStep.content).toBe("running...\ndone");
+    expect(mergedMeta.shellStreaming).toBeUndefined();
+    expect(mergedMeta.exitCode).toBe(0);
+    expect(mergedMeta.attachments).toEqual([{ fileName: "log.txt", mimeType: "text/plain", blobId: "b".repeat(64), byteLength: 64 }]);
+    endLiveRunEventCapture(store, run.id);
+  });
+
   it("patches every derived run list from one authoritative row", () => {
     const next = applyLiveRunToSnapshot(snapshot, run).projects[0]!;
     expect(next.runs[0]).toBe(run);

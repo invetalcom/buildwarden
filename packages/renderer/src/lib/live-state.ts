@@ -125,13 +125,15 @@ const mergeReplayedRunStep = (existing: RunStepRecord, incoming: RunStepRecord):
       metadataJson: existing.metadataJson.length >= incoming.metadataJson.length ? existing.metadataJson : incoming.metadataJson,
     };
   }
-  const mergedMeta: Record<string, unknown> = { ...existingMeta };
+  // Use incoming metadata as the base so fields intentionally removed by the final step
+  // (such as `shellStreaming: true` when a shell command completes) do not stick around.
+  // Preserve only fields shortened or stripped by remote stream projection.
+  const mergedMeta: Record<string, unknown> = { ...incomingMeta };
   for (const [key, value] of Object.entries(incomingMeta)) {
     const previous = existingMeta[key];
     if (typeof value === "string" && value.endsWith(REMOTE_LIVE_TRUNCATION_SUFFIX) && typeof previous === "string") {
-      continue;
+      mergedMeta[key] = previous;
     }
-    mergedMeta[key] = value;
   }
   if (Array.isArray(existingMeta.attachments) && !Array.isArray(incomingMeta.attachments)) {
     mergedMeta.attachments = existingMeta.attachments;
