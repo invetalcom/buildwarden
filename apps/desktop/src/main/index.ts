@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { app, BrowserWindow, dialog, ipcMain, powerSaveBlocker, protocol } from "electron";
 import { ActiveWorkPower } from "./active-work-power";
 import { getDefaultDatabasePath, BuildWardenDatabase } from "@buildwarden/db";
+import { disposeContextTokenizerWorker } from "./context-tokenizer-worker-client";
 import { disposeWorktreeDiffWorker } from "./run-worktree-diff-worker";
 import { isQueueFollowUpRemoteArgs, isUpdateFollowUpQueueRemoteArgs, omittedRemoteArg } from "./follow-up-queue-remote-args";
 import {
@@ -2505,6 +2506,7 @@ const bootstrap = async (): Promise<void> => {
         await runShutdownStep("Revision verifications", () => controller.stopRevisionVerifications());
         await runShutdownStep("Agent workers", () => agentShutdown, 20_000);
         await runShutdownStep("Worktree diff worker", () => disposeWorktreeDiffWorker());
+        await runShutdownStep("Context tokenizer worker", () => disposeContextTokenizerWorker());
         if (remoteAccessServer) {
           const serverToStop = remoteAccessServer;
           remoteAccessServer = null;

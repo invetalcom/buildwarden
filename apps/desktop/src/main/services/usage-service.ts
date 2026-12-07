@@ -9,6 +9,7 @@ import {
   type UsageCostReport,
   type UsageCostReportInput,
 } from "@buildwarden/shared";
+import { countContextTokensInWorker } from "../context-tokenizer-worker-client";
 import { CursorAccountUsage } from "../cursor-account-usage";
 import { sessionUsageRoots } from "../local-session-usage";
 import { ModelPriceList } from "../model-price-list";
@@ -29,17 +30,6 @@ import { AppService } from "./app-service";
 
 export const MAX_TOKENIZER_PROMPT_CHARS = 250_000;
 export const MAX_TOKENIZER_HISTORY_CHARS = 1_000_000;
-let tokenizerPromise: Promise<(text: string) => number> | null = null;
-
-const loadCountTokens = (): Promise<(text: string) => number> => {
-  tokenizerPromise ??= import("gpt-tokenizer")
-    .then((mod) => (text: string) => mod.countTokens(text))
-    .catch((error) => {
-      tokenizerPromise = null;
-      throw error;
-    });
-  return tokenizerPromise;
-};
 
 /** Reports usage costs and subscription limits. */
 export class UsageService extends AppService<"settings"> {
@@ -150,14 +140,6 @@ export class UsageService extends AppService<"settings"> {
     if (!prompt.trim() && !history.trim()) {
       return { prompt: 0, history: 0 };
     }
-    try {
-      const count = await loadCountTokens();
-      return {
-        prompt: prompt.trim() ? count(prompt) : 0,
-        history: history.trim() ? count(history) : 0,
-      };
-    } catch {
-      return null;
-    }
+    return countContextTokensInWorker(prompt, history);
   }
 }
