@@ -7,7 +7,8 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 const requestCounts = vi.hoisted(() => vi.fn<() => Promise<{ prompt: number; history: number } | null>>(async () => null));
 vi.mock("../../lib/context-window-tokenizer-client", () => ({ requestExactContextWindowTokenCounts: requestCounts }));
 
-import { BuildWardenClientProvider, type BuildWardenClient } from "../../lib/buildwarden-client";
+import { BuildWardenClientProvider } from "../../lib/buildwarden-client";
+import type { BuildWardenClient } from "../../lib/buildwarden-client-core";
 import { ContextWindowBadge } from "./ContextWindowBadge";
 
 describe("ContextWindowBadge", () => {
