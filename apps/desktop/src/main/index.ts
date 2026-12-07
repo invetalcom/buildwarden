@@ -806,6 +806,11 @@ const bootstrap = async (): Promise<void> => {
   remoteOperations.register("getAttachmentBlob", (blobId) => controller.getAttachmentBlob(blobId),
     (args): args is [string] => args.length === 1 && isAttachmentBlobId(args[0]));
   remoteOperations.register("getStepContent", (kind, stepId) => controller.getStepContent(kind, stepId), isStepContentArgs);
+  remoteOperations.register(
+    "countContextTokens",
+    (prompt, history) => controller.countContextTokens(prompt, history),
+    (args): args is [string, string] => args.length === 2 && typeof args[0] === "string" && typeof args[1] === "string",
+  );
   remoteOperations.register("getVisualReplyFrame", (runId, stepId) => controller.getVisualReplyFrameUrl(runId, stepId),
     defineRemoteArgsValidator<"getVisualReplyFrame">((args) => args.length === 2 && args.every((value) => typeof value === "string")));
   remoteOperations.register(
@@ -2064,6 +2069,8 @@ const bootstrap = async (): Promise<void> => {
   });
   ipcMain.handle(IPC_CHANNELS.getStepContent, (_, ...args: unknown[]) =>
     isStepContentArgs(args) ? controller.getStepContent(...args) : null);
+  ipcMain.handle(IPC_CHANNELS.countContextTokens, (_, prompt: unknown, history: unknown) =>
+    typeof prompt === "string" && typeof history === "string" ? controller.countContextTokens(prompt, history) : null);
   ipcMain.handle(IPC_CHANNELS.commentProjectForgeIssue, (_, projectId: string, input) => controller.commentProjectForgeIssue(projectId, input));
   ipcMain.handle(IPC_CHANNELS.assistProjectForgeIssue, (_, projectId: string, input) => controller.assistProjectForgeIssue(projectId, input));
   ipcMain.handle(IPC_CHANNELS.getRunForgeRequestDetails, (_, runId: string, options) =>

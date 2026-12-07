@@ -334,6 +334,7 @@ export class AppController
   getSubscriptionLimitsAvailability() { return this.services.usage.getSubscriptionLimitsAvailability(); }
   useSubscriptionReset(input: SubscriptionResetInput) { return this.services.usage.useSubscriptionReset(input); }
   getUsageCostReport(input: UsageCostReportInput) { return this.services.usage.getUsageCostReport(input); }
+  countContextTokens(prompt: string, history: string) { return this.services.usage.countContextTokens(prompt, history); }
 
   // Generates and renames run and chat titles.
   renameRunTitle(id: string, title: string) { return this.services.titles.renameRunTitle(id, title); }

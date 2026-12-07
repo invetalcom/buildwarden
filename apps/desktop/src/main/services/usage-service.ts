@@ -27,6 +27,20 @@ import {
 } from "../usage-cost-report";
 import { AppService } from "./app-service";
 
+const MAX_TOKENIZER_PROMPT_CHARS = 250_000;
+const MAX_TOKENIZER_HISTORY_CHARS = 1_000_000;
+let tokenizerPromise: Promise<(text: string) => number> | null = null;
+
+const loadCountTokens = (): Promise<(text: string) => number> => {
+  tokenizerPromise ??= import("gpt-tokenizer")
+    .then((mod) => (text: string) => mod.countTokens(text))
+    .catch((error) => {
+      tokenizerPromise = null;
+      throw error;
+    });
+  return tokenizerPromise;
+};
+
 /** Reports usage costs and subscription limits. */
 export class UsageService extends AppService<"settings"> {
   /** Created on first use so no price list is read or downloaded while cost tracking is off. */
@@ -127,5 +141,19 @@ export class UsageService extends AppService<"settings"> {
     });
     const histories = sessions.histories.filter((history) => history.status !== "unavailable" || providers.some((provider) => provider.providerType === history.providerType));
     return { ...report, ...(cursor ? { accounts: [cursor.status] } : {}), histories };
+  }
+
+  async countContextTokens(prompt: string, history: string): Promise<{ prompt: number; history: number } | null> {
+    try {
+      const count = await loadCountTokens();
+      const safePrompt = prompt.length > MAX_TOKENIZER_PROMPT_CHARS ? prompt.slice(0, MAX_TOKENIZER_PROMPT_CHARS) : prompt;
+      const safeHistory = history.length > MAX_TOKENIZER_HISTORY_CHARS ? history.slice(0, MAX_TOKENIZER_HISTORY_CHARS) : history;
+      return {
+        prompt: safePrompt.trim() ? count(safePrompt) : 0,
+        history: safeHistory.trim() ? count(safeHistory) : 0,
+      };
+    } catch {
+      return null;
+    }
   }
 }

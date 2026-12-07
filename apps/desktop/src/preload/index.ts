@@ -199,6 +199,7 @@ const api: DesktopApi = {
   getAttachmentBlob: (blobId: string) => invoke(IPC_CHANNELS.getAttachmentBlob, blobId),
   getVisualReplyFrame: (runId: string, stepId: string) => invoke(IPC_CHANNELS.getVisualReplyFrame, runId, stepId),
   getStepContent: (kind, stepId) => invoke(IPC_CHANNELS.getStepContent, kind, stepId),
+  countContextTokens: (prompt, history) => invoke(IPC_CHANNELS.countContextTokens, prompt, history),
   commentProjectForgeIssue: (projectId: string, input) => invoke(IPC_CHANNELS.commentProjectForgeIssue, projectId, input),
   assistProjectForgeIssue: (projectId: string, input) => invoke(IPC_CHANNELS.assistProjectForgeIssue, projectId, input),
   getRunForgeRequestDetails: (runId: string, options) => invoke(IPC_CHANNELS.getRunForgeRequestDetails, runId, options),
