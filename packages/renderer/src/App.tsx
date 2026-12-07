@@ -1042,11 +1042,15 @@ export const App = () => {
       const isRunStillOpen = () => selectedRunIdRef.current === runId || runIdIsOpenInPanes(openRunPanesRef.current, runId);
       let fast: RunDetail;
       try {
-        fast = replayLiveRunEventsSince(
-          keepForgeRequestEventsSince(runId, forgeEventCount, await buildwarden.getRunDetail(runId)),
-          liveRunEventsRef.current,
+        fast = keepForgeRequestEventsSince(
           runId,
-          liveEventRevision,
+          forgeEventCount,
+          replayLiveRunEventsSince(
+            await buildwarden.getRunDetail(runId),
+            liveRunEventsRef.current,
+            runId,
+            liveEventRevision,
+          ),
         );
       } catch (caught) {
         if (runDetailLoadTokenRef.current[runId] === loadToken && isRunStillOpen()) {
@@ -1215,11 +1219,15 @@ export const App = () => {
       const liveEventRevision = beginLiveRunEventCapture(liveRunEventsRef.current, eventRunId);
       let fast: RunDetail;
       try {
-        fast = replayLiveRunEventsSince(
-          keepForgeRequestEventsSince(eventRunId, forgeEventCount, await buildwarden.getRunDetail(eventRunId)),
-          liveRunEventsRef.current,
+        fast = keepForgeRequestEventsSince(
           eventRunId,
-          liveEventRevision,
+          forgeEventCount,
+          replayLiveRunEventsSince(
+            await buildwarden.getRunDetail(eventRunId),
+            liveRunEventsRef.current,
+            eventRunId,
+            liveEventRevision,
+          ),
         );
       } catch (caught) {
         if (
