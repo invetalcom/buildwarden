@@ -476,6 +476,7 @@ export const App = () => {
   const publishMenuAnchorRef = useRef<HTMLDivElement>(null);
   const runPanelsMenuAnchorRef = useRef<HTMLDivElement>(null);
   const confirmDialogResolverRef = useRef<((value: boolean) => void) | null>(null);
+  const confirmDialogQueueRef = useRef<Array<{ input: ConfirmDialogState; resolve: (value: boolean) => void }>>([]);
   const [runBrowserSessions, setRunBrowserSessions] = useState<Record<string, RunBrowserSessionState>>({});
   const [runTerminalOpenLinksInApp, setRunTerminalOpenLinksInApp] = useState<Record<string, boolean>>({});
   const {
@@ -1138,7 +1139,7 @@ export const App = () => {
     }
     mergeRunDetailForRun(runId, (previous) => ({
       ...previous,
-      steps: mergeOrderedRecords(result.steps, previous.steps),
+      steps: mergeOrderedRecords(previous.steps, result.steps),
       historyPage: result.page,
     }));
   }, [buildwarden, loadRunDetailForRun, mergeRunDetailForRun, runDetailsByIdRef]);
@@ -2270,6 +2271,10 @@ export const App = () => {
 
   const requestConfirmation = useCallback((input: ConfirmDialogState) => {
     return new Promise<boolean>((resolve) => {
+      if (confirmDialogResolverRef.current) {
+        confirmDialogQueueRef.current.push({ input, resolve });
+        return;
+      }
       confirmDialogResolverRef.current = resolve;
       setConfirmDialog(input);
     });
@@ -2277,8 +2282,14 @@ export const App = () => {
 
   const resolveConfirmation = useCallback((confirmed: boolean) => {
     const resolve = confirmDialogResolverRef.current;
-    confirmDialogResolverRef.current = null;
-    setConfirmDialog(null);
+    const next = confirmDialogQueueRef.current.shift() ?? null;
+    if (next) {
+      confirmDialogResolverRef.current = next.resolve;
+      setConfirmDialog(next.input);
+    } else {
+      confirmDialogResolverRef.current = null;
+      setConfirmDialog(null);
+    }
     resolve?.(confirmed);
   }, []);
 

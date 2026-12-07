@@ -532,9 +532,9 @@ type CursorWindowsProcessTreeKiller = (pid: number) => boolean;
 
 const killCursorWindowsProcessTree: CursorWindowsProcessTreeKiller = (pid) => {
   const result = spawnSync(
-    "C:\\Windows\\System32\\taskkill.exe",
+    join(process.env.SystemRoot ?? "C:\\Windows", "System32", "taskkill.exe"),
     ["/pid", String(pid), "/T", "/F"],
-    { stdio: "ignore", windowsHide: true },
+    { stdio: "ignore", windowsHide: true, timeout: 3_000 },
   );
   return !result.error && result.status === 0;
 };
@@ -1657,6 +1657,9 @@ class CursorAcpJsonRpcConnection {
     child.stderr.on("data", (chunk: Buffer) => {
       const message = chunk.toString("utf8");
       this.stderr += message;
+      if (this.stderr.length > 16_384) {
+        this.stderr = this.stderr.slice(-16_384);
+      }
       this.devLogger?.log("cursor.stderr", { message });
     });
     child.on("error", (error) => {
@@ -2735,7 +2738,7 @@ const runCursorAbout = async (binaryPath: string, args: string[]): Promise<Curso
     };
 
     const timeout = setTimeout(() => {
-      child?.kill();
+      if (child) terminateCursorProcessTree(child);
       finish({
         status: null,
         stdout,

@@ -5,6 +5,7 @@ export { resolveClaudeCodeBinaryPath, readClaudeCodeReleaseChannel } from "./con
 import { presentToolResult, RESPONSE_PRESENTATION_INSTRUCTIONS, toolPresentation } from "@buildwarden/shared";
 import { Buffer } from "node:buffer";
 import { spawn } from "node:child_process";
+import { join } from "node:path";
 import {
   query,
   createSdkMcpServer,
@@ -533,6 +534,23 @@ export const getClaudeCodeAvailableModelsForVersion = (version: string | null): 
     };
   });
 
+const killProbeChildTree = (child: { pid?: number; kill: () => boolean }): void => {
+  if (process.platform === "win32" && child.pid !== undefined) {
+    try {
+      const killer = spawn(
+        join(process.env.SystemRoot ?? "C:\\Windows", "System32", "taskkill.exe"),
+        ["/pid", String(child.pid), "/T", "/F"],
+        { stdio: "ignore", windowsHide: true },
+      );
+      killer.unref();
+      return;
+    } catch {
+      // Fall through to direct child.kill().
+    }
+  }
+  try { child.kill(); } catch { /* ignore */ }
+};
+
 const readClaudeVersionOutput = (launch: ClaudeCodeProcessLaunch, timeoutMs: number): Promise<string> =>
   new Promise((resolve, reject) => {
     const child = spawn(launch.command, launch.args, {
@@ -548,7 +566,7 @@ const readClaudeVersionOutput = (launch: ClaudeCodeProcessLaunch, timeoutMs: num
         return;
       }
       settled = true;
-      child.kill();
+      killProbeChildTree(child);
       reject(new Error("Claude Code version probe timed out."));
     }, timeoutMs);
 
@@ -3067,7 +3085,7 @@ export async function assertClaudeCodeAvailable(config: Record<string, unknown> 
       else resolvePromise();
     };
     const timer = setTimeout(() => {
-      try { child.kill(); } catch { /* ignore */ }
+      killProbeChildTree(child);
       finish(new Error("Could not start Claude Code (timed out after 4000ms)."));
     }, 4_000);
     timer.unref?.();
