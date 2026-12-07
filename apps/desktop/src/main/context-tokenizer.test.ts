@@ -1,17 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 import { ContextTokenizerWorkerClient } from "./context-tokenizer-worker-client";
 import { MAX_TOKENIZER_HISTORY_CHARS, MAX_TOKENIZER_PROMPT_CHARS, UsageService } from "./services/usage-service";
-import type { BuildWardenDb } from "@buildwarden/db";
+import type { AppServiceContext } from "./services/app-service";
 
-const createUsageService = () =>
-  new UsageService({
-    db: {} as BuildWardenDb,
-    userDataPath: "",
-    logger: { info: () => undefined, warn: () => undefined, error: () => undefined } as never,
-    broadcast: () => undefined,
-    getSetting: () => undefined,
-    services: {} as never,
-  });
+// countContextTokens reads neither the context nor other services.
+const createUsageService = () => new UsageService({} as AppServiceContext, {} as never);
 
 describe("UsageService.countContextTokens", () => {
   it("returns null instead of truncated counts when prompt or history exceeds tokenizer limits", async () => {
