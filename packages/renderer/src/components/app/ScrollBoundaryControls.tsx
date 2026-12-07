@@ -110,7 +110,7 @@ export const ScrollBoundaryControls = ({
     <div
       role="group"
       aria-label="Scroll controls"
-      className="absolute right-2 top-1/2 z-30 flex -translate-y-1/2 flex-col overflow-hidden rounded-lg border border-[var(--ec-border-strong)] bg-[var(--ec-bg-elevated)] shadow-[var(--ec-panel-shadow)] backdrop-blur-md"
+      className="absolute right-2 top-1/2 z-30 flex -translate-y-1/2 flex-col overflow-hidden rounded-lg border border-[var(--ec-border-strong)] bg-[var(--ec-panel)] shadow-[var(--ec-panel-shadow)]"
     >
       <Button
         type="button"
