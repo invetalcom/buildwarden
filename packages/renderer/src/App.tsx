@@ -299,6 +299,8 @@ const SNAPSHOT_REFRESH_DELAY_MS = 300;
 const USAGE_SNAPSHOT_REFRESH_DELAY_MS = 5_000;
 /** For a remote host too old to announce Project Lab changes. */
 const LAB_THREAD_FALLBACK_POLL_MS = 10_000;
+/** Longer than a double-click, so its second click cannot reach the next confirmation. */
+const QUEUED_CONFIRMATION_DELAY_MS = 400;
 
 const addProjectForgeRequestToast = (
   current: ProjectForgeRequestToast[],
@@ -2285,7 +2287,14 @@ export const App = () => {
     const next = confirmDialogQueueRef.current.shift() ?? null;
     if (next) {
       confirmDialogResolverRef.current = next.resolve;
-      setConfirmDialog(next.input);
+      // Close first and show the next prompt as a new dialog after a pause. Swapped in place, the
+      // focused Confirm button stayed mounted, so the second click of a double-click or a held
+      // Enter confirmed the queued request before its prompt was read. The new dialog focuses
+      // Cancel, like every confirmation.
+      setConfirmDialog(null);
+      window.setTimeout(() => {
+        if (confirmDialogResolverRef.current === next.resolve) setConfirmDialog(next.input);
+      }, QUEUED_CONFIRMATION_DELAY_MS);
     } else {
       confirmDialogResolverRef.current = null;
       setConfirmDialog(null);
