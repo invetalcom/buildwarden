@@ -1,6 +1,7 @@
 import { flushCompileCacheSafely } from "./compile-cache";
 import { parentPort, workerData } from "node:worker_threads";
 import type {
+  ApprovalRequester,
   ChatAttachmentPayload,
   HarnessAdapter,
   HarnessRunChunk,
@@ -22,6 +23,7 @@ import { createResponseChunkStream } from "./response-chunk-stream";
 import { prepareChatWorkspaceSession } from "./chat-session-migration";
 import { createSkillRuntime, SKILL_TOOL_NAMES } from "./skill-runtime";
 import { loadAiSdkProvider } from "./provider-modules";
+import { authorizeShellCommand } from "./run-tools";
 import { reportWorkerSpawnedProcesses } from "./worker-process-reporting";
 
 interface ChatWorkerInput {
@@ -115,13 +117,27 @@ const executeHostTool = async (call: RunToolCall): Promise<RunToolResult> => {
 };
 const hostTools = request.themeToolsEnabled ? THEME_TOOLS : [];
 
+const requestChatShellApproval: ApprovalRequester = async (command, options) => {
+  // Chats have no interactive approval UI: allow only allowlisted shell commands and deny all other approvals.
+  if (options?.approvalKey) return "deny";
+  try {
+    await authorizeShellCommand(command, { shellAllowlistExtra: request.shellAllowlistExtra });
+    return "allow-once";
+  } catch {
+    return "deny";
+  }
+};
+
 const run = async () => {
   try {
     logInfo("Chat worker started.", {
       runId: request.runId,
       providerType: request.providerType,
     });
-    const harness = await createHarnessAdapter(request.providerType, { requestUserInput });
+    const harness = await createHarnessAdapter(request.providerType, {
+      requestShellApproval: requestChatShellApproval,
+      requestUserInput,
+    });
     activeHarness = harness;
     flushCompileCacheSafely();
     controller.signal.throwIfAborted();

@@ -34,6 +34,14 @@ describe("ClaudeCodeProviderAdapter", () => {
     await expect(canUseTool("mcp__other__buildwarden_tasks_delegate", {}, options)).resolves.toMatchObject({ behavior: "deny" });
     await expect(canUseTool("mcp__buildwarden__buildwarden_unknown", {}, options)).resolves.toMatchObject({ behavior: "deny" });
   });
+  it("denies Bash commands when no shell approval handler is supplied", async () => {
+    const signal = new AbortController().signal;
+    const canUseTool = buildClaudeCanUseTool({
+      runId: "r", cwd: ".", prompt: "inspect", modelId: "sonnet", inputMode: "ask", isChat: true, signal,
+    });
+    const options = { signal, suggestions: [], toolUseID: "call-bash", requestId: "req-bash" };
+    await expect(canUseTool("Bash", { command: "rm -rf /tmp/demo" }, options)).resolves.toMatchObject({ behavior: "deny" });
+  });
   it("sends browser context and screenshots together as a structured SDK user message", async () => {
     const prompt = buildClaudeSdkPrompt({
       runId: "r", cwd: ".", prompt: "Fix this button", modelId: "sonnet", inputMode: "code", signal: new AbortController().signal,

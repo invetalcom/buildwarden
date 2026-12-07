@@ -1976,7 +1976,10 @@ export const buildClaudeCanUseTool = (options: ClaudeTurnExecutionOptions): CanU
     if (!command) {
       return claudePermissionDenied("BuildWarden could not determine the shell command to approve.");
     }
-    const decision = options.requestShellApproval ? await options.requestShellApproval(command) : "allow-once";
+    if (!options.requestShellApproval) {
+      return claudePermissionDenied("Shell command execution requires approval, which is not available in this session.");
+    }
+    const decision = await options.requestShellApproval(command);
     if (decision === "deny") return claudePermissionDenied("User denied shell command execution.");
     const suggestions = shouldApplyClaudeSessionPermissions(decision) ? callbackOptions.suggestions : undefined;
     return claudePermissionAllowed(input, suggestions);
