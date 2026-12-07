@@ -220,6 +220,9 @@ export const RunEmbeddedBrowser = ({
         if (surfaceKey === lastSurfaceKey) return;
         lastSurfaceKey = surfaceKey;
         void buildwarden.setRunBrowserDesktopSurface({ runId, bounds: nextBounds, visible }).catch((surfaceError: unknown) => {
+          if (lastSurfaceKey === surfaceKey) {
+            lastSurfaceKey = null;
+          }
           if (disposed) return;
           setError(surfaceError instanceof Error ? surfaceError.message : "Could not position the browser surface.");
         });
