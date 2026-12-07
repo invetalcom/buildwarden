@@ -201,4 +201,28 @@ describe("logger console output", () => {
       "concurrent-error",
     ]);
   });
+
+  it("rotates oversized main-exit.log and bounds rotated exit log retention on initialization", async () => {
+    const exitLogPath = join(logDir, "main-exit.log");
+    writeFileSync(exitLogPath, "");
+    truncateSync(exitLogPath, 5 * 1024 * 1024);
+    writeFileSync(join(logDir, "main-exit-20260101-000001-000.log"), "old-1\n");
+    writeFileSync(join(logDir, "main-exit-20260101-000002-000.log"), "old-2\n");
+    writeFileSync(join(logDir, "main-exit-20260101-000003-000.log"), "old-3\n");
+    writeFileSync(join(logDir, "main-exit-20260101-000004-000.log"), "old-4\n");
+
+    const logger = await import("./logger");
+    logger.watchConsoleStreams([new EventEmitter()]);
+    vi.spyOn(console, "info").mockImplementation(() => undefined);
+    logger.initializeAppLogger(logDir);
+    await logger.flushAppLogger();
+
+    expect(existsSync(exitLogPath)).toBe(false);
+    const remainingRotated = readdirSync(logDir)
+      .filter((name) => /^main-exit-\d{8}-\d{6}-\d{3}\.log$/.test(name))
+      .sort();
+    expect(remainingRotated).toHaveLength(3);
+    expect(remainingRotated).not.toContain("main-exit-20260101-000001-000.log");
+    expect(remainingRotated).not.toContain("main-exit-20260101-000002-000.log");
+  });
 });

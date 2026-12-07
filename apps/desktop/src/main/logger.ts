@@ -8,6 +8,9 @@ type LogMetadata = Record<string, unknown> | undefined;
 
 const MAX_LOG_FILE_BYTES = 20 * 1024 * 1024;
 const MAX_ROTATED_LOG_FILES = 10;
+const MAX_EXIT_LOG_FILE_BYTES = 5 * 1024 * 1024;
+const MAX_ROTATED_EXIT_LOG_FILES = 3;
+const EXIT_LOG_FILE_NAME = "main-exit.log";
 
 let currentLogDirPath: string | null = null;
 let currentLogFilePath: string | null = null;
@@ -98,6 +101,36 @@ const rotateLogFileIfNeeded = () => {
   }
 };
 
+const rotateExitLogFileIfNeeded = (logDirPath: string) => {
+  const exitLogPath = join(logDirPath, EXIT_LOG_FILE_NAME);
+  let exitLogBytes = 0;
+  try {
+    exitLogBytes = statSync(exitLogPath).size;
+  } catch (error) {
+    if (errorCode(error) === "ENOENT") {
+      exitLogBytes = 0;
+    } else {
+      throw error;
+    }
+  }
+  if (exitLogBytes >= MAX_EXIT_LOG_FILE_BYTES) {
+    const rotatedPath = join(logDirPath, `main-exit-${buildRotationTimestamp(new Date())}.log`);
+    try {
+      renameSync(exitLogPath, rotatedPath);
+    } catch (error) {
+      if (errorCode(error) !== "ENOENT") {
+        throw error;
+      }
+    }
+  }
+  const rotatedExitFiles = readdirSync(logDirPath)
+    .filter((name) => /^main-exit-\d{8}-\d{6}-\d{3}\.log$/.test(name))
+    .sort((left, right) => right.localeCompare(left));
+  for (const staleFile of rotatedExitFiles.slice(MAX_ROTATED_EXIT_LOG_FILES)) {
+    rmSync(join(logDirPath, staleFile), { force: true });
+  }
+};
+
 const errorCode = (error: unknown): string | undefined =>
   error && typeof error === "object" && "code" in error ? (error as NodeJS.ErrnoException).code : undefined;
 
@@ -173,8 +206,9 @@ const flushAppLoggerOnProcessExit = (): void => {
   pendingLogChunks = [];
   pendingHasError = false;
   try {
-    // Never overlap an active async append on main.log; write abrupt-exit diagnostics to a separate file.
-    appendFileSync(join(currentLogDirPath, "main-exit.log"), payload, "utf8");
+    // Never overlap an active async append on main.log; write abrupt-exit diagnostics to a bounded separate file.
+    rotateExitLogFileIfNeeded(currentLogDirPath);
+    appendFileSync(join(currentLogDirPath, EXIT_LOG_FILE_NAME), payload, "utf8");
   } catch (error) {
     writeToConsole("error", "Failed to write exit log line", { error: normalizeError(error) });
   }
@@ -289,6 +323,11 @@ export const initializeAppLogger = (logDirPath: string) => {
     currentLogFileBytes = statSync(currentLogFilePath).size;
   } catch {
     currentLogFileBytes = 0;
+  }
+  try {
+    rotateExitLogFileIfNeeded(logDirPath);
+  } catch {
+    // Best-effort cleanup of fallback exit logs from earlier launches.
   }
   if (!exitFlushRegistered) {
     exitFlushRegistered = true;
