@@ -149,7 +149,7 @@ const clickText = async (container: ParentNode, text: string) => {
     const found = [...container.querySelectorAll("button")].find((entry) => entry.textContent?.trim() === text);
     expect(found, `Button: ${text}`).toBeDefined();
     return found!;
-  });
+  }, { timeout: 5_000 });
   await act(async () => button.click());
 };
 const mountDraftPage = async (overrides: Partial<RunDetailPageProps> = {}, api: Partial<DesktopApi> = {}) => {

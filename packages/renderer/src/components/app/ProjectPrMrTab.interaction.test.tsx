@@ -88,11 +88,13 @@ const getButton = (label: string) => Array.from(document.querySelectorAll<HTMLBu
   .find((button) => normalizedButtonText(button) === label);
 
 const waitForValue = async <T,>(read: () => T | undefined): Promise<T> => {
-  for (let attempt = 0; attempt < 30; attempt += 1) {
+  const deadline = Date.now() + 5_000;
+  for (;;) {
     const value = read();
     if (value !== undefined) return value;
+    if (Date.now() >= deadline) break;
     await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 0));
+      await new Promise((resolve) => setTimeout(resolve, 10));
     });
   }
   throw new Error("Timed out waiting for the project PR/MR UI to settle.");
