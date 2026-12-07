@@ -7,6 +7,7 @@ import type {
   RunDetail,
   RunEvent,
   RunListItem,
+  RunStepRecord,
   UserAnchoredHistoryPageInfo,
 } from "@buildwarden/shared";
 
@@ -94,6 +95,54 @@ export const recordLiveRunEvent = (store: Record<string, RecordedRunEvents>, eve
   entry.events.push({ revision: entry.revision, event });
 };
 
+const REMOTE_LIVE_TRUNCATION_SUFFIX = "\n\n… live preview truncated; full content is available after refresh.";
+
+const safeParseStepMetadata = (metadataJson: string): Record<string, unknown> | null => {
+  try {
+    const parsed = JSON.parse(metadataJson || "{}") as unknown;
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed as Record<string, unknown> : null;
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * Combines a step already returned by `getRunDetail` with a live event replayed for the same ID so
+ * remote live-stream projection (2 KB tool truncation, stripped attachments) never overwrites fuller
+ * persisted data while still applying newer non-truncated streaming updates.
+ */
+const mergeReplayedRunStep = (existing: RunStepRecord, incoming: RunStepRecord): RunStepRecord => {
+  const incomingTruncated = incoming.content.endsWith(REMOTE_LIVE_TRUNCATION_SUFFIX);
+  const content = incomingTruncated || existing.content.length > incoming.content.length
+    ? existing.content
+    : incoming.content;
+  const existingMeta = safeParseStepMetadata(existing.metadataJson);
+  const incomingMeta = safeParseStepMetadata(incoming.metadataJson);
+  if (!existingMeta || !incomingMeta) {
+    return {
+      ...incoming,
+      content,
+      metadataJson: existing.metadataJson.length >= incoming.metadataJson.length ? existing.metadataJson : incoming.metadataJson,
+    };
+  }
+  const mergedMeta: Record<string, unknown> = { ...existingMeta };
+  for (const [key, value] of Object.entries(incomingMeta)) {
+    const previous = existingMeta[key];
+    if (typeof value === "string" && value.endsWith(REMOTE_LIVE_TRUNCATION_SUFFIX) && typeof previous === "string") {
+      continue;
+    }
+    mergedMeta[key] = value;
+  }
+  if (Array.isArray(existingMeta.attachments) && !Array.isArray(incomingMeta.attachments)) {
+    mergedMeta.attachments = existingMeta.attachments;
+  }
+  return {
+    ...incoming,
+    content,
+    metadataJson: JSON.stringify(mergedMeta),
+  };
+};
+
 /** Replays live run events observed after a detail request started onto its response. */
 export const replayLiveRunEventsSince = (
   detail: RunDetail,
@@ -105,7 +154,15 @@ export const replayLiveRunEventsSince = (
   if (!entry || entry.events.length === 0) return detail;
   return entry.events
     .filter(({ revision }) => revision > revisionAtStart)
-    .reduce((current, { event }) => applyLiveRunEventToDetail(current, event), detail);
+    .reduce((current, { event }) => {
+      if (!event.step) return applyLiveRunEventToDetail(current, event);
+      const existing = current.steps.find((candidate) => candidate.id === event.step!.id);
+      if (!existing) return applyLiveRunEventToDetail(current, event);
+      return applyLiveRunEventToDetail(current, {
+        ...event,
+        step: mergeReplayedRunStep(existing, event.step),
+      });
+    }, detail);
 };
 
 /** Releases one in-flight detail capture and drops buffered events once no loads remain. */

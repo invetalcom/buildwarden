@@ -137,6 +137,70 @@ describe("live remote state", () => {
     expect(store[run.id]?.activeLoads).toBe(0);
   });
 
+  it("preserves complete tool output and hydrated attachments when replaying shortened remote events for the same step", () => {
+    const store: Record<string, RecordedRunEvents> = {};
+    const fullToolOutput = "x".repeat(4_000);
+    const truncatedToolOutput = `${"x".repeat(1_900)}\n\n… live preview truncated; full content is available after refresh.`;
+    const fullToolStep: RunStepRecord = {
+      id: "tool-1",
+      runId: run.id,
+      eventType: "tool-result",
+      title: "Shell output",
+      content: fullToolOutput,
+      metadataJson: JSON.stringify({
+        toolName: "run_shell",
+        command: "pnpm test",
+        attachments: [{ fileName: "shot.png", mimeType: "image/png", blobId: "a".repeat(64), byteLength: 512 }],
+      }),
+      createdAt: "2026-08-28T10:00:01.000Z",
+    };
+    const streamingOutputStep: RunStepRecord = {
+      id: "out-1",
+      runId: run.id,
+      eventType: "output",
+      title: "Agent output",
+      content: "Hello",
+      metadataJson: "{}",
+      createdAt: "2026-08-28T10:00:02.000Z",
+    };
+
+    const startRevision = beginLiveRunEventCapture(store, run.id);
+    // Remote live event for tool-1 arrives truncated and with attachments stripped.
+    recordLiveRunEvent(store, {
+      runId: run.id,
+      type: "tool-result",
+      title: "Shell output",
+      content: "",
+      createdAt: fullToolStep.createdAt,
+      step: {
+        ...fullToolStep,
+        content: truncatedToolOutput,
+        metadataJson: JSON.stringify({ toolName: "run_shell", command: "pnpm test", attachmentNames: ["shot.png"] }),
+      },
+    });
+    // Meanwhile a newer non-truncated streaming update arrives for out-1.
+    recordLiveRunEvent(store, {
+      runId: run.id,
+      type: "output",
+      title: "Agent output",
+      content: "Hello, world!",
+      createdAt: streamingOutputStep.createdAt,
+      step: { ...streamingOutputStep, content: "Hello, world!" },
+    });
+
+    const response = { run, steps: [fullToolStep, streamingOutputStep], notes: [], diff: "" } as RunDetail;
+    const replayed = replayLiveRunEventsSince(response, store, run.id, startRevision);
+
+    const replayedTool = replayed.steps.find((entry) => entry.id === "tool-1")!;
+    expect(replayedTool.content).toBe(fullToolOutput);
+    expect(JSON.parse(replayedTool.metadataJson)).toMatchObject({
+      toolName: "run_shell",
+      attachments: [{ fileName: "shot.png", mimeType: "image/png", blobId: "a".repeat(64), byteLength: 512 }],
+    });
+    expect(replayed.steps.find((entry) => entry.id === "out-1")?.content).toBe("Hello, world!");
+    endLiveRunEventCapture(store, run.id);
+  });
+
   it("patches every derived run list from one authoritative row", () => {
     const next = applyLiveRunToSnapshot(snapshot, run).projects[0]!;
     expect(next.runs[0]).toBe(run);
