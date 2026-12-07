@@ -2,7 +2,7 @@ import { sessionInstructionPrompt } from "@buildwarden/agent-runtime";
 import { getCursorAgentBinaryPath, getDefaultCursorAgentBinaryPath } from "./configuration";
 export { getCursorAgentBinaryPath, getDefaultCursorAgentBinaryPath, getCursorAgentBinaryPathCandidates } from "./configuration";
 import { markAgentProcess, presentToolResult, RESPONSE_PRESENTATION_INSTRUCTIONS, toolPresentation } from "@buildwarden/shared";
-import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import {
   listProcesses,
   preflightRequiredMcpServers,
@@ -528,18 +528,26 @@ export const resolveCursorAgentProcessLaunch = (binaryPath: string, args: string
 };
 
 type CursorKillableProcess = Pick<ChildProcessWithoutNullStreams, "pid" | "kill">;
-type CursorWindowsProcessTreeKiller = (pid: number) => boolean;
+const spawnCursorTaskkill = (pid: number) => spawn(
+  join(process.env.SystemRoot ?? "C:\\Windows", "System32", "taskkill.exe"),
+  ["/pid", String(pid), "/T", "/F"],
+  { stdio: "ignore", windowsHide: true },
+);
 
-const killCursorWindowsProcessTree: CursorWindowsProcessTreeKiller = (pid) => {
-  const result = spawnSync(
-    join(process.env.SystemRoot ?? "C:\\Windows", "System32", "taskkill.exe"),
-    ["/pid", String(pid), "/T", "/F"],
-    // No timeout: cancellation counts as complete once this returns, and nothing else can find the
-    // descendants a stopped taskkill did not reach.
-    { stdio: "ignore", windowsHide: true },
-  );
-  return !result.error && result.status === 0;
-};
+/**
+ * Ends a Windows process tree and resolves with whether taskkill succeeded. Asynchronous, because
+ * model discovery shuts agents down on the Electron main process. No timeout: a shutdown counts as
+ * complete once this settles, and nothing else can find the descendants a stopped taskkill missed.
+ */
+const killCursorWindowsProcessTree = (pid: number): Promise<boolean> => new Promise((resolve) => {
+  try {
+    const killer = spawnCursorTaskkill(pid);
+    killer.once("error", () => resolve(false));
+    killer.once("close", (code) => resolve(code === 0));
+  } catch {
+    resolve(false);
+  }
+});
 
 type CursorProbeKiller = {
   once(event: "error", listener: (error: Error) => void): unknown;
@@ -555,11 +563,7 @@ type CursorProbeKiller = {
 export const terminateCursorProbeTree = (
   child: CursorKillableProcess,
   platform: NodeJS.Platform = process.platform,
-  spawnKiller: (pid: number) => CursorProbeKiller = (pid) => spawn(
-    join(process.env.SystemRoot ?? "C:\\Windows", "System32", "taskkill.exe"),
-    ["/pid", String(pid), "/T", "/F"],
-    { stdio: "ignore", windowsHide: true },
-  ),
+  spawnKiller: (pid: number) => CursorProbeKiller = spawnCursorTaskkill,
 ): void => {
   let fellBack = false;
   const fallback = () => {
@@ -583,21 +587,6 @@ export const terminateCursorProbeTree = (
   }
 };
 
-export const terminateCursorProcessTree = (
-  child: CursorKillableProcess,
-  platform: NodeJS.Platform = process.platform,
-  killWindowsTree: CursorWindowsProcessTreeKiller = killCursorWindowsProcessTree,
-): void => {
-  if (platform === "win32" && child.pid !== undefined) {
-    try {
-      if (killWindowsTree(child.pid)) return;
-    } catch {
-      // Fall back to the ordinary child-process termination path.
-    }
-  }
-  child.kill();
-};
-
 /**
  * Ends the agent and everything it started, resolving once that ran. On Linux and macOS the agent
  * does not lead its own process group, so killing it alone would leave its commands running; its
@@ -607,9 +596,14 @@ export const endCursorProcessTree = async (
   child: CursorKillableProcess,
   platform: NodeJS.Platform = process.platform,
   terminatePosixTree: (pid: number) => Promise<boolean> = (pid) => terminatePosixProcessTree(pid),
+  killWindowsTree: (pid: number) => Promise<boolean> = killCursorWindowsProcessTree,
 ): Promise<void> => {
-  if (platform === "win32" || child.pid === undefined) {
-    terminateCursorProcessTree(child, platform);
+  if (child.pid === undefined) {
+    child.kill();
+    return;
+  }
+  if (platform === "win32") {
+    if (!await killWindowsTree(child.pid).catch(() => false)) child.kill();
     return;
   }
   // The tree helper has already sent SIGTERM and waited. It stops short of SIGKILL for a PID whose

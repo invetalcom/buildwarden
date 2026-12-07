@@ -42,7 +42,6 @@ import {
   CursorShutdownCoordinator,
   endCursorProcessTree,
   terminateCursorProbeTree,
-  terminateCursorProcessTree,
   type CursorStoredToolCall,
 } from "@buildwarden/provider-cursor-agent";
 
@@ -446,11 +445,11 @@ describe("CursorAgentProviderAdapter", () => {
     expect(bridgeFirst.registerCursorTool("cursor-2")).toBeUndefined();
   });
 
-  it("terminates the complete Cursor process tree on Windows", () => {
+  it("terminates the complete Cursor process tree on Windows and waits for it", async () => {
     const kill = vi.fn(() => true);
-    const killWindowsTree = vi.fn(() => true);
+    const killWindowsTree = vi.fn(async () => true);
 
-    terminateCursorProcessTree({ pid: 1234, kill }, "win32", killWindowsTree);
+    await endCursorProcessTree({ pid: 1234, kill }, "win32", undefined, killWindowsTree);
 
     expect(killWindowsTree).toHaveBeenCalledWith(1234);
     expect(kill).not.toHaveBeenCalled();
@@ -475,10 +474,10 @@ describe("CursorAgentProviderAdapter", () => {
     expect(kill).toHaveBeenCalledOnce();
   });
 
-  it("falls back to ordinary Cursor process termination when tree cleanup fails", () => {
+  it("falls back to ordinary Cursor process termination when tree cleanup fails", async () => {
     const kill = vi.fn(() => true);
 
-    terminateCursorProcessTree({ pid: 1234, kill }, "win32", () => false);
+    await endCursorProcessTree({ pid: 1234, kill }, "win32", undefined, async () => false);
 
     expect(kill).toHaveBeenCalledOnce();
   });
