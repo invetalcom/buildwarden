@@ -282,6 +282,40 @@ describe("live remote state", () => {
     endLiveRunEventCapture(store, run.id);
   });
 
+  it("keeps a newer truncated preview when it contains more usable content than the older response", () => {
+    const store: Record<string, RecordedRunEvents> = {};
+    const sparseProgress: RunStepRecord = {
+      id: "tool-2",
+      runId: run.id,
+      eventType: "tool-progress",
+      title: "Shell output",
+      content: "running...",
+      metadataJson: JSON.stringify({ toolName: "run_shell", shellStreaming: true }),
+      createdAt: "2026-08-28T10:00:01.000Z",
+    };
+    const newerTruncatedPreview = `${"y".repeat(1_900)}\n\n… live preview truncated; full content is available after refresh.`;
+
+    const startRevision = beginLiveRunEventCapture(store, run.id);
+    recordLiveRunEvent(store, {
+      runId: run.id,
+      type: "tool-result",
+      title: "Shell output",
+      content: "",
+      createdAt: sparseProgress.createdAt,
+      step: {
+        ...sparseProgress,
+        eventType: "tool-result",
+        content: newerTruncatedPreview,
+        metadataJson: JSON.stringify({ toolName: "run_shell", exitCode: 0 }),
+      },
+    });
+
+    const response = { run, steps: [sparseProgress], notes: [], diff: "" } as RunDetail;
+    const replayed = replayLiveRunEventsSince(response, store, run.id, startRevision);
+    expect(replayed.steps[0]?.content).toBe(newerTruncatedPreview);
+    endLiveRunEventCapture(store, run.id);
+  });
+
   it("patches every derived run list from one authoritative row", () => {
     const next = applyLiveRunToSnapshot(snapshot, run).projects[0]!;
     expect(next.runs[0]).toBe(run);

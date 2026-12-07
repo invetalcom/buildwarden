@@ -106,15 +106,30 @@ const safeParseStepMetadata = (metadataJson: string): Record<string, unknown> | 
   }
 };
 
+const selectReplayedText = (existing: string, incoming: string): string => {
+  if (!incoming.endsWith(REMOTE_LIVE_TRUNCATION_SUFFIX)) {
+    // Non-truncated incoming replacements are authoritative (including shorter final replacements such as ACP tool end).
+    return incoming;
+  }
+  const incomingPreviewLength = incoming.length - REMOTE_LIVE_TRUNCATION_SUFFIX.length;
+  const existingTruncated = existing.endsWith(REMOTE_LIVE_TRUNCATION_SUFFIX);
+  const existingBodyLength = existingTruncated
+    ? existing.length - REMOTE_LIVE_TRUNCATION_SUFFIX.length
+    : existing.length;
+  // Preserve existing full output when it is at least as full as the preview; otherwise keep the richer newer preview.
+  if (!existingTruncated && existingBodyLength >= incomingPreviewLength) {
+    return existing;
+  }
+  return existingBodyLength > incomingPreviewLength ? existing : incoming;
+};
+
 /**
  * Combines a step already returned by `getRunDetail` with a live event replayed for the same ID so
  * remote live-stream projection (2 KB tool truncation, stripped attachments) never overwrites fuller
- * persisted data while still applying newer non-truncated streaming updates.
+ * persisted data while still applying newer streaming previews and final replacements.
  */
 const mergeReplayedRunStep = (existing: RunStepRecord, incoming: RunStepRecord): RunStepRecord => {
-  const incomingTruncated = incoming.content.endsWith(REMOTE_LIVE_TRUNCATION_SUFFIX);
-  // Accept non-truncated incoming replacements even when shorter than progress text (e.g. ACP tool end).
-  const content = incomingTruncated ? existing.content : incoming.content;
+  const content = selectReplayedText(existing.content, incoming.content);
   const existingMeta = safeParseStepMetadata(existing.metadataJson);
   const incomingMeta = safeParseStepMetadata(incoming.metadataJson);
   if (!existingMeta || !incomingMeta) {
@@ -130,8 +145,8 @@ const mergeReplayedRunStep = (existing: RunStepRecord, incoming: RunStepRecord):
   const mergedMeta: Record<string, unknown> = { ...incomingMeta };
   for (const [key, value] of Object.entries(incomingMeta)) {
     const previous = existingMeta[key];
-    if (typeof value === "string" && value.endsWith(REMOTE_LIVE_TRUNCATION_SUFFIX) && typeof previous === "string") {
-      mergedMeta[key] = previous;
+    if (typeof value === "string" && typeof previous === "string") {
+      mergedMeta[key] = selectReplayedText(previous, value);
     }
   }
   if (Array.isArray(existingMeta.attachments) && !Array.isArray(incomingMeta.attachments)) {
