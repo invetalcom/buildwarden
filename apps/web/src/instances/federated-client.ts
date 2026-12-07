@@ -344,7 +344,7 @@ export class FederatedWorkspace {
     }
     const entry = this.entry(owner);
     const result = await rawClientCall(entry.client!, method, wireArgs);
-    const isWrite = !INPUT_METHODS.has(method) && !/^(get|list|check|query|search|is|open|pick|report)/.test(method);
+    const isWrite = !INPUT_METHODS.has(method) && !/^(get|list|check|query|search|is|open|pick|report|count)/.test(method);
     if (isWrite) await this.manager.refresh(entry.connection.id, true);
     if (ORGANIZATION_METHODS.has(method)) return this.snapshot(defaultId).runOrganization;
     if (method === "getSubscriptionLimits" || method === "useSubscriptionReset") {
