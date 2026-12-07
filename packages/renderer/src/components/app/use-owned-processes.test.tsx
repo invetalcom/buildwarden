@@ -7,8 +7,8 @@ import { BuildWardenClientProvider } from "../../lib/buildwarden-client";
 import type { BuildWardenClient } from "../../lib/buildwarden-client-core";
 import { useOwnedProcesses } from "./use-owned-processes";
 
-const Probe = ({ runId }: { runId: string }) => {
-  useOwnedProcesses("run", runId);
+const Probe = ({ kind, runId }: { kind: "run" | "chat"; runId: string }) => {
+  useOwnedProcesses(kind, runId);
   return null;
 };
 
@@ -33,9 +33,12 @@ describe("useOwnedProcesses", () => {
     vi.useRealTimers();
   });
 
-  const renderWith = async (processes: Array<{ status: "running" | "exited" }>) => {
+  const renderWith = async (
+    processes: Array<{ status: "running" | "exited"; role?: "agent" | "command" }>,
+    kind: "run" | "chat" = "run",
+  ) => {
     const getOwnedProcesses = vi.fn(async () => ({
-      owner: { kind: "run" as const, id: "run-1" }, supported: true, updatedAt: "2026-12-07T10:00:00.000Z", processes,
+      owner: { kind, id: "run-1" }, supported: true, updatedAt: "2026-12-07T10:00:00.000Z", processes,
     }));
     const client = {
       capabilities: { processInspection: true, runMutations: true, chatMutations: true },
@@ -44,7 +47,7 @@ describe("useOwnedProcesses", () => {
     } as unknown as BuildWardenClient;
     act(() => root.render(
       <BuildWardenClientProvider client={client}>
-        <Probe runId="run-1" />
+        <Probe kind={kind} runId="run-1" />
       </BuildWardenClientProvider>,
     ));
     // Lets the initial read settle, so the snapshot holds the processes.
@@ -68,5 +71,17 @@ describe("useOwnedProcesses", () => {
     const { getOwnedProcesses } = await renderWith([{ status: "exited" }]);
     act(() => vi.advanceTimersByTime(60_000));
     expect(getOwnedProcesses).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not keep the observation open for a chat whose only live process is its hidden agent", async () => {
+    const { getOwnedProcesses } = await renderWith([{ status: "running", role: "agent" }], "chat");
+    act(() => vi.advanceTimersByTime(60_000));
+    expect(getOwnedProcesses).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the observation open for a chat with a visible live process", async () => {
+    const { getOwnedProcesses } = await renderWith([{ status: "running", role: "agent" }, { status: "running", role: "command" }], "chat");
+    act(() => vi.advanceTimersByTime(20_000));
+    expect(getOwnedProcesses).toHaveBeenCalledTimes(2);
   });
 });

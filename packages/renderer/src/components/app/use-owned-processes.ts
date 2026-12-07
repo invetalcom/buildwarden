@@ -131,8 +131,10 @@ export const useOwnedProcesses = (kind: OwnedProcessOwnerKind, id: string | null
   // The host probes listening ports every few seconds only while someone looks at processes; a read
   // keeps that window open (30 s). Only an owner with a live process has ports to show, and the
   // observation is shared by every owner, so an empty view must not keep it open. Changes arrive as
-  // events, so the result is not needed.
-  const hasLiveProcess = snapshot?.processes.some((process) => process.status !== "exited") === true;
+  // events, so the result is not needed. A chat shows no agent rows, so its agent alone has no
+  // ports on screen and does not count; a run's process panel can show agents.
+  const hasLiveProcess = snapshot?.processes.some((process) =>
+    process.status !== "exited" && (kind === "run" || process.role !== "agent")) === true;
   useEffect(() => {
     if (!available || !owner || !hasLiveProcess) return;
     const heartbeat = window.setInterval(() => {
