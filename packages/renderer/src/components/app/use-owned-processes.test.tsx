@@ -33,19 +33,27 @@ describe("useOwnedProcesses", () => {
     vi.useRealTimers();
   });
 
-  it("keeps the host's port observation open while mounted and stops when unmounted", () => {
-    const getOwnedProcesses = vi.fn(async () => ({ owner: { kind: "run" as const, id: "run-1" }, processes: [] }));
+  const renderWith = async (processes: Array<{ status: "running" | "exited" }>) => {
+    const getOwnedProcesses = vi.fn(async () => ({
+      owner: { kind: "run" as const, id: "run-1" }, supported: true, updatedAt: "2026-12-07T10:00:00.000Z", processes,
+    }));
     const client = {
       capabilities: { processInspection: true, runMutations: true, chatMutations: true },
       getOwnedProcesses,
       onOwnedProcessesChanged: () => () => undefined,
     } as unknown as BuildWardenClient;
-
     act(() => root.render(
       <BuildWardenClientProvider client={client}>
         <Probe runId="run-1" />
       </BuildWardenClientProvider>,
     ));
+    // Lets the initial read settle, so the snapshot holds the processes.
+    await act(async () => { await Promise.resolve(); });
+    return { client, getOwnedProcesses };
+  };
+
+  it("keeps the host port observation open while a process runs and stops when unmounted", async () => {
+    const { client, getOwnedProcesses } = await renderWith([{ status: "running" }]);
     expect(getOwnedProcesses).toHaveBeenCalledTimes(1);
 
     act(() => vi.advanceTimersByTime(20_000));
@@ -54,5 +62,11 @@ describe("useOwnedProcesses", () => {
     act(() => root.render(<BuildWardenClientProvider client={client}>{null}</BuildWardenClientProvider>));
     act(() => vi.advanceTimersByTime(60_000));
     expect(getOwnedProcesses).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not keep the shared observation open for a view without live processes", async () => {
+    const { getOwnedProcesses } = await renderWith([{ status: "exited" }]);
+    act(() => vi.advanceTimersByTime(60_000));
+    expect(getOwnedProcesses).toHaveBeenCalledTimes(1);
   });
 });

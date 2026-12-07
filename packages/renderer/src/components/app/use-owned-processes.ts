@@ -122,17 +122,24 @@ export const useOwnedProcesses = (kind: OwnedProcessOwnerKind, id: string | null
         if (!disposed) setError(caught instanceof Error ? caught.message : "Could not load processes.");
       },
     );
-    // The host probes listening ports every few seconds only while someone looks at processes; a
-    // read keeps that window open (30 s). Changes arrive as events, so the result is not needed.
-    const heartbeat = window.setInterval(() => {
-      if (document.visibilityState === "visible") void client.getOwnedProcesses(owner).catch(() => undefined);
-    }, OBSERVATION_HEARTBEAT_MS);
     return () => {
       disposed = true;
-      window.clearInterval(heartbeat);
       unsubscribe();
     };
   }, [available, client, owner, ownerKey]);
+
+  // The host probes listening ports every few seconds only while someone looks at processes; a read
+  // keeps that window open (30 s). Only an owner with a live process has ports to show, and the
+  // observation is shared by every owner, so an empty view must not keep it open. Changes arrive as
+  // events, so the result is not needed.
+  const hasLiveProcess = snapshot?.processes.some((process) => process.status !== "exited") === true;
+  useEffect(() => {
+    if (!available || !owner || !hasLiveProcess) return;
+    const heartbeat = window.setInterval(() => {
+      if (document.visibilityState === "visible") void client.getOwnedProcesses(owner).catch(() => undefined);
+    }, OBSERVATION_HEARTBEAT_MS);
+    return () => window.clearInterval(heartbeat);
+  }, [available, client, hasLiveProcess, owner]);
 
   const act = useCallback(async (input: ProcessActionInput) => {
     if (!owner) return;
