@@ -5610,6 +5610,15 @@ export class BuildWardenDatabase {
       .map(({ id, stepId, prompt, createdAt, commandType, filesAvailable }) => ({ id, stepId, prompt, createdAt, commandType, filesAvailable }));
   }
 
+  /**
+   * The newest prompt boundary of a run, read strictly: a damaged newest row throws instead of
+   * falling back to an older boundary, which would undo more than the last prompt.
+   */
+  getLatestRunTurnRestorePointId(runId: string): string | null {
+    const row = this.first<{ pointJson: string }>("select point_json as pointJson from run_turn_restore_points where run_id = ? order by rowid desc limit 1", [runId]);
+    return row ? this.parseStoredJson<RunTurnRestorePoint>(row.pointJson, "last prompt boundary").id : null;
+  }
+
   getRunTurnRestorePoint(runId: string, pointId: string): RunTurnRestorePoint | null {
     const row = this.first<{ pointJson: string; patch: string | null }>("select point_json as pointJson, patch from run_turn_restore_points where run_id = ? and id = ?", [runId, pointId]);
     const parsed = row ? this.parseJsonValue<RunTurnRestorePoint>(row.pointJson) : null;

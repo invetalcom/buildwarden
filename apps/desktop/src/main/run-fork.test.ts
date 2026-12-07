@@ -314,6 +314,19 @@ describe("forkRun", () => {
     await expect(controller.rewindRun({ runId: run.id, restorePointId: "point-2", mode: "conversation" })).rejects.toThrow("Wait for validation");
   });
 
+  it("does not undo to an older prompt when the newest prompt boundary is damaged", async () => {
+    const { db, controller, run, dbPath } = await setup();
+    const later = db.appendRunStep(run.id, "log", "Follow-up command", "Third turn", user("follow-up"));
+    const raw = new DatabaseSync(dbPath);
+    try {
+      raw.prepare("insert into run_turn_restore_points (id, run_id, step_id, patch, point_json) values ('point-3', ?, ?, null, '{not json')").run(run.id, later.id);
+    } finally {
+      raw.close();
+    }
+    await expect(controller.undoRunToLastPrompt(run.id)).rejects.toThrow("last prompt boundary is damaged");
+    expect(db.getRunSteps(run.id).map((entry) => entry.content)).toContain("Wrote turn two.");
+  });
+
   it("refuses to rewind a run that has handed out tasks", async () => {
     const { db, controller, run } = await setup();
     db.updateRunConfiguration(run.id, { delegationEnabled: true });

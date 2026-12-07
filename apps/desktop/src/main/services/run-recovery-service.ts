@@ -256,9 +256,9 @@ export class RunRecoveryService extends AppService<
   }
 
   async undoRunToLastPrompt(runId: string): Promise<void> {
-    const latest = this.db.listRunTurnRestorePoints(runId).at(-1);
-    if (latest) {
-      await this.rewindRun({ runId, restorePointId: latest.id, mode: "conversation-and-files" });
+    const latestId = this.db.getLatestRunTurnRestorePointId(runId);
+    if (latestId) {
+      await this.rewindRun({ runId, restorePointId: latestId, mode: "conversation-and-files" });
       return;
     }
     const initialRun = this.db.getRun(runId);

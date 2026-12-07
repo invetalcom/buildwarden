@@ -135,6 +135,7 @@ const createHarness = (overrides: DbOverrides = {}) => {
     setSetting: calls.setSetting,
     deleteSetting: calls.deleteSetting,
     listRunTurnRestorePoints: vi.fn(() => []),
+    getLatestRunTurnRestorePointId: vi.fn(() => null),
     listAutomationWorkflowRuns: vi.fn(() => []),
     hasAutomationWorkflowRunWithStatuses: vi.fn(() => false),
     getPrWatch: vi.fn(() => null),
