@@ -46,4 +46,21 @@ describe("CodeMirrorFileViewer", () => {
     expect(container.querySelector(".cm-editor")).not.toBeNull();
     expect(container.textContent).toContain("plain text");
   });
+
+  it("emits tok-* classes so theme syntax variables style dark-mode previews", async () => {
+    const { javascript } = await import("@codemirror/lang-javascript");
+    loadLanguageExtension.mockResolvedValue(javascript());
+    container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+
+    await act(async () => {
+      root?.render(<CodeMirrorFileViewer content={'const greeting = "hello";'} filePath="example.js" />);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(container.querySelector(".tok-keyword")).not.toBeNull();
+    expect(container.querySelector(".tok-string")).not.toBeNull();
+  });
 });
