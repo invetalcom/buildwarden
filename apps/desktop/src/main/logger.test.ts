@@ -1,5 +1,5 @@
 import { EventEmitter } from "node:events";
-import { appendFileSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, truncateSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -84,7 +84,7 @@ describe("logger console output", () => {
     expect(lines.map((line) => line.message)).toEqual(["Application logger initialized.", "queued-before-shutdown"]);
   });
 
-  it("flushes urgent errors synchronously without duplicating an already in-flight async batch", async () => {
+  it("serializes urgent errors behind an already in-flight async batch without duplicating or interleaving", async () => {
     const pendingWrites: Array<() => void> = [];
     const appendFileMock = vi.fn((filePath: string, payload: string) => new Promise<void>((resolve) => {
       pendingWrites.push(() => {
@@ -104,17 +104,12 @@ describe("logger console output", () => {
       await new Promise<void>((resolve) => setImmediate(resolve));
       expect(appendFileMock).toHaveBeenCalledTimes(1);
 
-      // Logging an error flushes queued lines synchronously without replaying the active append.
+      // Logging an error while an async append is open waits for the active write rather than overlapping main.log.
       logger.logInfo("queued-before-error");
       logger.logError("urgent-error");
+      expect(existsSync(join(logDir, "main.log"))).toBe(false);
 
-      const beforeCompletion = readFileSync(join(logDir, "main.log"), "utf8")
-        .trim()
-        .split("\n")
-        .map((line) => (JSON.parse(line) as { message: string }).message);
-      expect(beforeCompletion).toEqual(["queued-before-error", "urgent-error"]);
-
-      // Completing the delayed async append writes its batch exactly once.
+      // Completing the delayed async append flushes the queued error synchronously right after, in exact order.
       const flushPromise = logger.flushAppLogger();
       pendingWrites.shift()!();
       await flushPromise;
@@ -124,10 +119,10 @@ describe("logger console output", () => {
         .split("\n")
         .map((line) => (JSON.parse(line) as { message: string }).message);
       expect(afterCompletion).toEqual([
-        "queued-before-error",
-        "urgent-error",
         "Application logger initialized.",
         "in-flight-line",
+        "queued-before-error",
+        "urgent-error",
       ]);
     } finally {
       vi.doUnmock("node:fs/promises");
@@ -158,13 +153,12 @@ describe("logger console output", () => {
       await new Promise<void>((resolve) => setImmediate(resolve));
       expect(appendFileMock).toHaveBeenCalledTimes(1);
 
-      // Synchronous errors push main.log past the 20 MiB threshold while the async append is still open.
-      logger.logError("crosses-threshold");
-      logger.logError("while-in-flight");
+      // An error logged while the async append is still open does not rotate or write out from under the open handle.
+      logger.logError("queued-error-after-threshold");
       const rotatedWhileOpen = readdirSync(logDir).filter((name) => /^main-\d{8}-\d{6}-\d{3}\.log$/.test(name));
       expect(rotatedWhileOpen).toHaveLength(0);
 
-      // Once the in-flight append completes, rotation runs cleanly with all pre-rotation lines in the rotated file.
+      // Once the in-flight append completes (crossing 20 MiB), the follow-up flush rotates cleanly first.
       const flushPromise = logger.flushAppLogger();
       pendingWrites.shift()!();
       await flushPromise;
@@ -172,15 +166,39 @@ describe("logger console output", () => {
       const rotatedAfterCompletion = readdirSync(logDir).filter((name) => /^main-\d{8}-\d{6}-\d{3}\.log$/.test(name));
       expect(rotatedAfterCompletion).toHaveLength(1);
 
-      // Writing after rotation starts a fresh main.log whose size reflects only the post-rotation entry.
-      logger.logError("after-rotation");
+      // The post-rotation error landed in the fresh main.log and its size accounting matches disk.
       const freshContent = readFileSync(mainLogPath, "utf8");
       const freshLines = freshContent.trim().split("\n").map((line) => (JSON.parse(line) as { message: string }).message);
-      expect(freshLines).toEqual(["after-rotation"]);
+      expect(freshLines).toEqual(["queued-error-after-threshold"]);
       expect(statSync(mainLogPath).size).toBe(Buffer.byteLength(freshContent, "utf8"));
       expect(readdirSync(logDir).filter((name) => /^main-\d{8}-\d{6}-\d{3}\.log$/.test(name))).toHaveLength(1);
     } finally {
       vi.doUnmock("node:fs/promises");
     }
+  });
+
+  it("keeps every JSON line valid when an error is logged concurrently with a multi-megabyte async warning", async () => {
+    const logger = await import("./logger");
+    logger.watchConsoleStreams([new EventEmitter()]);
+    vi.spyOn(console, "info").mockImplementation(() => undefined);
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    logger.initializeAppLogger(logDir);
+
+    logger.logWarn("huge-warning", { payload: "x".repeat(2 * 1024 * 1024) });
+    // Let setImmediate start the real 2 MiB async appendFile, then immediately log an error.
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    logger.logError("concurrent-error");
+    await logger.flushAppLogger();
+
+    const parsed = readFileSync(join(logDir, "main.log"), "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as { message: string });
+    expect(parsed.map((entry) => entry.message)).toEqual([
+      "Application logger initialized.",
+      "huge-warning",
+      "concurrent-error",
+    ]);
   });
 });

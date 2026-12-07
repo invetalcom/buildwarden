@@ -14,6 +14,7 @@ let currentLogFilePath: string | null = null;
 let currentLogFileBytes = 0;
 let logFileGeneration = 0;
 let pendingLogChunks: string[] = [];
+let pendingHasError = false;
 let inFlightLogWrite: Promise<void> | null = null;
 let logDrainScheduled = false;
 let exitFlushRegistered = false;
@@ -148,15 +149,34 @@ const writeToConsole = (level: LogLevel, message: string, metadata: LogMetadata)
 };
 
 export const flushAppLoggerSync = (): void => {
-  if (!currentLogFilePath || pendingLogChunks.length === 0) return;
+  if (!currentLogFilePath || pendingLogChunks.length === 0 || inFlightLogWrite) return;
   const payload = pendingLogChunks.join("");
   pendingLogChunks = [];
+  pendingHasError = false;
   try {
     rotateLogFileIfNeeded();
     appendFileSync(currentLogFilePath, payload, "utf8");
     currentLogFileBytes += Buffer.byteLength(payload, "utf8");
   } catch (error) {
     writeToConsole("error", "Failed to write log line", { error: normalizeError(error) });
+  }
+};
+
+const flushAppLoggerOnProcessExit = (): void => {
+  if (pendingLogChunks.length === 0) return;
+  if (!inFlightLogWrite) {
+    flushAppLoggerSync();
+    return;
+  }
+  if (!currentLogDirPath) return;
+  const payload = pendingLogChunks.join("");
+  pendingLogChunks = [];
+  pendingHasError = false;
+  try {
+    // Never overlap an active async append on main.log; write abrupt-exit diagnostics to a separate file.
+    appendFileSync(join(currentLogDirPath, "main-exit.log"), payload, "utf8");
+  } catch (error) {
+    writeToConsole("error", "Failed to write exit log line", { error: normalizeError(error) });
   }
 };
 
@@ -183,6 +203,7 @@ const drainPendingLogChunks = (): void => {
   const writeGeneration = logFileGeneration;
   const payload = pendingLogChunks.join("");
   pendingLogChunks = [];
+  pendingHasError = false;
   const writePromise = appendFile(targetPath, payload, "utf8")
     .then(() => {
       if (currentLogFilePath === targetPath) {
@@ -205,7 +226,11 @@ const drainPendingLogChunks = (): void => {
         inFlightLogWrite = null;
       }
       if (pendingLogChunks.length > 0) {
-        drainPendingLogChunks();
+        if (pendingHasError) {
+          flushAppLoggerSync();
+        } else {
+          drainPendingLogChunks();
+        }
       } else if (currentLogFilePath && currentLogFileBytes >= MAX_LOG_FILE_BYTES) {
         try {
           rotateLogFileIfNeeded();
@@ -238,8 +263,12 @@ const writeLogLine = (level: LogLevel, message: string, metadata?: LogMetadata) 
   if (currentLogFilePath) {
     pendingLogChunks.push(`${line}\n`);
     if (level === "error") {
-      // Flush errors synchronously so fatal/crash logs are durable before process exit.
-      flushAppLoggerSync();
+      if (!inFlightLogWrite) {
+        // Flush errors synchronously when idle so crash logs are durable without overlapping an active async append.
+        flushAppLoggerSync();
+      } else {
+        pendingHasError = true;
+      }
     } else {
       scheduleLogDrain();
     }
@@ -263,7 +292,7 @@ export const initializeAppLogger = (logDirPath: string) => {
   }
   if (!exitFlushRegistered) {
     exitFlushRegistered = true;
-    process.once("exit", flushAppLoggerSync);
+    process.once("exit", flushAppLoggerOnProcessExit);
   }
   writeLogLine("info", "Application logger initialized.", {
     logDirPath,
