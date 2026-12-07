@@ -5637,7 +5637,9 @@ export class BuildWardenDatabase {
 
   getPendingRunRewind(runId: string): PendingRunRewind | null {
     const row = this.first<{ json: string }>("select operation_json as json from run_rewind_operations where run_id = ?", [runId]);
-    return row ? this.parseJsonValue<PendingRunRewind>(row.json) : null;
+    // An unreadable journal may hold the stage and safety patch of a rewind that already changed
+    // files. Reading it as absent would let a new rewind overwrite that recovery state.
+    return row ? this.parseStoredJson<PendingRunRewind>(row.json, "rewind journal") : null;
   }
 
   listPendingRewindWorkspaces(): string[] {

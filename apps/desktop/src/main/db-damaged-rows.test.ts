@@ -62,4 +62,11 @@ describe("damaged rows that guard recovery or later writes", () => {
     expect(db.hasCouncilRoundWithStatuses("run-1", ["reviewing", "assessing", "applying"])).toBe(true);
     expect(db.hasCouncilRoundWithStatuses("run-1", ["ready"])).toBe(false);
   });
+
+  it("reports a damaged rewind journal instead of reading it as absent", async () => {
+    const { db, exec } = await makeDb();
+    expect(db.getPendingRunRewind("run-1")).toBeNull();
+    exec("insert into run_rewind_operations (run_id, operation_json) values ('run-1', '{not json')");
+    expect(() => db.getPendingRunRewind("run-1")).toThrow("rewind journal is damaged");
+  });
 });
