@@ -464,7 +464,9 @@ const removeEmptyDirectoryIfPossible = async (dirPath: string): Promise<boolean>
     return true;
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
-    if (code === "ENOENT" || code === "ENOTEMPTY" || code === "EEXIST" || code === "EBUSY" || code === "EPERM") {
+    // Missing or still in use by another worktree. Permission and lock failures are real cleanup
+    // failures and reach removeWorktree's error list.
+    if (code === "ENOENT" || code === "ENOTEMPTY" || code === "EEXIST") {
       return false;
     }
     throw error;
