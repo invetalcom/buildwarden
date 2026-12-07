@@ -346,7 +346,12 @@ export const RunActionDialogs = ({
             <Button
               size="sm"
               variant={confirmDialog.confirmVariant ?? "default"}
-              onClick={() => onResolveConfirmation(true)}
+              // A click that continues a double-click (detail > 1, measured with the system's own
+              // double-click time) started on an earlier dialog and must not confirm this one.
+              onClick={(event) => {
+                if (event.detail > 1) return;
+                onResolveConfirmation(true);
+              }}
             >
               {confirmDialog.confirmLabel}
             </Button>
