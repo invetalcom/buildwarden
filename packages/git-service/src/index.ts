@@ -460,12 +460,14 @@ const pathExists = async (p: string): Promise<boolean> => {
 
 export const removeEmptyDirectoryIfPossible = async (dirPath: string): Promise<boolean> => {
   try {
+    // A symlinked root stays. On Windows rmdir removes a junction or directory link itself, so it
+    // is checked first; POSIX rmdir refuses one with ENOTDIR.
+    if ((await lstat(dirPath)).isSymbolicLink()) return false;
     await rmdir(dirPath);
     return true;
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
-    // Missing, still in use by another worktree, or not a real directory (a symlinked root, which
-    // rmdir never removes).
+    // Missing, still in use by another worktree, or not a real directory.
     if (code === "ENOENT" || code === "ENOTEMPTY" || code === "EEXIST" || code === "ENOTDIR") {
       return false;
     }

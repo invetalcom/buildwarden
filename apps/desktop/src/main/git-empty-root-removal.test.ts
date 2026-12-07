@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -51,11 +51,10 @@ describe("removeEmptyDirectoryIfPossible", () => {
     const target = join(root, "target");
     mkdirSync(target);
     const link = join(root, "link");
+    // A junction on Windows, which rmdir would remove; a symlink elsewhere.
     symlinkSync(target, link, "junction");
-    // POSIX rmdir refuses a symlink with ENOTDIR; Windows reports a junction differently, so the
-    // error is simulated there.
-    if (process.platform === "win32") fsMock.rmdirError = errno("ENOTDIR");
     await expect(removeEmptyDirectoryIfPossible(link)).resolves.toBe(false);
+    expect(lstatSync(link).isSymbolicLink()).toBe(true);
     expect(existsSync(target)).toBe(true);
   });
 
