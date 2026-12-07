@@ -817,7 +817,8 @@ export class BuildWardenDatabase {
 
   listSkillPackages(): SkillPackageRecord[] {
     return this.all<{ record_json: string }>("select record_json from skill_packages order by id")
-      .map((row) => JSON.parse(row.record_json) as SkillPackageRecord);
+      .map((row) => this.parseJsonValue<SkillPackageRecord>(row.record_json))
+      .filter((record): record is SkillPackageRecord => record !== null);
   }
 
   saveSkillPackage(record: SkillPackageRecord): void {
@@ -831,7 +832,7 @@ export class BuildWardenDatabase {
 
   getSessionSkills(kind: "run" | "chat", id: string): SkillSessionSnapshot | null {
     const row = this.first<{ snapshot_json: string }>("select snapshot_json from skill_session_state where owner_kind = ? and owner_id = ?", [kind, id]);
-    return row ? JSON.parse(row.snapshot_json) as SkillSessionSnapshot : null;
+    return row ? this.parseJsonValue<SkillSessionSnapshot>(row.snapshot_json) : null;
   }
 
   setSessionSkills(kind: "run" | "chat", id: string, snapshot: SkillSessionSnapshot): void {
@@ -1089,7 +1090,10 @@ export class BuildWardenDatabase {
     const sections = this.all<RunSectionRecord>("select id, name, position, color from run_sections order by position, id");
     const runs = this.all<{ runId: string; sectionId: string | null; tagsJson: string }>(
       "select run_id as runId, section_id as sectionId, tags_json as tagsJson from run_organization",
-    ).map(({ tagsJson, ...record }): RunOrganizationRecord => ({ ...record, tags: JSON.parse(tagsJson) as string[] }));
+    ).map(({ tagsJson, ...record }): RunOrganizationRecord => {
+      const parsed = this.parseJsonValue<unknown>(tagsJson);
+      return { ...record, tags: Array.isArray(parsed) ? parsed.filter((tag): tag is string => typeof tag === "string") : [] };
+    });
     const color = this.first<{ value: string }>("select value from app_settings where key = ?", [APP_SETTING_KEYS.uncategorizedRunSectionColor])?.value;
     return { sections, runs, ...(isRunSectionColor(color) ? { uncategorizedColor: color } : {}) };
   }
@@ -2000,8 +2004,9 @@ export class BuildWardenDatabase {
 
   getAutomationWorkflowRun(workflowRunId: string): AutomationWorkflowRun {
     const row = this.first<{ recordJson: string }>("select record_json as recordJson from automation_workflow_runs where id = ?", [workflowRunId]);
-    if (!row) throw new Error("Automation workflow run not found.");
-    return JSON.parse(row.recordJson) as AutomationWorkflowRun;
+    const parsed = row ? this.parseJsonValue<AutomationWorkflowRun>(row.recordJson) : null;
+    if (!parsed) throw new Error("Automation workflow run not found.");
+    return parsed;
   }
 
   /** Newest first. */
@@ -2025,7 +2030,9 @@ export class BuildWardenDatabase {
     return this.all<{ recordJson: string }>(
       `select record_json as recordJson from automation_workflow_runs ${where} order by created_at desc, id desc ${limit}`,
       params,
-    ).map((row) => JSON.parse(row.recordJson) as AutomationWorkflowRun);
+    )
+      .map((row) => this.parseJsonValue<AutomationWorkflowRun>(row.recordJson))
+      .filter((record): record is AutomationWorkflowRun => record !== null);
   }
 
   linkProjectTaskToRun(taskId: string, runId: string): ProjectTaskRecord {
@@ -3178,23 +3185,26 @@ export class BuildWardenDatabase {
   resolveChatUserInput(chatId: string, requestId: string, answers: import("@buildwarden/shared").RunUserInputAnswers): ChatStepRecord {
     const step = this.getChatSteps(chatId).find((candidate) => {
       if (candidate.eventType !== "user-input-requested") return false;
-      const metadata = JSON.parse(candidate.metadataJson || "{}") as Record<string, unknown>;
+      const metadata = this.parseJsonObject(candidate.metadataJson) ?? {};
       return metadata.userInputRequestId === requestId && metadata.requestStatus === "opened";
     });
     if (!step) throw new Error("This question is no longer waiting for an answer.");
-    const metadata = JSON.parse(step.metadataJson) as { userInputQuestions: import("@buildwarden/shared").RunUserInputQuestion[] };
-    validateUserInputAnswers(metadata.userInputQuestions, answers);
+    const metadata = this.parseJsonObject(step.metadataJson) ?? {};
+    const questions = Array.isArray(metadata.userInputQuestions)
+      ? (metadata.userInputQuestions as import("@buildwarden/shared").RunUserInputQuestion[])
+      : [];
+    validateUserInputAnswers(questions, answers);
     return this.updateChatStep(step.id, {
       title: "User input submitted",
-      metadataJson: JSON.stringify({ ...JSON.parse(step.metadataJson), requestStatus: "resolved", userInputAnswers: answers }),
+      metadataJson: JSON.stringify({ ...metadata, requestStatus: "resolved", userInputAnswers: answers }),
     });
   }
 
   closeChatUserInputRequests(chatId: string): void {
     for (const step of this.getChatSteps(chatId)) {
       if (step.eventType !== "user-input-requested") continue;
-      const metadata = JSON.parse(step.metadataJson || "{}") as Record<string, unknown>;
-      if (metadata.requestStatus === "opened") this.updateChatStep(step.id, {
+      const metadata = this.parseJsonObject(step.metadataJson);
+      if (metadata?.requestStatus === "opened") this.updateChatStep(step.id, {
         metadataJson: JSON.stringify({ ...metadata, requestStatus: "cancelled" }),
       });
     }
@@ -4176,9 +4186,23 @@ export class BuildWardenDatabase {
       this.run("delete from run_review_baselines where run_id = ?", [runId]);
       this.run("delete from run_restore_points where run_id = ?", [runId]);
       this.run("delete from worktrees where run_id = ?", [runId]);
+      const forgeLink = this.first<{ forgeRequestId: string | null }>(
+        "select forge_request_id as forgeRequestId from run_forge_links where run_id = ?",
+        [runId],
+      );
+      this.run("delete from provider_session_runtime where owner_kind = 'run' and owner_id = ?", [runId]);
+      this.run("delete from provider_account_sessions where owner_kind = 'run' and owner_id = ?", [runId]);
+      this.run("delete from provider_session_runtime where owner_kind = 'chat' and owner_id in (select id from chats where run_id = ?)", [runId]);
+      this.run("delete from provider_account_sessions where owner_kind = 'chat' and owner_id in (select id from chats where run_id = ?)", [runId]);
       this.run("delete from chat_steps where chat_id in (select id from chats where run_id = ?)", [runId]);
       this.run("delete from chats where run_id = ?", [runId]);
       this.run("delete from run_forge_links where run_id = ?", [runId]);
+      if (forgeLink?.forgeRequestId) {
+        this.run(
+          "delete from forge_requests where id = ? and not exists (select 1 from run_forge_links where forge_request_id = ?)",
+          [forgeLink.forgeRequestId, forgeLink.forgeRequestId],
+        );
+      }
       this.run("delete from run_pr_watches where run_id = ?", [runId]);
       this.run("delete from run_pr_watch_keys where run_id = ?", [runId]);
       this.run("delete from run_workspace_setup where run_id = ?", [runId]);
@@ -4209,13 +4233,15 @@ export class BuildWardenDatabase {
 
   getCouncilRound(roundId: string): CouncilRound {
     const row = this.first<{ roundJson: string }>("select round_json as roundJson from run_council_rounds where id = ?", [roundId]);
-    if (!row) throw new Error("Validation round not found.");
-    return JSON.parse(row.roundJson) as CouncilRound;
+    const parsed = row ? this.parseJsonValue<CouncilRound>(row.roundJson) : null;
+    if (!parsed) throw new Error("Validation round not found.");
+    return parsed;
   }
 
   listCouncilRounds(runId: string): CouncilRound[] {
     return this.all<{ roundJson: string }>("select round_json as roundJson from run_council_rounds where run_id = ? order by created_at, id", [runId])
-      .map((row) => JSON.parse(row.roundJson) as CouncilRound);
+      .map((row) => this.parseJsonValue<CouncilRound>(row.roundJson))
+      .filter((round): round is CouncilRound => round !== null);
   }
 
   listCouncilRoundsWithStatuses(statuses: readonly CouncilRound["status"][]): CouncilRound[] {
@@ -4223,7 +4249,9 @@ export class BuildWardenDatabase {
     return this.all<{ roundJson: string }>(
       `select round_json as roundJson from run_council_rounds where status in (${statuses.map(() => "?").join(",")}) order by created_at, id`,
       [...statuses],
-    ).map((row) => JSON.parse(row.roundJson) as CouncilRound);
+    )
+      .map((row) => this.parseJsonValue<CouncilRound>(row.roundJson))
+      .filter((round): round is CouncilRound => round !== null);
   }
 
   savePrWatch(record: PrWatchRecord): void {
@@ -5557,15 +5585,15 @@ export class BuildWardenDatabase {
 
   listRunTurnRestorePoints(runId: string): RunTurnRestorePointSummary[] {
     return this.all<{ pointJson: string }>("select point_json as pointJson from run_turn_restore_points where run_id = ? order by rowid", [runId])
-      .map(({ pointJson }) => {
-        const { id, stepId, prompt, createdAt, commandType, filesAvailable } = JSON.parse(pointJson) as RunTurnRestorePoint;
-        return { id, stepId, prompt, createdAt, commandType, filesAvailable };
-      });
+      .map(({ pointJson }) => this.parseJsonValue<RunTurnRestorePoint>(pointJson))
+      .filter((point): point is RunTurnRestorePoint => point !== null)
+      .map(({ id, stepId, prompt, createdAt, commandType, filesAvailable }) => ({ id, stepId, prompt, createdAt, commandType, filesAvailable }));
   }
 
   getRunTurnRestorePoint(runId: string, pointId: string): RunTurnRestorePoint | null {
     const row = this.first<{ pointJson: string; patch: string | null }>("select point_json as pointJson, patch from run_turn_restore_points where run_id = ? and id = ?", [runId, pointId]);
-    return row ? { ...JSON.parse(row.pointJson) as RunTurnRestorePoint, patch: row.patch } : null;
+    const parsed = row ? this.parseJsonValue<RunTurnRestorePoint>(row.pointJson) : null;
+    return parsed ? { ...parsed, patch: row!.patch } : null;
   }
 
   /**
@@ -5589,7 +5617,7 @@ export class BuildWardenDatabase {
 
   getPendingRunRewind(runId: string): PendingRunRewind | null {
     const row = this.first<{ json: string }>("select operation_json as json from run_rewind_operations where run_id = ?", [runId]);
-    return row ? JSON.parse(row.json) as PendingRunRewind : null;
+    return row ? this.parseJsonValue<PendingRunRewind>(row.json) : null;
   }
 
   listPendingRewindWorkspaces(): string[] {
@@ -5615,7 +5643,8 @@ export class BuildWardenDatabase {
 
   getRunRewindHistory(runId: string): RunRewindArchive[] {
     return this.all<{ json: string }>("select archive_json as json from run_rewind_archives where run_id = ? order by rowid", [runId])
-      .map((row) => JSON.parse(row.json) as RunRewindArchive);
+      .map((row) => this.parseJsonValue<RunRewindArchive>(row.json))
+      .filter((archive): archive is RunRewindArchive => archive !== null);
   }
 
   /**
