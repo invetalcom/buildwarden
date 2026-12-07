@@ -330,6 +330,27 @@ const areStableRenderContextFieldsEqual = (prev: TimelineRenderContext, next: Ti
   && prev.endRef === next.endRef
   && prev.endClassName === next.endClassName;
 
+const areSubagentInfoEqual = (
+  prev: Extract<ActivityEntry, { kind: "subagent" }>["info"],
+  next: Extract<ActivityEntry, { kind: "subagent" }>["info"],
+): boolean =>
+  prev === next
+  || (prev.id === next.id
+    && prev.status === next.status
+    && prev.name === next.name
+    && prev.description === next.description
+    && prev.prompt === next.prompt
+    && prev.summary === next.summary
+    && prev.activity === next.activity
+    && prev.lastToolName === next.lastToolName
+    && prev.model === next.model
+    && prev.isBackground === next.isBackground
+    && prev.startedAtMs === next.startedAtMs
+    && prev.endedAtMs === next.endedAtMs
+    && prev.usage?.durationMs === next.usage?.durationMs
+    && prev.usage?.totalTokens === next.usage?.totalTokens
+    && prev.usage?.toolUses === next.usage?.toolUses);
+
 const areActivityEntriesEqualForRender = (
   prev: ActivityEntry,
   next: ActivityEntry,
@@ -371,8 +392,8 @@ const areActivityEntriesEqualForRender = (
   if (prev.kind === "subagent" && next.kind === "subagent") {
     const prevNonce = prevContext.activeSubagentFocus?.subagentId === prev.info.id ? prevContext.activeSubagentFocus.nonce : 0;
     const nextNonce = nextContext.activeSubagentFocus?.subagentId === next.info.id ? nextContext.activeSubagentFocus.nonce : 0;
-    return prev.info.id === next.info.id
-      && prev.info.status === next.info.status
+    return prev.step === next.step
+      && areSubagentInfoEqual(prev.info, next.info)
       && prev.entries.length === next.entries.length
       && prevNonce === nextNonce
       && prev.entries.every((child, index) => areActivityEntriesEqualForRender(child, next.entries[index]!, prevContext, nextContext));
