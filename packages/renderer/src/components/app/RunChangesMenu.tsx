@@ -6,15 +6,7 @@ import { deriveRunChangeActionAvailability, resolveRunWorkspaceChangeState, type
 import { cn } from "../../lib/cn";
 import { Button } from "../ui/button";
 import { AnchorDropdownPortal } from "./anchor-dropdown-portal";
-
-const safeParseMetadata = (value: string) => {
-  try {
-    const parsed: unknown = JSON.parse(value);
-    return parsed && typeof parsed === "object" ? parsed as Record<string, unknown> : {};
-  } catch {
-    return {};
-  }
-};
+import { parseStepMetadataJson as safeParseMetadata } from "../../lib/parse-step-metadata";
 
 const changeActionTitles = (state: RunWorkspaceChangeState, canCreateLocalBranch: boolean, checking: boolean) => {
   if (state === "unknown") {

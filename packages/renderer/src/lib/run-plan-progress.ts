@@ -7,6 +7,7 @@ import {
   type RunPlanProgressSource,
   type RunStatus,
 } from "@buildwarden/shared";
+import { parseStepMetadataJson as safeParseMetadata } from "./parse-step-metadata";
 
 export type RunPlanProgressStepLike = {
   id: string;
@@ -22,14 +23,6 @@ export type DerivedRunPlanProgress = RunPlanProgressPayload & {
   fallback: boolean;
   /** The plan is an unfinished checklist from the prompt before the latest one. */
   previousTurn: boolean;
-};
-
-const safeParseMetadata = (value: string) => {
-  try {
-    return JSON.parse(value) as Record<string, unknown>;
-  } catch {
-    return {};
-  }
 };
 
 const sourceFromProvider = (provider: unknown): RunPlanProgressSource | undefined => {

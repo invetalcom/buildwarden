@@ -102,6 +102,7 @@ import { buildRunReasoningInput } from "./app-model";
 import { RunPrWatchControl } from "./RunPrWatchControl";
 import { writeClipboardText } from "../../lib/clipboard";
 import { LazyPanelErrorBoundary } from "./lazy-panel-error-boundary";
+import { parseStepMetadataJson as safeParseMetadata } from "../../lib/parse-step-metadata";
 
 const CouncilPanel = lazy(() => import("./CouncilPanel").then((module) => ({ default: module.CouncilPanel })));
 const OrchestrationAgentsPanel = lazy(() =>
@@ -155,14 +156,6 @@ type RunDetailModelOption = {
   providerType: import("@buildwarden/shared").ProviderType;
   providerFamily: import("@buildwarden/shared").UnifiedProviderFamily | null;
   executionProfile?: ModelExecutionProfile;
-};
-
-const safeParseMetadata = (value: string) => {
-  try {
-    return JSON.parse(value) as Record<string, unknown>;
-  } catch {
-    return {};
-  }
 };
 
 const formatRunDuration = (startedAt: string | null, finishedAt: string | null) => {
