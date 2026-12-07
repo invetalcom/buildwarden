@@ -2715,13 +2715,29 @@ app.whenReady().then(async () => {
     const message = err instanceof Error ? err.message : String(err);
     const stack = err instanceof Error ? err.stack : undefined;
     logError("Failed to start BuildWarden.", { error: err });
+    const flushStartupLogger = async (timeoutMs = 5_000): Promise<void> => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        await Promise.race([
+          flushAppLogger(),
+          new Promise<void>((resolve) => {
+            timer = setTimeout(resolve, timeoutMs);
+            timer.unref?.();
+          }),
+        ]);
+      } catch {
+        // Best-effort flush before exiting on startup failure.
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+    };
     if (headless) {
-      await flushAppLogger();
+      await flushStartupLogger();
       quitWith(1);
       return;
     }
     await desktopPlatform.showErrorDialog("Startup Error", "Failed to start BuildWarden", [message, stack].filter(Boolean).join("\n\n"));
-    await flushAppLogger();
+    await flushStartupLogger();
     app.quit();
     return;
   }
