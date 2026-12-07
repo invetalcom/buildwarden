@@ -5525,7 +5525,8 @@ export const App = () => {
       <div data-ui="app-body" className="flex min-h-0 flex-1 text-[var(--ec-text)]">
         {commandPaletteOpen ? (
           // A failed chunk load stays in the overlay instead of replacing the whole app.
-          <LazyPanelErrorBoundary floating label="command palette">
+          // Close stands in for the palette's own Escape handling, which did not load.
+          <LazyPanelErrorBoundary floating label="command palette" onDismiss={() => setCommandPaletteOpen(false)}>
             <Suspense fallback={null}>
               <CommandPalette
                 open
