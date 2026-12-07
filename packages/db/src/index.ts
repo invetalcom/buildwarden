@@ -832,7 +832,9 @@ export class BuildWardenDatabase {
 
   getSessionSkills(kind: "run" | "chat", id: string): SkillSessionSnapshot | null {
     const row = this.first<{ snapshot_json: string }>("select snapshot_json from skill_session_state where owner_kind = ? and owner_id = ?", [kind, id]);
-    return row ? this.parseJsonValue<SkillSessionSnapshot>(row.snapshot_json) : null;
+    // A damaged snapshot must not read as "no snapshot": recovery would then pick the current defaults
+    // and overwrite the selection the run started with.
+    return row ? this.parseStoredJson<SkillSessionSnapshot>(row.snapshot_json, "skill selection") : null;
   }
 
   setSessionSkills(kind: "run" | "chat", id: string, snapshot: SkillSessionSnapshot): void {
@@ -7535,6 +7537,15 @@ export class BuildWardenDatabase {
       return JSON.parse(value) as T;
     } catch {
       return null;
+    }
+  }
+
+  /** For rows that guard recovery or a later write: a damaged row must stop the caller, not read as absent. */
+  private parseStoredJson<T>(value: string, description: string): T {
+    try {
+      return JSON.parse(value) as T;
+    } catch {
+      throw new Error(`The stored ${description} is damaged and cannot be read.`);
     }
   }
 
