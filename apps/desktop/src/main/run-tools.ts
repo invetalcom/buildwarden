@@ -951,7 +951,7 @@ const tokenizeShellWords = (command: string, platform: NodeJS.Platform): string[
       continue;
     }
     if (quote === "'") {
-      if (char === "'") quote = null;
+      if (isShellSingleQuote(char, platform)) quote = null;
       else current += char;
       inWord = true;
       continue;
@@ -959,7 +959,7 @@ const tokenizeShellWords = (command: string, platform: NodeJS.Platform): string[
     if (quote === '"') {
       if (backslashEscapes && char === "\\" && index + 1 < command.length) {
         escaped = true;
-      } else if (char === '"') {
+      } else if (isShellDoubleQuote(char, platform)) {
         quote = null;
       } else {
         current += char;
@@ -972,8 +972,13 @@ const tokenizeShellWords = (command: string, platform: NodeJS.Platform): string[
       inWord = true;
       continue;
     }
-    if (char === "'" || char === '"') {
-      quote = char;
+    if (isShellSingleQuote(char, platform)) {
+      quote = "'";
+      inWord = true;
+      continue;
+    }
+    if (isShellDoubleQuote(char, platform)) {
+      quote = '"';
       inWord = true;
       continue;
     }
@@ -1010,7 +1015,7 @@ const hasShellExpansionRisk = (command: string, platform: NodeJS.Platform): bool
       continue;
     }
     if (quote === "'") {
-      if (char === "'") quote = null;
+      if (isShellSingleQuote(char, platform)) quote = null;
       continue;
     }
     if (quote === '"') {
@@ -1018,7 +1023,7 @@ const hasShellExpansionRisk = (command: string, platform: NodeJS.Platform): bool
         escaped = true;
         continue;
       }
-      if (char === '"') {
+      if (isShellDoubleQuote(char, platform)) {
         quote = null;
         continue;
       }
@@ -1031,11 +1036,15 @@ const hasShellExpansionRisk = (command: string, platform: NodeJS.Platform): bool
       escaped = true;
       continue;
     }
-    if (char === "'" || char === '"') {
-      quote = char;
+    if (isShellSingleQuote(char, platform)) {
+      quote = "'";
       continue;
     }
-    if (char === "$" && next !== undefined && /['"{A-Za-z0-9_@*?!$#-]/.test(next)) {
+    if (isShellDoubleQuote(char, platform)) {
+      quote = '"';
+      continue;
+    }
+    if (char === "$" && next !== undefined && (isShellSingleQuote(next, platform) || isShellDoubleQuote(next, platform) || /[{A-Za-z0-9_@*?!$#-]/.test(next))) {
       return true;
     }
     if (char === "{" || char === "}") {
@@ -1052,7 +1061,7 @@ const hasShellExpansionRisk = (command: string, platform: NodeJS.Platform): bool
  * later `--pre` flags active (matching the raw regex allowlist, which also requires approval for
  * `--pre` anywhere in an `rg` command).
  */
-const hasDisallowedRgPreFlag = (command: string, platform: NodeJS.Platform): boolean => {
+export const hasDisallowedRgPreFlag = (command: string, platform: NodeJS.Platform): boolean => {
   const words = tokenizeShellWords(command, platform);
   const executable = (words[0] ?? "").toLowerCase();
   if (executable !== "rg" && executable !== "rg.exe") return false;
