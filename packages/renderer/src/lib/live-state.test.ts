@@ -8,6 +8,7 @@ import {
   chatEventNeedsDetailRefresh,
   isTerminalChatEvent,
   mergeOrderedRecords,
+  mergeRefreshedHistoryPage,
   runEventNeedsDetailRefresh,
 } from "./live-state";
 
@@ -50,6 +51,46 @@ describe("live remote state", () => {
     const cached = { ...fresh, content: "cached" };
 
     expect(mergeOrderedRecords([fresh], [cached])).toEqual([fresh]);
+  });
+
+  it("drops discarded turns when refreshed history is complete and keeps only valid earlier prefixes when paginated", () => {
+    const step = (id: string) => ({ id });
+    const completePage = { beforeCursor: null, hasMore: false, snapshotRevision: "complete" };
+
+    // Short or expanded run rewound to a complete history: authoritative fresh steps win.
+    const rewoundComplete = mergeRefreshedHistoryPage(
+      { steps: [step("t1"), step("t2"), step("t3")], historyPage: completePage },
+      { steps: [step("t1")], historyPage: completePage },
+    );
+    expect(rewoundComplete).toEqual({ steps: [step("t1")], historyPage: completePage });
+
+    // Expanded long run refreshed with new turns on a paginated tail: preserves expanded prefix.
+    const expandedGrowth = mergeRefreshedHistoryPage(
+      { steps: [step("t1"), step("t2"), step("t3"), step("t4"), step("t5")], historyPage: completePage },
+      { steps: [step("t4"), step("t5"), step("t6")], historyPage: { beforeCursor: "c-t4", hasMore: true, snapshotRevision: "r1" } },
+    );
+    expect(expandedGrowth).toEqual({
+      steps: [step("t1"), step("t2"), step("t3"), step("t4"), step("t5"), step("t6")],
+      historyPage: completePage,
+    });
+
+    // Expanded long run rewound during disconnect (still paginated): keeps valid earlier prefix and drops rewound tail t6.
+    const expandedRewind = mergeRefreshedHistoryPage(
+      { steps: [step("t1"), step("t2"), step("t3"), step("t4"), step("t5"), step("t6")], historyPage: completePage },
+      { steps: [step("t3"), step("t4"), step("t5")], historyPage: { beforeCursor: "c-t3", hasMore: true, snapshotRevision: "r2" } },
+    );
+    expect(expandedRewind).toEqual({
+      steps: [step("t1"), step("t2"), step("t3"), step("t4"), step("t5")],
+      historyPage: completePage,
+    });
+
+    // Disjoint refreshed tail (e.g. rewritten past the cached anchor): uses authoritative fresh page.
+    const freshPage = { beforeCursor: "c-n3", hasMore: true, snapshotRevision: "r3" };
+    const rewritten = mergeRefreshedHistoryPage(
+      { steps: [step("t1"), step("t2"), step("t3")], historyPage: completePage },
+      { steps: [step("n3"), step("n4")], historyPage: freshPage },
+    );
+    expect(rewritten).toEqual({ steps: [step("n3"), step("n4")], historyPage: freshPage });
   });
 
   it("patches every derived run list from one authoritative row", () => {

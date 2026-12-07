@@ -208,6 +208,7 @@ import {
   readQueuedFollowUpsFromEvent,
   applyLiveRunToSnapshot,
   mergeOrderedRecords,
+  mergeRefreshedHistoryPage,
   runEventNeedsDetailRefresh,
 } from "./lib/live-state";
 import { replaceEqualDeep } from "./lib/structural-sharing";
@@ -1230,9 +1231,7 @@ export const App = () => {
       }
 
       const previous = runDetailsByIdRef.current[eventRunId];
-      const previousHistoryPage = previous?.historyPage;
-      const historyWasExpanded = Boolean(previousHistoryPage &&
-        (previousHistoryPage.beforeCursor !== fast.historyPage?.beforeCursor || previousHistoryPage.hasMore === false));
+      const mergedHistory = mergeRefreshedHistoryPage(previous, fast);
       const summaryRefreshIsCurrent = summaryGeneration !== undefined
         && diffSummaryLoadGenerationRef.current[eventRunId] === summaryGeneration;
       if (options?.refreshDiff) {
@@ -1240,8 +1239,8 @@ export const App = () => {
       }
       replaceRunDetailForRun(eventRunId, {
         ...fast,
-        steps: historyWasExpanded && previous ? mergeOrderedRecords(fast.steps, previous.steps) : fast.steps,
-        historyPage: historyWasExpanded && previous ? previous.historyPage : fast.historyPage,
+        steps: mergedHistory.steps,
+        historyPage: mergedHistory.historyPage,
         // Retain the visible patch while its replacement loads, including expansion state and the
         // files it left out, which only the client knows.
         diff: previous?.diff ?? "",

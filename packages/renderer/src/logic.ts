@@ -122,6 +122,7 @@ export {
   chatEventNeedsDetailRefresh,
   isTerminalChatEvent,
   mergeOrderedRecords,
+  mergeRefreshedHistoryPage,
   readQueuedFollowUpsFromEvent,
 } from "./lib/live-state";
 export { replaceEqualDeep } from "./lib/structural-sharing";

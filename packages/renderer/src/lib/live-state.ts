@@ -7,6 +7,7 @@ import type {
   RunDetail,
   RunEvent,
   RunListItem,
+  UserAnchoredHistoryPageInfo,
 } from "@buildwarden/shared";
 
 /** Queue events carry the owner's whole follow-up queue. */
@@ -37,6 +38,38 @@ export const mergeOrderedRecords = <RecordType extends { id: string; createdAt: 
   for (const record of older) byId.set(record.id, record);
   // Array.sort is stable: equal timestamps retain the DB page/insertion order.
   return [...byId.values()].sort((left, right) => left.createdAt.localeCompare(right.createdAt));
+};
+
+/**
+ * Merges a refreshed latest history page into previously loaded steps without resurrecting
+ * turns discarded by a rewind or deletion.
+ *
+ * - When the refreshed page is complete (`hasMore !== true`), it is authoritative on its own.
+ * - When the refreshed page is paginated (`hasMore === true`) and the client already holds
+ *   expanded earlier steps strictly before the refreshed page's first step, keep only that
+ *   validated prefix ahead of the authoritative refreshed tail.
+ */
+export const mergeRefreshedHistoryPage = <RecordType extends { id: string }>(
+  previous: { steps: readonly RecordType[]; historyPage?: UserAnchoredHistoryPageInfo } | null | undefined,
+  fresh: { steps: RecordType[]; historyPage?: UserAnchoredHistoryPageInfo },
+): { steps: RecordType[]; historyPage?: UserAnchoredHistoryPageInfo } => {
+  const previousPage = previous?.historyPage;
+  const freshPage = fresh.historyPage;
+  if (!previous || !previousPage || !freshPage?.hasMore || fresh.steps.length === 0) {
+    return { steps: fresh.steps, historyPage: freshPage };
+  }
+  const historyWasExpanded = previousPage.hasMore === false || previousPage.beforeCursor !== freshPage.beforeCursor;
+  if (!historyWasExpanded) {
+    return { steps: fresh.steps, historyPage: freshPage };
+  }
+  const anchorIndex = previous.steps.findIndex((step) => step.id === fresh.steps[0]!.id);
+  if (anchorIndex <= 0) {
+    return { steps: fresh.steps, historyPage: freshPage };
+  }
+  return {
+    steps: [...previous.steps.slice(0, anchorIndex), ...fresh.steps],
+    historyPage: previousPage,
+  };
 };
 
 const activeOrchestrationStatuses = new Set(["active", "waiting", "paused", "attention"]);

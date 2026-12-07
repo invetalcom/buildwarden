@@ -2,7 +2,7 @@ import { useLatestRef } from "@buildwarden/renderer/logic";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ChatDetail, ChatEvent } from "@buildwarden/shared";
 import type { BuildWardenClient } from "@buildwarden/renderer";
-import { applyLiveChatEventToDetail, isTerminalChatEvent, mergeOrderedRecords, readQueuedFollowUpsFromEvent } from "@buildwarden/renderer/logic";
+import { applyLiveChatEventToDetail, isTerminalChatEvent, mergeOrderedRecords, mergeRefreshedHistoryPage, readQueuedFollowUpsFromEvent } from "@buildwarden/renderer/logic";
 import { errorMessage } from "../lib/format";
 import { hasUnhydratedAttachmentMetadata } from "../lib/task-attachments";
 
@@ -57,12 +57,9 @@ export const useChatDetail = (client: BuildWardenClient, chatId: string | null):
         .reduce((current, { event }) => applyLiveChatEventToDetail(current, event), next);
       recentLiveEventsRef.current = recentLiveEventsRef.current.filter(({ revision }) => revision > revisionAtCompletion);
       setDetail((current) => {
-        const currentPage = current?.historyPage;
-        const historyWasExpanded = silent && current?.chat.id === merged.chat.id && Boolean(currentPage &&
-          (currentPage.beforeCursor !== merged.historyPage?.beforeCursor || currentPage.hasMore === false));
-        return historyWasExpanded
-          ? { ...merged, steps: mergeOrderedRecords(merged.steps, current!.steps), historyPage: currentPage }
-          : merged;
+        if (!silent || current?.chat.id !== merged.chat.id) return merged;
+        const mergedHistory = mergeRefreshedHistoryPage(current, merged);
+        return { ...merged, steps: mergedHistory.steps, historyPage: mergedHistory.historyPage };
       });
       setErrorState(null);
     } catch (caught) {
