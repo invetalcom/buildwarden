@@ -50,13 +50,13 @@ export const ContextWindowBadge = ({
   useEffect(() => {
     let cancelled = false;
     setExactTextTokenCounts(null);
-    // Usage the provider reports replaces the estimate, so the tokenizer (a 2 MB worker) is not
-    // loaded for it.
+    // Usage the provider reports replaces the estimate, so exact token counting is skipped.
     if (!open || hasReportedUsage) {
       return;
     }
+    const countTokens = buildwarden?.countContextTokens;
     const timer = window.setTimeout(() => {
-      void requestExactContextWindowTokenCounts(deferredPrompt, deferredHistoryText, buildwarden?.countContextTokens).then((counts) => {
+      void requestExactContextWindowTokenCounts(deferredPrompt, deferredHistoryText, countTokens).then((counts) => {
         if (!cancelled && counts) {
           setExactTextTokenCounts(counts);
         }
@@ -67,7 +67,7 @@ export const ContextWindowBadge = ({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [buildwarden?.countContextTokens, deferredHistoryText, deferredPrompt, hasReportedUsage, open]);
+  }, [buildwarden, deferredHistoryText, deferredPrompt, hasReportedUsage, open]);
 
   const reportedUsed = tokenUsage?.usedTokens ?? tokenUsage?.lastUsedTokens;
   const reportedMax = tokenUsage?.maxTokens;
