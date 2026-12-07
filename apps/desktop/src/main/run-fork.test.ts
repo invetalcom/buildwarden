@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { BuildWardenDatabase } from "@buildwarden/db";
 import { GitService } from "@buildwarden/git-service";
 import { APP_SETTING_KEYS, type RunExecutionRequest, type RunStepRecord } from "@buildwarden/shared";
@@ -95,7 +96,7 @@ const setup = async (options: { sharedDependencies?: boolean; acp?: boolean } = 
   const controller = new AppController(db, { readSecret: async () => null, saveSecret: async () => undefined, deleteSecret: async () => undefined }, join(root, "logs"),
     { pickProjectDirectory: async () => null, pickIdeExecutable: async () => null, openPathInFileManager: async () => ({ ok: true }), openExternalUrl: async () => ({ ok: true }), launchIdeWithFolder: async () => undefined },
     { killForRunId: () => {} }, new HostEventBus());
-  return { db, controller, run: db.getRun(run.id), firstAnswer, secondAnswer, followUp };
+  return { db, controller, run: db.getRun(run.id), firstAnswer, secondAnswer, followUp, dbPath: join(root, "buildwarden.sqlite") };
 };
 
 const step = (id: string, eventType: string, metadata: Record<string, unknown> = {}): RunStepRecord =>
@@ -299,6 +300,18 @@ describe("forkRun", () => {
     db.updateRunConfiguration(run.id, { delegationEnabled: true });
     await controller.rewindRun({ runId: run.id, restorePointId: "point-2", mode: "conversation" });
     expect(db.getRunSteps(run.id).map((entry) => entry.content)).not.toContain("Wrote turn two.");
+  });
+
+  it("refuses to rewind while a validation round is active, even one whose stored round is damaged", async () => {
+    const { controller, run, dbPath } = await setup();
+    const raw = new DatabaseSync(dbPath);
+    try {
+      raw.prepare(`insert into run_council_rounds (id, run_id, project_id, status, created_at, round_json)
+        values ('round-1', ?, ?, 'applying', '2026-12-07T10:00:00.000Z', '{not json')`).run(run.id, run.projectId);
+    } finally {
+      raw.close();
+    }
+    await expect(controller.rewindRun({ runId: run.id, restorePointId: "point-2", mode: "conversation" })).rejects.toThrow("Wait for validation");
   });
 
   it("refuses to rewind a run that has handed out tasks", async () => {
