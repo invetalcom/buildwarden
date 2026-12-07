@@ -535,6 +535,12 @@ export const getClaudeCodeAvailableModelsForVersion = (version: string | null): 
   });
 
 const killProbeChildTree = (child: { pid?: number; kill: () => boolean }): void => {
+  let fellBack = false;
+  const fallbackKill = (): void => {
+    if (fellBack) return;
+    fellBack = true;
+    try { child.kill(); } catch { /* ignore */ }
+  };
   if (process.platform === "win32" && child.pid !== undefined) {
     try {
       const killer = spawn(
@@ -542,13 +548,17 @@ const killProbeChildTree = (child: { pid?: number; kill: () => boolean }): void 
         ["/pid", String(child.pid), "/T", "/F"],
         { stdio: "ignore", windowsHide: true },
       );
+      killer.once("error", fallbackKill);
+      killer.once("close", (code) => {
+        if (code !== 0) fallbackKill();
+      });
       killer.unref();
       return;
     } catch {
       // Fall through to direct child.kill().
     }
   }
-  try { child.kill(); } catch { /* ignore */ }
+  fallbackKill();
 };
 
 const readClaudeVersionOutput = (launch: ClaudeCodeProcessLaunch, timeoutMs: number): Promise<string> =>
