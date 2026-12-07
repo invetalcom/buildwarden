@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { lstat, mkdir, open, realpath, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, dirname, isAbsolute, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import {
   acpStdioRelayServer,
   preflightRequiredMcpServers,
@@ -179,14 +179,34 @@ export const resolveWorkspacePath = async (workspace: string, requested: unknown
   return resolve(canonicalParent, ...missing);
 };
 
+const isGitInternalSegmentName = (segment: string): boolean =>
+  segment.replace(/[. ]+$/, "").toLowerCase() === ".git";
+
+const sameFilesystemEntry = async (leftPath: string, rightPath: string): Promise<boolean> => {
+  const [left, right] = await Promise.all([
+    lstat(leftPath, { bigint: true }).catch(() => null),
+    lstat(rightPath, { bigint: true }).catch(() => null),
+  ]);
+  return Boolean(left && right && left.ino !== 0n && left.ino === right.ino && left.dev === right.dev);
+};
+
 /** Rejects writes targeting the workspace root or `.git` internals (config, hooks, etc.). */
 export const resolveWorkspaceWritePath = async (workspace: string, requested: unknown): Promise<string> => {
   const target = await resolveWorkspacePath(workspace, requested, true);
   const canonicalRoot = await realpath(resolve(workspace));
   const rel = relative(canonicalRoot, target);
   const segments = rel.split(/[\\/]+/).filter(Boolean);
-  if (segments.length === 0 || segments.some((segment) => segment.toLowerCase() === ".git")) {
+  if (segments.length === 0 || segments.some(isGitInternalSegmentName)) {
     throw new Error("The ACP agent cannot write to the workspace root or .git internals.");
+  }
+  // Catch filesystem aliases that resolve to `.git` without matching its name (e.g. Windows 8.3 short names like `GIT~1`).
+  let parentDir = canonicalRoot;
+  for (const segment of segments) {
+    const candidatePath = join(parentDir, segment);
+    if (await sameFilesystemEntry(candidatePath, join(parentDir, ".git"))) {
+      throw new Error("The ACP agent cannot write to the workspace root or .git internals.");
+    }
+    parentDir = candidatePath;
   }
   return target;
 };

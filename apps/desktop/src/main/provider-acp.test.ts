@@ -286,6 +286,9 @@ describe("ACP command configuration", () => {
     const { workspace } = setup();
     await expect(resolveWorkspaceWritePath(workspace, ".git/config")).rejects.toThrow(".git internals");
     await expect(resolveWorkspaceWritePath(workspace, ".GIT/hooks/pre-commit")).rejects.toThrow(".git internals");
+    await expect(resolveWorkspaceWritePath(workspace, ".git./hooks/pre-commit")).rejects.toThrow(".git internals");
+    await expect(resolveWorkspaceWritePath(workspace, ".git /config")).rejects.toThrow(".git internals");
+    await expect(resolveWorkspaceWritePath(workspace, "sub/.git./config")).rejects.toThrow(".git internals");
     await expect(resolveWorkspaceWritePath(workspace, ".")).rejects.toThrow(".git internals");
     await expect(resolveWorkspaceWritePath(workspace, "src/app.ts")).resolves.toBe(join(realpathSync(workspace), "src/app.ts"));
 
