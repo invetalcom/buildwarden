@@ -2716,10 +2716,12 @@ app.whenReady().then(async () => {
     const stack = err instanceof Error ? err.stack : undefined;
     logError("Failed to start BuildWarden.", { error: err });
     if (headless) {
+      await flushAppLogger();
       quitWith(1);
       return;
     }
     await desktopPlatform.showErrorDialog("Startup Error", "Failed to start BuildWarden", [message, stack].filter(Boolean).join("\n\n"));
+    await flushAppLogger();
     app.quit();
     return;
   }
