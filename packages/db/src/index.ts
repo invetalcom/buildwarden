@@ -410,8 +410,12 @@ const applyDerivedRunStep = (
   metadata: Record<string, unknown> | null,
 ): void => {
   const isUserInputRequest = metadata?.requestKind === "user-input";
-  if (step.eventType === "user-input-requested" && isUserInputRequest && metadata.requestStatus === "opened") {
-    derived.pendingUserInputRequest = true;
+  if (step.eventType === "user-input-requested" && isUserInputRequest) {
+    if (metadata.requestStatus === "opened") {
+      derived.pendingUserInputRequest = true;
+    } else if (metadata.requestStatus === "resolved" || metadata.requestStatus === "cancelled") {
+      derived.pendingUserInputRequest = false;
+    }
   }
   const isSubmittedUserInput = isUserInputRequest && metadata?.requestStatus === "resolved";
   if ((metadata?.source === "user" || isSubmittedUserInput) && step.content.trim()) {
@@ -1301,7 +1305,7 @@ export class BuildWardenDatabase {
         created_at as createdAt
       from ${table}
       where ${owner} = ?
-      order by created_at asc
+      order by created_at asc, rowid asc
       `,
       [bookmarkId],
     );
@@ -2303,7 +2307,14 @@ export class BuildWardenDatabase {
       `,
       [id, input.threadId, input.role, input.label, input.content, createdAt],
     );
-    return this.getProjectLabEvents(input.threadId).at(-1)!;
+    return {
+      id,
+      threadId: input.threadId,
+      role: input.role,
+      label: input.label,
+      content: input.content,
+      createdAt,
+    };
   }
 
   getProjectLabEvents(threadId: string): ProjectLabEventRecord[] {
@@ -2318,7 +2329,7 @@ export class BuildWardenDatabase {
         created_at as createdAt
       from project_lab_events
       where thread_id = ?
-      order by created_at asc
+      order by created_at asc, rowid asc
       `,
       [threadId],
     );
@@ -2736,7 +2747,7 @@ export class BuildWardenDatabase {
         created_at as createdAt
       from project_loop_events
       where loop_id = ?
-      order by created_at asc
+      order by created_at asc, rowid asc
       `,
       [loopId],
     );
@@ -4653,7 +4664,10 @@ export class BuildWardenDatabase {
     )?.count ?? 0;
     if (count === 0) return 0;
     this.run(`delete from ${table} where ${ownerColumn} = ? and metadata_json like ?`, params);
-    if (ownerKind === "run") this.derivedRunStateCache.delete(ownerId);
+    if (ownerKind === "run") {
+      this.derivedRunStateCache.delete(ownerId);
+      this.run("delete from run_list_summaries where run_id = ?", [ownerId]);
+    }
     return count;
   }
 
@@ -7213,6 +7227,10 @@ export class BuildWardenDatabase {
     this.exec(`
       create index if not exists idx_token_usage_events_model on token_usage_events(provider_type, model_id);
       drop index if exists idx_project_loop_iterations_loop_id;
+      drop index if exists idx_automation_workflow_runs_automation;
+      drop index if exists idx_remote_access_sessions_token;
+      drop index if exists idx_orchestration_tasks_child_run;
+      drop index if exists idx_orchestration_events_sequence;
     `);
     this.ensureColumn("provider_session_runtime", "provider_account_id", "text");
     this.migrateRunPromptRestorePointsFromSettings();

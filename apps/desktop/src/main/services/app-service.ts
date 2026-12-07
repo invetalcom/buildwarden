@@ -2,6 +2,7 @@ import { BuildWardenDatabase } from "@buildwarden/db";
 import { GitService } from "@buildwarden/git-service";
 import type { ProviderCliUpdateStatus, RunToolResult, SecretStore, ThemeToolName } from "@buildwarden/shared";
 import type { AppControllerDesktopServices } from "../desktop-platform-services";
+import type { ThemeToolExecutionOptions } from "../design-theme-service";
 import { HostEventBus } from "../host-events";
 import type { HostTerminal } from "../host-terminal-service";
 import { logError, logWarn } from "../logger";
@@ -13,7 +14,7 @@ export type AppControllerLifecycle = {
   onRunDeleted?: (runId: string) => void;
   executeBrowserTool?: (runId: string, callId: string, args: Record<string, unknown>) => Promise<RunToolResult>;
   /** Reads or changes the app's own design on behalf of an agent. */
-  executeThemeTool?: (callId: string, toolName: ThemeToolName, args: Record<string, unknown>) => RunToolResult;
+  executeThemeTool?: (callId: string, toolName: ThemeToolName, args: Record<string, unknown>, options?: ThemeToolExecutionOptions) => RunToolResult;
   onRunBrowserActive?: (runId: string, active: boolean) => void;
   onProviderCliUpdateAvailable?: (status: ProviderCliUpdateStatus) => void;
 };

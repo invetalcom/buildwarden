@@ -281,7 +281,7 @@ describe("theme tools in an agent run", () => {
       const controller = new AppController(db, { readSecret: async () => null, saveSecret: async () => undefined, deleteSecret: async () => undefined }, join(root, "logs"),
         { pickProjectDirectory: async () => null, pickIdeExecutable: async () => null, openPathInFileManager: async () => ({ ok: true }), openExternalUrl: async () => ({ ok: true }), launchIdeWithFolder: async () => undefined },
         { killForRunId: () => {} }, new HostEventBus(),
-        { executeThemeTool: (callId, toolName, args) => theme.executeTool(callId, toolName, args) });
+        { executeThemeTool: (callId, toolName, args, options) => theme.executeTool(callId, toolName, args, options) });
       const internals = internalsOf(controller) as unknown as {
         runWorkers: Map<string, { worker: unknown }>;
         handleRunWorkerHostToolRequest(runId: string, worker: unknown, payload: unknown): Promise<void>;
@@ -333,7 +333,7 @@ describe("theme tools in an agent run", () => {
       const controller = new AppController(db, { readSecret: async () => null, saveSecret: async () => undefined, deleteSecret: async () => undefined }, join(root, "logs"),
         { pickProjectDirectory: async () => null, pickIdeExecutable: async () => null, openPathInFileManager: async () => ({ ok: true }), openExternalUrl: async () => ({ ok: true }), launchIdeWithFolder: async () => undefined },
         { killForRunId: () => {} }, new HostEventBus(),
-        { executeThemeTool: (callId, toolName, args) => theme.executeTool(callId, toolName, args) });
+        { executeThemeTool: (callId, toolName, args, options) => theme.executeTool(callId, toolName, args, options) });
       const host = serviceOf(controller, "chatWorkerHost") as unknown as {
         executeChatHostTool(payload: { type: "host-tool-request"; callId: string; toolName: string; arguments: Record<string, unknown> }): RunToolResult;
       };
@@ -534,5 +534,39 @@ describe("theme tools in an agent run", () => {
     call("buildwarden_theme_set", { assets: [{ name: "stars", svg: "<svg/>" }], indicators: { spinner: "ring" }, motion: { speed: 2 } });
     expect(call("buildwarden_theme_set", { resetCustomization: true, shape: { radius: 1.2 } }).ok).toBe(true);
     expect(current().customization).toEqual({ shape: { radius: 1.2 } });
+  });
+
+  it("blocks filesystem image paths for chats and confines run image paths to the workspace with a uniform error", () => {
+    const { service } = setup();
+    const workspace = mkdtempSync(join(tmpdir(), "buildwarden-theme-ws-"));
+    const outside = mkdtempSync(join(tmpdir(), "buildwarden-theme-out-"));
+    roots.push(workspace, outside);
+    const insidePng = join(workspace, "inside.png");
+    const outsidePng = join(outside, "outside.png");
+    const missingOutside = join(outside, "missing.png");
+    writeFileSync(insidePng, PNG);
+    writeFileSync(outsidePng, PNG);
+
+    // Chats (allowedFileRoot: null) cannot read any filesystem image path, while inline SVG still works.
+    expect(service.executeTool("c1", "buildwarden_theme_set", { background: { imagePath: insidePng } }, { allowedFileRoot: null }))
+      .toMatchObject({ ok: false, content: "background.imagePath: image file paths are not allowed here." });
+    expect(service.executeTool("c2", "buildwarden_theme_set", { assets: [{ name: "icon", path: insidePng }] }, { allowedFileRoot: null }))
+      .toMatchObject({ ok: false, content: 'assets "icon": image file paths are not allowed here.' });
+    expect(service.executeTool("c3", "buildwarden_theme_set", { assets: [{ name: "icon", svg: "<svg></svg>" }] }, { allowedFileRoot: null }))
+      .toMatchObject({ ok: true });
+
+    // Runs may read images inside their workspace.
+    expect(service.executeTool("r1", "buildwarden_theme_set", { background: { imagePath: insidePng } }, { allowedFileRoot: workspace }).ok)
+      .toBe(true);
+    expect(service.executeTool("r2", "buildwarden_theme_set", { assets: [{ name: "logo", path: insidePng }] }, { allowedFileRoot: workspace }).ok)
+      .toBe(true);
+
+    // Outside paths return the exact same uniform error whether the file exists or not.
+    const existingOutside = service.executeTool("r3", "buildwarden_theme_set", { background: { imagePath: outsidePng } }, { allowedFileRoot: workspace });
+    const missingOutsideRes = service.executeTool("r4", "buildwarden_theme_set", { background: { imagePath: missingOutside } }, { allowedFileRoot: workspace });
+    expect(existingOutside.ok).toBe(false);
+    expect(existingOutside.content).toBe(missingOutsideRes.content);
+    expect(service.executeTool("r5", "buildwarden_theme_set", { assets: [{ name: "leak", path: outsidePng }] }, { allowedFileRoot: workspace }).content)
+      .toBe(service.executeTool("r6", "buildwarden_theme_set", { assets: [{ name: "leak", path: missingOutside }] }, { allowedFileRoot: workspace }).content);
   });
 });

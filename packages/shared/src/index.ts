@@ -2856,7 +2856,7 @@ const GIT_PATH_ESCAPES: Record<string, number> = { a: 7, b: 8, t: 9, n: 10, v: 1
  * Decodes a path Git wrote in C-style quotes. Other UTF-8 bytes are octal escapes, unless
  * core.quotePath is off: then characters such as emoji stay literal and are read whole.
  */
-const unquoteGitPath = (quoted: string): string => {
+export const unquoteGitPath = (quoted: string): string => {
   const bytes: number[] = [];
   const encoder = new TextEncoder();
   for (let index = 0; index < quoted.length; index += 1) {
@@ -4644,6 +4644,36 @@ export const ATTACHMENT_BLOB_ID_PATTERN = /^[a-f0-9]{64}$/;
 export const isAttachmentBlobId = (value: unknown): value is string =>
   typeof value === "string" && ATTACHMENT_BLOB_ID_PATTERN.test(value);
 
+const SCOPED_ATTACHMENT_BLOB_PREFIX = "bw-instance:";
+
+/**
+ * Accepts either a raw 64-hex attachment blob ID (local host) or a federated instance-scoped
+ * blob reference (`bw-instance:<encodedInstanceId>:<64-hex>`) used in multi-host transcripts.
+ * Host disk/RPC/IPC handlers must continue validating raw IDs with `isAttachmentBlobId`.
+ */
+export const isAttachmentBlobReference = (value: unknown): value is string => {
+  if (isAttachmentBlobId(value)) {
+    return true;
+  }
+  if (typeof value !== "string" || !value.startsWith(SCOPED_ATTACHMENT_BLOB_PREFIX)) {
+    return false;
+  }
+  const separator = value.indexOf(":", SCOPED_ATTACHMENT_BLOB_PREFIX.length);
+  if (separator <= SCOPED_ATTACHMENT_BLOB_PREFIX.length) {
+    return false;
+  }
+  const encodedInstanceId = value.slice(SCOPED_ATTACHMENT_BLOB_PREFIX.length, separator);
+  const rawBlobId = value.slice(separator + 1);
+  if (!isAttachmentBlobId(rawBlobId)) {
+    return false;
+  }
+  try {
+    return decodeURIComponent(encodedInstanceId).length > 0;
+  } catch {
+    return false;
+  }
+};
+
 /**
  * An attachment as persisted on a chat, run, or bookmark step. Small files keep their data inline;
  * larger ones reference a content-addressed file that clients load on demand.
@@ -4843,7 +4873,7 @@ export function extractStoredAttachmentsFromMetadata(metadata: Record<string, un
       return [{ ...shared, dataBase64 }];
     }
     const byteLength = attachment.byteLength;
-    if (isAttachmentBlobId(attachment.blobId) && typeof byteLength === "number" && Number.isSafeInteger(byteLength) && byteLength >= 0) {
+    if (isAttachmentBlobReference(attachment.blobId) && typeof byteLength === "number" && Number.isSafeInteger(byteLength) && byteLength >= 0) {
       return [{ ...shared, blobId: attachment.blobId, byteLength }];
     }
     return [];
@@ -7969,7 +7999,7 @@ export const DEFAULT_SHELL_ALLOWLIST_PATTERN_SOURCES: readonly string[] = [
   "^git ls-files$",
   "^git log\\s+-1(?:\\s+--oneline|\\s+--stat)?$",
   "^git rev-parse\\s+--show-toplevel$",
-  "^rg\\s+[^\\n]+$",
+  "^rg(?!.*[\\s\"'\\\\]--pre(?:-glob)?(?:[\\s=\"'\\\\]|$))\\s+[^\\n]+$",
   "^(?:\\.\\/gradlew|\\.\\\\gradlew(?:\\.bat)?)(?:\\s+(?:test|build|check)(?:\\s+.+)?)$",
   "^pnpm(?:\\s+(?:install|i|ci|add|remove|rm|update|up|dedupe|prune|rebuild|audit|outdated|list|ls|why|test|lint|typecheck|check|build|format|format:check|format:write|eslint|exec\\s+eslint|dlx\\s+eslint)(?:\\s+[^\\n]+)?)?$",
   "^pnpm\\s+(?:run\\s+)?[\\w:.-]+(?:\\s+[^\\n]+)?$",

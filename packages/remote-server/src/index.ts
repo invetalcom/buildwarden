@@ -74,7 +74,7 @@ const MAX_TRACKED_AUDIT_KEYS = 1_000;
 const PAIRING_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
 const PAIRING_RATE_LIMIT_WINDOW_MS = 60_000;
 const PAIRING_RATE_LIMIT_ATTEMPTS = 5;
-const DEFAULT_WEBSOCKET_AUTHENTICATION_TIMEOUT_MS = 5_000;
+const DEFAULT_WEBSOCKET_AUTHENTICATION_TIMEOUT_MS = 15_000;
 /**
  * Event sockets are pinged this often, and one that has not answered the previous ping is closed.
  * Phones drop connections without closing them, and idle proxies drop quiet ones.
@@ -887,6 +887,32 @@ const sessionCookie = (cookieName: string, token: string, expiresAt: string, sec
 const expiredSessionCookie = (cookieName: string): string =>
   `${cookieName}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0`;
 
+/**
+ * Derives CSP host wildcards scoped strictly to this host's own Tailscale tailnet suffix
+ * (e.g. `my-box.tail1a2b.ts.net` -> `*.tail1a2b.ts.net:*`) so federated multi-host pages
+ * can reach sibling machines on the same tailnet without opening CSP to every `*.ts.net`
+ * tailnet on the internet.
+ */
+const tailnetCspHostPatterns = (trustedProxyHosts: readonly string[]): string[] => {
+  const suffixes = new Set<string>();
+  for (const authority of trustedProxyHosts) {
+    try {
+      const hostname = new URL(`https://${authority}`).hostname.toLowerCase();
+      const labels = hostname.split(".");
+      // MagicDNS hostnames have the form `<machine>.<tailnet>.ts.net` (>= 4 labels).
+      if (labels.length >= 4 && labels[labels.length - 2] === "ts" && labels[labels.length - 1] === "net") {
+        const tailnetSuffix = labels.slice(1).join(".");
+        if (/^[a-z0-9-]+(?:\.[a-z0-9-]+)*\.ts\.net$/.test(tailnetSuffix)) {
+          suffixes.add(tailnetSuffix);
+        }
+      }
+    } catch {
+      // Ignore malformed proxy authorities.
+    }
+  }
+  return [...suffixes].map((suffix) => `*.${suffix}:*`);
+};
+
 const writeStaticResponse = (
   response: ServerResponse,
   statusCode: number,
@@ -896,7 +922,11 @@ const writeStaticResponse = (
   cacheControl: string,
   contentEncoding?: HttpContentEncoding,
   etag?: string,
+  trustedProxyHosts: readonly string[] = [],
 ): void => {
+  const tailnetHosts = tailnetCspHostPatterns(trustedProxyHosts);
+  const connectSources = ["'self'", ...tailnetHosts.flatMap((pattern) => [`https://${pattern}`, `wss://${pattern}`])];
+  const frameSources = ["'self'", ...tailnetHosts.map((pattern) => `https://${pattern}`)];
   response.writeHead(statusCode, {
     "Cache-Control": cacheControl,
     ...(etag ? { ETag: etag } : {}),
@@ -907,7 +937,9 @@ const writeStaticResponse = (
       // Network images are rendered only after per-URL user consent in ResponseImage.
       "img-src 'self' https: http: data: blob:",
       "font-src 'self' data:",
-      "connect-src 'self'",
+      "manifest-src 'self'",
+      `connect-src ${connectSources.join(" ")}`,
+      `frame-src ${frameSources.join(" ")}`,
       "object-src 'none'",
       "frame-ancestors 'none'",
       "base-uri 'none'",
@@ -1292,12 +1324,17 @@ export const projectRemoteStreamEvent = (event: RemoteStreamEvent): RemoteStream
   if (event.event === "chat") {
     const payload = event.payload;
     if (!payload.step) return event;
-    const withoutChat = { ...payload };
-    delete withoutChat.chat;
+    const keepChat = payload.type === "status"
+      || payload.type === "error"
+      || payload.chat?.status === "completed"
+      || payload.chat?.status === "failed"
+      || payload.chat?.status === "cancelled";
+    const basePayload = { ...payload };
+    if (!keepChat) delete basePayload.chat;
     return {
       event: "chat",
       payload: {
-        ...withoutChat,
+        ...basePayload,
         content: "",
         metadata: projectRemoteMetadata(payload.metadata),
         step: projectRemoteStep(payload.step),
@@ -1844,15 +1881,37 @@ export class RemoteAccessServer {
     }
     const ancestors = ["'self'", ...(this.options.trustedWebOrigins?.() ?? []).filter((origin) => /^https:\/\/[^\s;,'"]+$/.test(origin))];
     const body = Buffer.from(document, "utf8");
-    response.writeHead(200, {
+    const baseHeaders: Record<string, string> = {
       "Cache-Control": "no-store",
       "Content-Security-Policy": `sandbox allow-scripts; ${VISUAL_REPLY_CONTENT_SECURITY_POLICY}; frame-ancestors ${ancestors.join(" ")}`,
-      "Content-Length": String(body.byteLength),
       "Content-Type": "text/html; charset=utf-8",
       "Referrer-Policy": "no-referrer",
       "X-Content-Type-Options": "nosniff",
+    };
+    const encoding = body.byteLength >= MIN_COMPRESSIBLE_RESPONSE_BYTES
+      ? acceptedContentEncoding(response.req.headers["accept-encoding"])
+      : null;
+    if (!encoding) {
+      response.writeHead(200, { ...baseHeaders, "Content-Length": String(body.byteLength) });
+      response.end(headOnly ? undefined : body);
+      return;
+    }
+    void compressBody(body, encoding).then((compressed) => {
+      if (response.destroyed) return;
+      const useCompressed = compressed.byteLength < body.byteLength;
+      const payload = useCompressed ? compressed : body;
+      response.writeHead(200, {
+        ...baseHeaders,
+        "Content-Length": String(payload.byteLength),
+        "Vary": appendVaryHeader(response, "Accept-Encoding"),
+        ...(useCompressed ? { "Content-Encoding": encoding } : {}),
+      });
+      response.end(headOnly ? undefined : payload);
+    }).catch(() => {
+      if (response.destroyed) return;
+      response.writeHead(200, { ...baseHeaders, "Content-Length": String(body.byteLength) });
+      response.end(headOnly ? undefined : body);
     });
-    response.end(headOnly ? undefined : body);
   }
 
   private async serveStaticAsset(
@@ -1913,6 +1972,7 @@ export class RemoteAccessServer {
         cacheControl,
         compressedBody ? requestedEncoding ?? undefined : undefined,
         etag,
+        this.options.trustedProxyHosts?.() ?? [],
       );
       return true;
     } catch {
@@ -2029,7 +2089,7 @@ export class RemoteAccessServer {
       this.sendWebSocketMessage(socket, message);
     });
     const authenticationTimer = connection.token ? null : setTimeout(() => {
-      socket.close(1008, "Authentication timeout");
+      socket.close(4008, "Authentication timeout");
     }, this.options.webSocketAuthenticationTimeoutMs ?? DEFAULT_WEBSOCKET_AUTHENTICATION_TIMEOUT_MS);
     socket.once("close", () => {
       if (authenticationTimer) clearTimeout(authenticationTimer);

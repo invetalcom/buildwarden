@@ -23,6 +23,8 @@ const DEFAULT_BROWSER_URL = "about:blank";
 const DEFAULT_IDLE_TIMEOUT_MS = 30_000;
 const MIN_VIEWPORT_EDGE = 1;
 const MAX_VIEWPORT_EDGE = 4_096;
+const RENDERER_CRASH_WINDOW_MS = 30_000;
+const MAX_AUTO_RELOAD_CRASHES = 2;
 
 type SessionParent = "main" | "compositor" | null;
 
@@ -50,6 +52,7 @@ type HostBrowserSession = {
   preview?: { url: string; capturedAt: number; thumbnail: RunBrowserPreview["thumbnail"] };
   previewCapture?: Promise<void>;
   previewAttempt?: { url: string; startedAt: number };
+  recentCrashTimestamps?: number[];
 };
 
 export interface HostBrowserServiceOptions {
@@ -580,6 +583,19 @@ export class HostBrowserService {
       session.inspector = null;
       session.inspecting = false;
       this.stopRemoteFrames(session);
+      const now = Date.now();
+      const recent = (session.recentCrashTimestamps ?? []).filter((timestamp) => now - timestamp <= RENDERER_CRASH_WINDOW_MS);
+      recent.push(now);
+      session.recentCrashTimestamps = recent;
+      if (recent.length > MAX_AUTO_RELOAD_CRASHES) {
+        this.emit({
+          type: "error",
+          runId: session.runId,
+          message: `The browser renderer exited repeatedly (${details.reason}). Auto-reload stopped; reload or navigate to retry.`,
+          recoverable: false,
+        });
+        return;
+      }
       this.emit({
         type: "error",
         runId: session.runId,

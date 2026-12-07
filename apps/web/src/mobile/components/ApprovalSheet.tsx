@@ -39,6 +39,7 @@ export const ApprovalSheet = () => {
     <Sheet
       open
       dismissable={false}
+      closeButtonDismissable={busy === null}
       onClose={() => approvals.dismiss(request.requestId)}
       title={
         <span className="flex items-center gap-2">

@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { isAbsolute, join } from "node:path";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { isAbsolute, join, relative } from "node:path";
 import {
   APP_SETTING_KEYS,
   DESIGN_ASSET_MAX_BYTES,
@@ -282,6 +282,20 @@ export interface DesignThemeServiceOptions {
 }
 
 /** Stores the design's background image and lets agents read and change the app's design. */
+export type ThemeToolExecutionOptions = {
+  /**
+   * Canonical workspace root that filesystem image paths (`background.imagePath`, `assets[].path`)
+   * must reside in. `null` forbids filesystem paths completely (used for chats); `undefined` keeps
+   * direct-call behavior for trusted callers.
+   */
+  allowedFileRoot?: string | null;
+};
+
+const isContainedRealPath = (rootReal: string, targetReal: string): boolean => {
+  const rel = relative(rootReal, targetReal);
+  return rel !== "" && rel.split(/[\\/]/)[0] !== ".." && !isAbsolute(rel);
+};
+
 export class DesignThemeService {
   /** Images the appearance editor stored for a draft that is neither saved nor discarded yet. */
   private readonly draftImages = new Set<string>();
@@ -370,15 +384,38 @@ export class DesignThemeService {
     return token;
   }
 
-  private storeFile(path: string): string {
-    if (!isAbsolute(path)) throw new Error("background.imagePath must be an absolute path.");
-    if (!existsSync(path) || !statSync(path).isFile()) throw new Error(`No image file at ${path}.`);
-    if (statSync(path).size > DESIGN_BACKGROUND_IMAGE_MAX_BYTES) throw new Error("The background image must be at most 8 MB.");
-    return this.storeBytes(readFileSync(path));
+  private resolveImageFilePath(inputPath: string, fieldLabel: string, allowedFileRoot: string | null | undefined): string {
+    if (allowedFileRoot === null) {
+      throw new Error(`${fieldLabel}: image file paths are not allowed here.`);
+    }
+    if (typeof allowedFileRoot === "string") {
+      const uniformError = `${fieldLabel}: path must point to a readable image file inside the workspace.`;
+      if (!isAbsolute(inputPath)) throw new Error(uniformError);
+      let targetReal: string;
+      try {
+        const rootReal = realpathSync(allowedFileRoot);
+        targetReal = realpathSync(inputPath);
+        if (!isContainedRealPath(rootReal, targetReal) || !statSync(targetReal).isFile()) {
+          throw new Error(uniformError);
+        }
+      } catch {
+        throw new Error(uniformError);
+      }
+      return targetReal;
+    }
+    if (!isAbsolute(inputPath)) throw new Error(`${fieldLabel} must be an absolute path.`);
+    if (!existsSync(inputPath) || !statSync(inputPath).isFile()) throw new Error(`${fieldLabel}: no image file at ${inputPath}.`);
+    return inputPath;
+  }
+
+  private storeFile(path: string, allowedFileRoot: string | null | undefined): string {
+    const resolved = this.resolveImageFilePath(path, "background.imagePath", allowedFileRoot);
+    if (statSync(resolved).size > DESIGN_BACKGROUND_IMAGE_MAX_BYTES) throw new Error("The background image must be at most 8 MB.");
+    return this.storeBytes(readFileSync(resolved));
   }
 
   /** Turns one entry of the tool's `assets` list into a theme image; null means "remove it". */
-  private readAsset(entry: unknown, current: Record<string, DesignAsset>): { name: string; asset: DesignAsset | null } {
+  private readAsset(entry: unknown, current: Record<string, DesignAsset>, allowedFileRoot: string | null | undefined): { name: string; asset: DesignAsset | null } {
     if (!isRecord(entry) || typeof entry.name !== "string") throw new Error("Each entry of assets needs a name.");
     const name = entry.name;
     if (entry.remove === true) return { name, asset: null };
@@ -386,10 +423,9 @@ export class DesignThemeService {
     if (typeof entry.svg === "string") {
       asset = { type: "image/svg+xml", data: Buffer.from(entry.svg, "utf8").toString("base64") };
     } else if (typeof entry.path === "string") {
-      if (!isAbsolute(entry.path)) throw new Error(`assets "${name}": path must be an absolute path.`);
-      if (!existsSync(entry.path) || !statSync(entry.path).isFile()) throw new Error(`assets "${name}": no image file at ${entry.path}.`);
-      if (statSync(entry.path).size > DESIGN_ASSET_MAX_BYTES) throw new Error(`assets "${name}": a theme image is limited to ${String(DESIGN_ASSET_MAX_BYTES / 1024)} KB.`);
-      const data = readFileSync(entry.path).toString("base64");
+      const resolved = this.resolveImageFilePath(entry.path, `assets "${name}"`, allowedFileRoot);
+      if (statSync(resolved).size > DESIGN_ASSET_MAX_BYTES) throw new Error(`assets "${name}": a theme image is limited to ${String(DESIGN_ASSET_MAX_BYTES / 1024)} KB.`);
+      const data = readFileSync(resolved).toString("base64");
       const type = detectDesignAssetType(data);
       if (!type) throw new Error(`assets "${name}": the file must be an SVG, GIF, PNG or WebP image.`);
       asset = { type, data };
@@ -447,7 +483,7 @@ export class DesignThemeService {
     };
   }
 
-  private set(args: Record<string, unknown>): Record<string, unknown> {
+  private set(args: Record<string, unknown>, options?: ThemeToolExecutionOptions): Record<string, unknown> {
     const settings = this.options.getSettings();
     const current = parseDesignScheme(settings);
     const homeBefore = settings[APP_SETTING_KEYS.homeLayout];
@@ -551,7 +587,7 @@ export class DesignThemeService {
       const held: Record<string, DesignAsset> = { ...(args.resetCustomization === true ? undefined : base.customization?.assets) };
       const changes: Record<string, DesignAsset | null> = {};
       for (const entry of args.assets) {
-        const { name, asset } = this.readAsset(entry, held);
+        const { name, asset } = this.readAsset(entry, held, options?.allowedFileRoot);
         changes[name] = asset;
         if (asset) held[name] = asset;
         else delete held[name];
@@ -572,7 +608,7 @@ export class DesignThemeService {
       customization = mergeDesignCustomization(customization, { background: { image: null } });
     }
     if (typeof background?.imagePath === "string") {
-      const token = this.storeFile(background.imagePath);
+      const token = this.storeFile(background.imagePath, options?.allowedFileRoot);
       customization = mergeDesignCustomization(customization, { background: { image: token } });
     }
 
@@ -609,9 +645,9 @@ export class DesignThemeService {
     };
   }
 
-  executeTool(callId: string, name: ThemeToolName, args: Record<string, unknown>): RunToolResult {
+  executeTool(callId: string, name: ThemeToolName, args: Record<string, unknown>, options?: ThemeToolExecutionOptions): RunToolResult {
     try {
-      const result = name === "buildwarden_theme_read" ? this.read() : this.set(args);
+      const result = name === "buildwarden_theme_read" ? this.read() : this.set(args, options);
       return { toolCallId: callId, name, ok: true, content: JSON.stringify(result) };
     } catch (error) {
       return { toolCallId: callId, name, ok: false, content: error instanceof Error ? error.message : String(error) };

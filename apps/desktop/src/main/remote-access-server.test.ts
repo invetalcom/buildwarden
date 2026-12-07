@@ -820,7 +820,7 @@ describe("remote access authentication", () => {
       { headers: { Origin: hostedOrigin } },
     );
     const closed = new Promise<number>((resolve) => socket.once("close", (code) => resolve(code)));
-    await expect(closed).resolves.toBe(1008);
+    await expect(closed).resolves.toBe(4008);
   });
 
   it("serves the shared web client without exposing authenticated APIs", async () => {
@@ -835,9 +835,21 @@ describe("remote access authentication", () => {
 
     const indexResponse = await fetch(`${info.baseUrl}/`);
     expect(indexResponse.status).toBe(200);
-    expect(indexResponse.headers.get("content-security-policy")).toContain("default-src 'self'");
+    const indexCsp = indexResponse.headers.get("content-security-policy") ?? "";
+    expect(indexCsp).toContain("default-src 'self'");
+    expect(indexCsp).toContain("connect-src 'self';");
+    expect(indexCsp).toContain("frame-src 'self';");
+    expect(indexCsp).not.toContain("*.ts.net");
     expect(indexResponse.headers.get("cache-control")).toBe("no-cache");
     await expect(indexResponse.text()).resolves.toContain("BuildWarden Remote");
+
+    const tailnetServer = await startServer(directory, () => ["buildwarden-host.tail1a2b.ts.net:8443"]);
+    const tailnetIndexResponse = await fetch(`${tailnetServer.info.baseUrl}/`);
+    expect(tailnetIndexResponse.status).toBe(200);
+    const tailnetCsp = tailnetIndexResponse.headers.get("content-security-policy") ?? "";
+    expect(tailnetCsp).toContain("connect-src 'self' https://*.tail1a2b.ts.net:* wss://*.tail1a2b.ts.net:*;");
+    expect(tailnetCsp).toContain("frame-src 'self' https://*.tail1a2b.ts.net:*;");
+    expect(tailnetCsp).not.toContain("https://*.ts.net");
 
     const assetResponse = await fetch(`${info.baseUrl}/assets/app-ABC12345.js`, { headers: { "Accept-Encoding": "br" } });
     expect(assetResponse.status).toBe(200);
@@ -1411,6 +1423,58 @@ describe("remote access authentication", () => {
     } as unknown as RemoteStreamEvent;
 
     expect(projectRemoteStreamEvent(terminalEvent)).toBe(terminalEvent);
+  });
+
+  it("keeps authoritative chat rows on terminal status/error step events while stripping them from streaming output", () => {
+    const completedChat = {
+      event: "chat",
+      payload: {
+        runId: "chat-1",
+        chatId: "chat-1",
+        type: "status",
+        title: "Chat completed",
+        content: "Chat completed successfully.",
+        createdAt: "2026-08-28T12:00:00.000Z",
+        chat: { id: "chat-1", status: "completed" },
+        step: {
+          id: "step-done",
+          chatId: "chat-1",
+          eventType: "status",
+          title: "Chat completed",
+          content: "Chat completed successfully.",
+          metadataJson: "{}",
+          createdAt: "2026-08-28T12:00:00.000Z",
+        },
+      },
+    } as unknown as RemoteStreamEvent;
+
+    const projectedCompleted = projectRemoteStreamEvent(completedChat);
+    expect(projectedCompleted.event).toBe("chat");
+    if (projectedCompleted.event !== "chat") throw new Error("Expected a chat event.");
+    expect(projectedCompleted.payload.chat).toEqual({ id: "chat-1", status: "completed" });
+
+    const outputChunk = {
+      ...completedChat,
+      payload: {
+        ...(completedChat as Extract<RemoteStreamEvent, { event: "chat" }>).payload,
+        type: "output",
+        title: "Agent output",
+        chat: { id: "chat-1", status: "running" },
+        step: {
+          id: "step-out",
+          chatId: "chat-1",
+          eventType: "output",
+          title: "Agent output",
+          content: "hello",
+          metadataJson: "{}",
+          createdAt: "2026-08-28T12:00:00.000Z",
+        },
+      },
+    } as unknown as RemoteStreamEvent;
+    const projectedOutput = projectRemoteStreamEvent(outputChunk);
+    expect(projectedOutput.event).toBe("chat");
+    if (projectedOutput.event !== "chat") throw new Error("Expected a chat event.");
+    expect(projectedOutput.payload).not.toHaveProperty("chat");
   });
 
   it("streams step deltas only to clients that opt in, decoding to the same events", async () => {

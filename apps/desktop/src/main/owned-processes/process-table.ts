@@ -157,12 +157,20 @@ export class WindowsProcessTableReader implements ProcessTableReader {
       windowsHide: true,
       stdio: ["pipe", "pipe", "pipe"],
     });
+    const MAX_BUFFER_CHARS = 16 * 1024 * 1024;
     this.buffer = "";
     host.stdout.setEncoding("utf8");
     host.stdout.on("data", (chunk: string) => {
       this.buffer += chunk;
       const end = this.buffer.indexOf(WINDOWS_SNAPSHOT_END);
-      if (end < 0) return;
+      if (end < 0) {
+        if (this.buffer.length > MAX_BUFFER_CHARS) {
+          this.buffer = "";
+          this.handleHostEnd(host, new Error("The process inspector output exceeded the buffer limit."));
+          host.kill();
+        }
+        return;
+      }
       const text = this.buffer.slice(0, end).trim();
       this.buffer = this.buffer.slice(end + WINDOWS_SNAPSHOT_END.length).replace(/^\s+/, "");
       const pending = this.pending;
@@ -174,6 +182,7 @@ export class WindowsProcessTableReader implements ProcessTableReader {
     });
     // PowerShell reports progress and warnings on stderr; they carry nothing the reader needs.
     host.stderr.on("data", () => undefined);
+    host.stdin.on("error", (error) => this.handleHostEnd(host, error));
     host.on("error", (error) => this.handleHostEnd(host, error));
     host.on("exit", () => this.handleHostEnd(host, new Error("The process inspector exited.")));
     this.host = host;
@@ -203,6 +212,10 @@ export class WindowsProcessTableReader implements ProcessTableReader {
         host.kill();
       }, REQUEST_TIMEOUT_MS);
       this.pending = { resolve, reject, timer };
+      if (!host.stdin.writable) {
+        this.handleHostEnd(host, new Error("The process inspector stdin is closed."));
+        return;
+      }
       host.stdin.write(`${command}\n`);
     });
   }

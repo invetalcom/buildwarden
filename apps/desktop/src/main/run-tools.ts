@@ -402,8 +402,16 @@ const scanShellCharacter = (
   if ((char === "&" && next === "&") || (char === "|" && next === "|")) {
     return { state, operator: `${char}${next}` };
   }
-  if (char === "$" && next === "(") {
-    return { state, operator: "$(" };
+  if (char === "$" && (next === "(" || next === "'" || next === '"')) {
+    return { state, operator: `${char}${next}` };
+  }
+  if (platform === "win32") {
+    if (char === "@" && next === "(") {
+      return { state, operator: "@(" };
+    }
+    if (["(", ")", "{", "}"].includes(char)) {
+      return { state, operator: char };
+    }
   }
   if (["&", "|", ";", ">", "<", "`"].includes(char)) {
     return { state, operator: char };
@@ -918,6 +926,137 @@ type RunToolContextOptions = {
  * are refused, allowlisted commands run, and everything else needs the user's approval. Full Access
  * skips all of it. Throws with a message for the agent when the command may not run.
  */
+const tokenizeShellWords = (command: string, platform: NodeJS.Platform): string[] => {
+  const words: string[] = [];
+  let current = "";
+  let inWord = false;
+  let quote: "'" | '"' | null = null;
+  let escaped = false;
+  const backslashEscapes = platform !== "win32";
+  for (let index = 0; index < command.length; index += 1) {
+    const char = command[index]!;
+    if (escaped) {
+      current += char;
+      inWord = true;
+      escaped = false;
+      continue;
+    }
+    if (quote === "'") {
+      if (char === "'") quote = null;
+      else current += char;
+      inWord = true;
+      continue;
+    }
+    if (quote === '"') {
+      if (backslashEscapes && char === "\\" && index + 1 < command.length) {
+        escaped = true;
+      } else if (char === '"') {
+        quote = null;
+      } else {
+        current += char;
+      }
+      inWord = true;
+      continue;
+    }
+    if (backslashEscapes && char === "\\") {
+      escaped = true;
+      inWord = true;
+      continue;
+    }
+    if (char === "'" || char === '"') {
+      quote = char;
+      inWord = true;
+      continue;
+    }
+    if (/\s/.test(char)) {
+      if (inWord) {
+        words.push(current);
+        current = "";
+        inWord = false;
+      }
+      continue;
+    }
+    current += char;
+    inWord = true;
+  }
+  if (inWord) words.push(current);
+  return words;
+};
+
+/**
+ * Returns true when an `rg` command contains unquoted or double-quoted shell expansion syntax
+ * (`$VAR`, `${...}`, `$'...'`, `$"..."`, or unquoted brace expansion `{...}`) that could expand
+ * into `--pre` / `--pre-glob` at shell execution time. Single-quoted patterns and regex end-of-line
+ * anchors such as `"foo$"` or `'foo$'` remain auto-allowlisted.
+ */
+const hasShellExpansionRisk = (command: string, platform: NodeJS.Platform): boolean => {
+  let quote: "'" | '"' | null = null;
+  let escaped = false;
+  const backslashEscapes = platform !== "win32";
+  for (let index = 0; index < command.length; index += 1) {
+    const char = command[index]!;
+    const next = command[index + 1];
+    if (escaped) {
+      escaped = false;
+      continue;
+    }
+    if (quote === "'") {
+      if (char === "'") quote = null;
+      continue;
+    }
+    if (quote === '"') {
+      if (backslashEscapes && char === "\\" && next !== undefined) {
+        escaped = true;
+        continue;
+      }
+      if (char === '"') {
+        quote = null;
+        continue;
+      }
+      if (char === "$" && next !== undefined && /[{A-Za-z0-9_@*?!$#-]/.test(next)) {
+        return true;
+      }
+      continue;
+    }
+    if (backslashEscapes && char === "\\") {
+      escaped = true;
+      continue;
+    }
+    if (char === "'" || char === '"') {
+      quote = char;
+      continue;
+    }
+    if (char === "$" && next !== undefined && /['"{A-Za-z0-9_@*?!$#-]/.test(next)) {
+      return true;
+    }
+    if (char === "{" || char === "}") {
+      return true;
+    }
+  }
+  return false;
+};
+
+/**
+ * Rejects `rg --pre` / `--pre-glob` (even when split across shell quotes/escapes or hidden behind
+ * shell expansions) from auto-allowlisting. Scans every argument without stopping at `--`, because
+ * a preceding flag such as `-e` or `--regexp` can consume `--` as its option value while leaving
+ * later `--pre` flags active (matching the raw regex allowlist, which also requires approval for
+ * `--pre` anywhere in an `rg` command).
+ */
+const hasDisallowedRgPreFlag = (command: string, platform: NodeJS.Platform): boolean => {
+  const words = tokenizeShellWords(command, platform);
+  const executable = (words[0] ?? "").toLowerCase();
+  if (executable !== "rg" && executable !== "rg.exe") return false;
+  if (hasShellExpansionRisk(command, platform)) return true;
+  for (let index = 1; index < words.length; index += 1) {
+    const lower = words[index]!.toLowerCase();
+    if (lower === "--pre" || lower.startsWith("--pre=") || lower === "--pre-glob" || lower.startsWith("--pre-glob=")) {
+      return true;
+    }
+  }
+  return false;
+};
+
 export const authorizeShellCommand = async (
   command: string,
   options: {
@@ -931,7 +1070,12 @@ export const authorizeShellCommand = async (
   if (findDisallowedShellOperator(trimmed)) {
     throw new Error(buildDisallowedShellOperatorsMessage(trimmed));
   }
-  if (compileShellAllowlistRegExes(options.shellAllowlistExtra).some((pattern) => pattern.test(trimmed))) return;
+  if (
+    !hasDisallowedRgPreFlag(trimmed, process.platform)
+    && compileShellAllowlistRegExes(options.shellAllowlistExtra).some((pattern) => pattern.test(trimmed))
+  ) {
+    return;
+  }
   if (!options.requestShellApproval) {
     throw new Error(
       `Command is not allowed: ${trimmed}. Use built-in safe commands, add regex patterns in Settings → GIT & Workspace → Shell allowlist, or approve when prompted.`,

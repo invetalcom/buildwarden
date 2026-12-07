@@ -1,6 +1,6 @@
 /** @vitest-environment happy-dom */
 
-import { Suspense, act, lazy } from "react";
+import { Suspense, act, lazy, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { describe, expect, it, vi } from "vitest";
 import { LazyPanelErrorBoundary } from "./lazy-panel-error-boundary";
@@ -30,5 +30,60 @@ describe("LazyPanelErrorBoundary", () => {
     await act(async () => root.unmount());
     container.remove();
     consoleError.mockRestore();
+  });
+
+  it("preserves healthy child state when resetKey changes and clears caught errors on resetKey change", async () => {
+    (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const StatefulDraft = ({ shouldThrow }: { shouldThrow: boolean }) => {
+      const [draft, setDraft] = useState("initial");
+      if (shouldThrow) throw new Error("pane boom");
+      return (
+        <div>
+          <span data-testid="draft">{draft}</span>
+          <button type="button" onClick={() => setDraft("unsaved note")}>Edit</button>
+        </div>
+      );
+    };
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    try {
+      await act(async () => root.render(
+        <LazyPanelErrorBoundary resetKey="run:a" label="page">
+          <StatefulDraft shouldThrow={false} />
+        </LazyPanelErrorBoundary>,
+      ));
+      await act(async () => container.querySelector("button")!.click());
+      expect(container.querySelector('[data-testid="draft"]')?.textContent).toBe("unsaved note");
+
+      // Changing focus to another pane updates resetKey without remounting healthy panes.
+      await act(async () => root.render(
+        <LazyPanelErrorBoundary resetKey="run:b" label="page">
+          <StatefulDraft shouldThrow={false} />
+        </LazyPanelErrorBoundary>,
+      ));
+      expect(container.querySelector('[data-testid="draft"]')?.textContent).toBe("unsaved note");
+
+      // Once a crash occurs, navigating to another resetKey recovers without a full page reload.
+      await act(async () => root.render(
+        <LazyPanelErrorBoundary resetKey="run:b" label="page">
+          <StatefulDraft shouldThrow />
+        </LazyPanelErrorBoundary>,
+      ));
+      expect(container.querySelector('[role="alert"]')).not.toBeNull();
+
+      await act(async () => root.render(
+        <LazyPanelErrorBoundary resetKey="run:c" label="page">
+          <StatefulDraft shouldThrow={false} />
+        </LazyPanelErrorBoundary>,
+      ));
+      expect(container.querySelector('[role="alert"]')).toBeNull();
+      expect(container.querySelector('[data-testid="draft"]')?.textContent).toBe("initial");
+    } finally {
+      await act(async () => root.unmount());
+      container.remove();
+      consoleError.mockRestore();
+    }
   });
 });

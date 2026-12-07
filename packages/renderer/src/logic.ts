@@ -83,13 +83,15 @@ export { recentRunOrderTimestamp } from "./components/app/sidebar-run-ordering";
 
 export {
   countChangedFilesInDiff,
-  diffFileMatchesPath,
-  diffFileMatchesQuery,
   looksLikeGitDiff,
   normalizeDiffPathSegment,
-  parseGitDiffFiles,
   summarizeDiffStats,
   type GitDiffFileStat,
+} from "./components/app/git-diff-detect";
+export {
+  diffFileMatchesPath,
+  diffFileMatchesQuery,
+  parseGitDiffFiles,
 } from "./components/app/git-diff-utils";
 
 export { PROVIDER_TYPE_LABELS } from "./components/app/provider-model-labels";
@@ -117,7 +119,10 @@ export {
   applyLiveChatToSnapshot,
   applyLiveRunEventToDetail,
   applyLiveRunToSnapshot,
+  chatEventNeedsDetailRefresh,
+  isTerminalChatEvent,
   mergeOrderedRecords,
+  mergeRefreshedHistoryPage,
   readQueuedFollowUpsFromEvent,
 } from "./lib/live-state";
 export { replaceEqualDeep } from "./lib/structural-sharing";

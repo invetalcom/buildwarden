@@ -125,8 +125,11 @@ export class InstanceManager {
       if (document.hidden) return;
       stepTimer ??= setTimeout(() => { stepTimer = undefined; if (!document.hidden) void this.refresh(id); }, STEP_REFRESH_INTERVAL_MS);
     };
-    const onActivity = (event: { step?: unknown; run?: unknown; chat?: unknown }) => {
-      if (event.step && !event.run && !event.chat) refreshAfterSteps();
+    const onActivity = (event: { type?: string; title?: string; step?: unknown; run?: unknown; chat?: unknown }) => {
+      const terminal = event.type === "error"
+        || event.title === "Run completed" || event.title === "Run failed" || event.title === "Run cancelled"
+        || event.title === "Chat completed" || event.title === "Chat failed" || event.title === "Chat cancelled";
+      if (event.step && !event.run && !event.chat && !terminal) refreshAfterSteps();
       else refresh();
     };
     const dispose = [client.onRunEvent(onActivity), client.onChatEvent(onActivity), client.onProjectTaskChanged(refresh), client.onProjectLoopChanged(refresh), client.onOrchestrationChanged(refresh), client.onRunForgeRequestChanged(refresh)];
@@ -161,6 +164,9 @@ export class InstanceManager {
           client = this.deps.createClient({ draftScopeId: connection.id, baseUrl: connection.cookieSession ? undefined : connection.hostOrigin, sessionToken: connection.cookieSession ? undefined : connection.token, scopes: payload.session.scopes, fetch: this.deps.fetch,
             backgroundReadTimeoutMs: 15_000,
             canSendMutations: () => current() && this.find(id)?.status === "online",
+            onReconnected: () => {
+              if (current()) void this.refresh(id, true);
+            },
             onSessionExpired: () => {
               if (!current()) return;
               this.disposers.get(id)?.();

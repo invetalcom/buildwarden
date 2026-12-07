@@ -33,10 +33,24 @@ describe("database indexes", () => {
     ["a project's worktrees", "delete from worktrees where project_id = 'x'", "idx_worktrees_project"],
     ["a project's council rounds", "delete from run_council_rounds where project_id = 'x'", "idx_run_council_rounds_project"],
     ["a project's PR watches", "delete from run_pr_watches where project_id = 'x'", "idx_run_pr_watches_project"],
+    ["an automation's workflow runs", "select id from automation_workflow_runs where automation_id = 'x' order by created_at desc, id desc", "idx_automation_workflow_runs_automation_desc"],
   ])("finds %s through an index", (_label, sql, index) => {
     const plan = planOf(sql);
     expect(plan).toContain(index);
     expect(plan).not.toMatch(/\bSCAN\b/);
+  });
+
+  it("does not keep redundant shadowed indexes", () => {
+    const raw = (database as unknown as { db: DatabaseSync }).db;
+    const names = (raw.prepare("select name from sqlite_schema where type = 'index'").all() as Array<{ name: string }>).map((row) => row.name);
+    for (const redundant of [
+      "idx_automation_workflow_runs_automation",
+      "idx_remote_access_sessions_token",
+      "idx_orchestration_tasks_child_run",
+      "idx_orchestration_events_sequence",
+    ]) {
+      expect(names).not.toContain(redundant);
+    }
   });
 
   it("opens a database whose chats table is older than run-scoped chats", async () => {

@@ -203,11 +203,19 @@ import { useSkillsSettings } from "./components/app/use-skills-settings";
 import {
   applyLiveChatToSnapshot,
   applyLiveRunEventToDetail,
+  beginLiveRunEventCapture,
+  clearLiveRunEventCapture,
+  endLiveRunEventCapture,
+  isTerminalChatEvent,
   isTerminalRunEvent,
   readQueuedFollowUpsFromEvent,
+  recordLiveRunEvent,
+  replayLiveRunEventsSince,
   applyLiveRunToSnapshot,
   mergeOrderedRecords,
+  mergeRefreshedHistoryPage,
   runEventNeedsDetailRefresh,
+  type RecordedRunEvents,
 } from "./lib/live-state";
 import { replaceEqualDeep } from "./lib/structural-sharing";
 import { useWelcomeFlow } from "./components/app/use-welcome-flow";
@@ -695,7 +703,7 @@ export const App = () => {
     }
     if (event.chat) {
       setSnapshot((current) => applyLiveChatToSnapshot(current, event.chat!));
-    } else if (!event.step) {
+    } else if (!event.step || isTerminalChatEvent(event)) {
       scheduleSnapshotRefresh();
     }
   });
@@ -1006,6 +1014,7 @@ export const App = () => {
   // in flight across an event may carry the older summary. Count events per run
   // and keep the latest summary for loads that started before it.
   const forgeRequestEventsRef = useRef<Record<string, RecordedForgeEvents>>({});
+  const liveRunEventsRef = useRef<Record<string, RecordedRunEvents>>({});
   const keepForgeRequestEventsSince = useCallback((runId: string, countAtStart: number, detail: RunDetail): RunDetail =>
     replayForgeEventsSince(detail, forgeRequestEventsRef.current[runId], countAtStart), []);
 
@@ -1029,11 +1038,22 @@ export const App = () => {
       });
 
       const forgeEventCount = forgeRequestEventsRef.current[runId]?.count ?? 0;
+      const liveEventRevision = beginLiveRunEventCapture(liveRunEventsRef.current, runId);
+      const isRunStillOpen = () => selectedRunIdRef.current === runId || runIdIsOpenInPanes(openRunPanesRef.current, runId);
       let fast: RunDetail;
       try {
-        fast = keepForgeRequestEventsSince(runId, forgeEventCount, await buildwarden.getRunDetail(runId));
+        fast = keepForgeRequestEventsSince(
+          runId,
+          forgeEventCount,
+          replayLiveRunEventsSince(
+            await buildwarden.getRunDetail(runId),
+            liveRunEventsRef.current,
+            runId,
+            liveEventRevision,
+          ),
+        );
       } catch (caught) {
-        if (runDetailLoadTokenRef.current[runId] === loadToken) {
+        if (runDetailLoadTokenRef.current[runId] === loadToken && isRunStillOpen()) {
           setRunDetailLoadErrors((current) => ({ ...current, [runId]: formatAppErrorMessage(caught, "Could not load this run.") }));
           if (diffSummaryLoadGenerationRef.current[runId] === summaryGeneration) {
             mergeRunDetailForRun(runId, (previous) => ({
@@ -1044,8 +1064,10 @@ export const App = () => {
           }
         }
         throw caught;
+      } finally {
+        endLiveRunEventCapture(liveRunEventsRef.current, runId);
       }
-      if (runDetailLoadTokenRef.current[runId] !== loadToken) {
+      if (runDetailLoadTokenRef.current[runId] !== loadToken || !isRunStillOpen()) {
         return;
       }
       const summaryLoadIsCurrent = diffSummaryLoadGenerationRef.current[runId] === summaryGeneration;
@@ -1065,10 +1087,11 @@ export const App = () => {
       if (!summaryLoadIsCurrent) return;
 
       const refreshSummary = async () => {
+        if (!isRunStillOpen()) return;
         try {
           const summaryResult = await buildwarden.getRunWorktreeDiffSummary(runId);
           if (diffSummaryLoadGenerationRef.current[runId] !== summaryGeneration) return;
-          if (runDetailLoadTokenRef.current[runId] !== loadToken) return;
+          if (runDetailLoadTokenRef.current[runId] !== loadToken || !isRunStillOpen()) return;
           mergeRunDetailForRun(runId, (previous) => ({
             ...previous,
             diffSummary: summaryResult.summary,
@@ -1077,14 +1100,14 @@ export const App = () => {
           }));
         } catch {
           if (diffSummaryLoadGenerationRef.current[runId] !== summaryGeneration) return;
-          if (runDetailLoadTokenRef.current[runId] !== loadToken) return;
+          if (runDetailLoadTokenRef.current[runId] !== loadToken || !isRunStillOpen()) return;
           mergeRunDetailForRun(runId, (previous) => ({ ...previous, diffSummary: undefined, diffSummaryPending: false }));
         }
       };
       const summaryRefresh = refreshSummary();
       if (options?.waitForDiffSummary !== false) await summaryRefresh;
     },
-    [buildwarden, clearDiffRefreshTimer, keepForgeRequestEventsSince, mergeRunDetailForRun, replaceRunDetailForRun, runDetailsByIdRef],
+    [buildwarden, clearDiffRefreshTimer, keepForgeRequestEventsSince, mergeRunDetailForRun, openRunPanesRef, replaceRunDetailForRun, runDetailsByIdRef, selectedRunIdRef],
   );
 
   const loadRunDetail = useCallback(
@@ -1193,9 +1216,19 @@ export const App = () => {
       }
 
       const forgeEventCount = forgeRequestEventsRef.current[eventRunId]?.count ?? 0;
+      const liveEventRevision = beginLiveRunEventCapture(liveRunEventsRef.current, eventRunId);
       let fast: RunDetail;
       try {
-        fast = keepForgeRequestEventsSince(eventRunId, forgeEventCount, await buildwarden.getRunDetail(eventRunId));
+        fast = keepForgeRequestEventsSince(
+          eventRunId,
+          forgeEventCount,
+          replayLiveRunEventsSince(
+            await buildwarden.getRunDetail(eventRunId),
+            liveRunEventsRef.current,
+            eventRunId,
+            liveEventRevision,
+          ),
+        );
       } catch (caught) {
         if (
           summaryGeneration !== undefined
@@ -1208,6 +1241,8 @@ export const App = () => {
           }));
         }
         throw caught;
+      } finally {
+        endLiveRunEventCapture(liveRunEventsRef.current, eventRunId);
       }
       if (runDetailLoadTokenRef.current[eventRunId] !== detailLoadToken) return;
       const stillOpen =
@@ -1227,9 +1262,7 @@ export const App = () => {
       }
 
       const previous = runDetailsByIdRef.current[eventRunId];
-      const previousHistoryPage = previous?.historyPage;
-      const historyWasExpanded = Boolean(previousHistoryPage &&
-        (previousHistoryPage.beforeCursor !== fast.historyPage?.beforeCursor || previousHistoryPage.hasMore === false));
+      const mergedHistory = mergeRefreshedHistoryPage(previous, fast);
       const summaryRefreshIsCurrent = summaryGeneration !== undefined
         && diffSummaryLoadGenerationRef.current[eventRunId] === summaryGeneration;
       if (options?.refreshDiff) {
@@ -1237,8 +1270,8 @@ export const App = () => {
       }
       replaceRunDetailForRun(eventRunId, {
         ...fast,
-        steps: historyWasExpanded && previous ? mergeOrderedRecords(fast.steps, previous.steps) : fast.steps,
-        historyPage: historyWasExpanded && previous ? previous.historyPage : fast.historyPage,
+        steps: mergedHistory.steps,
+        historyPage: mergedHistory.historyPage,
         // Retain the visible patch while its replacement loads, including expansion state and the
         // files it left out, which only the client knows.
         diff: previous?.diff ?? "",
@@ -1318,6 +1351,12 @@ export const App = () => {
 
     for (const runId of deletedIds) {
       delete diffSummaryLoadGenerationRef.current[runId];
+      delete diffLoadGenerationRef.current[runId];
+      delete runDetailLoadTokenRef.current[runId];
+      delete forgeRequestEventsRef.current[runId];
+      delete liveRunEventsRef.current[runId];
+      delete runForgeViewRefreshedAtRef.current[runId];
+      runSidePanelMemoryRef.current.delete(runId);
       clearDiffRefreshTimer(runId);
       const refreshTimer = runDetailRefreshTimersRef.current[runId];
       if (refreshTimer !== undefined) {
@@ -1425,6 +1464,7 @@ export const App = () => {
         diffLoadGenerationRef.current[event.runId] = (diffLoadGenerationRef.current[event.runId] ?? 0) + 1;
         // Invalidate older requests even when a closed run will not be reloaded.
         runDetailLoadTokenRef.current[event.runId] = (runDetailLoadTokenRef.current[event.runId] ?? 0) + 1;
+        clearLiveRunEventCapture(liveRunEventsRef.current, event.runId);
         recentRunDetailsRef.current.delete(event.runId);
         scheduleSnapshotRefresh();
         if (selectedRunIdRef.current === event.runId || runIdIsOpenInPanes(openRunPanesRef.current, event.runId)) {
@@ -1475,6 +1515,7 @@ export const App = () => {
         scheduleSnapshotRefresh();
       }
       if (event.step || event.run || readQueuedFollowUpsFromEvent(event)) {
+        recordLiveRunEvent(liveRunEventsRef.current, event);
         mergeRunDetailForRun(event.runId, (detail) => applyLiveRunEventToDetail(detail, event));
       }
       // Queue events carry the whole queue; the merge above already applied it.
@@ -3072,9 +3113,10 @@ export const App = () => {
     selectedRunIdRef.current = nextSelectedRunId;
     setRunDetail(null);
     setOpenRunPanes({});
+    openRunPanesRef.current = {};
     setFocusedRunPane("left");
     setRunDetailsById({});
-  }, [selectedRunIdRef]);
+  }, [openRunPanesRef, selectedRunIdRef]);
 
   const setFocusedRunSelection = useCallback(
     async (paneId: RunPaneId, runId: string, projectId?: string) => {
@@ -3385,6 +3427,7 @@ export const App = () => {
       setSelectedRunId(settingsPreviousPage.selectedRunId);
       setRunDetail(settingsPreviousPage.runDetail);
       setOpenRunPanes(settingsPreviousPage.openRunPanes);
+      openRunPanesRef.current = settingsPreviousPage.openRunPanes;
       setFocusedRunPane(settingsPreviousPage.focusedRunPane);
       setRunDetailsById(settingsPreviousPage.runDetailsById);
       // Run detail reports whether validation is available, and only the selected run reloads by itself.
@@ -3408,7 +3451,7 @@ export const App = () => {
     setAllRunsSelected(false);
     setBookmarksSelected(false);
     setChatsSelected(false);
-  }, [instanceContext, loadRunDetailForRun, snapshot.selectedProjectId, seedChatDetail, selectedRunIdRef, setFocusedRunSelection, settingsPreviousPage]);
+  }, [instanceContext, loadRunDetailForRun, openRunPanesRef, snapshot.selectedProjectId, seedChatDetail, selectedRunIdRef, setFocusedRunSelection, settingsPreviousPage]);
 
   const toggleUiTheme = useCallback(
     () =>
@@ -3504,14 +3547,29 @@ export const App = () => {
     if (!buildwarden) {
       return;
     }
-    return buildwarden.onAppSettingsChanged(() => {
-      void loadSnapshot();
-      recentRunDetailsRef.current.clear();
+    const collectOpenRunIds = () => {
       const ids = new Set(getOpenRunPaneEntries(openRunPanesRef.current).map((entry) => entry.runId));
       if (selectedRunIdRef.current) ids.add(selectedRunIdRef.current);
-      for (const id of ids) void loadRunDetailForRun(id).catch((caught: unknown) => setError(String(caught)));
+      return ids;
+    };
+    const unsubscribeSettings = buildwarden.onAppSettingsChanged(() => {
+      void loadSnapshot();
+      recentRunDetailsRef.current.clear();
+      for (const id of collectOpenRunIds()) void loadRunDetailForRun(id).catch((caught: unknown) => setError(String(caught)));
     });
-  }, [buildwarden, loadSnapshot, loadRunDetailForRun, openRunPanesRef, selectedRunIdRef]);
+    const unsubscribeReconnected = buildwarden.onLiveStreamReconnected?.(() => {
+      void loadSnapshot();
+      recentRunDetailsRef.current.clear();
+      // Preserve expanded earlier turns on reconnect instead of resetting to the default page.
+      for (const id of collectOpenRunIds()) {
+        void refreshOpenRunDetailForEvent(id, { refreshDiff: true }).catch((caught: unknown) => setError(String(caught)));
+      }
+    });
+    return () => {
+      unsubscribeSettings();
+      unsubscribeReconnected?.();
+    };
+  }, [buildwarden, loadSnapshot, loadRunDetailForRun, openRunPanesRef, refreshOpenRunDetailForEvent, selectedRunIdRef]);
 
   const addRunToBookmarks = async (runId: string) => {
     if (!buildwarden) return;
@@ -3626,6 +3684,7 @@ export const App = () => {
     setSelectedChat(null);
     setRunProjectId(projectId);
     setOpenRunPanes({ left: runId });
+    openRunPanesRef.current = { left: runId };
     setFocusedRunPane("left");
     // Seed from the recent-run cache so reopening a run renders immediately
     // while loadRunDetail fetches the current state.
@@ -3648,7 +3707,7 @@ export const App = () => {
     Promise.all([enqueueNavigationEffects(runActivateAndSnapshot), loadRunDetail(runId)]).catch((caught) => {
       setError(caught instanceof Error ? caught.message : "Unexpected error");
     });
-  }, [buildwarden, enqueueNavigationEffects, getCachedRunDetail, leaveSelectedRun, loadRunDetail, scheduleSnapshotRefresh, selectedRunId, selectedRunIdRef]);
+  }, [buildwarden, enqueueNavigationEffects, getCachedRunDetail, leaveSelectedRun, loadRunDetail, openRunPanesRef, scheduleSnapshotRefresh, selectedRunId, selectedRunIdRef]);
 
   const reviewChildRun = useCallback((projectId: string, childRunId: string) => {
     updateRunWorkspaceLayout(childRunId, (current) => ({
@@ -4433,6 +4492,7 @@ export const App = () => {
 
         {paneDetail?.run ? (
           // Only the focused pane reports to the status bar; other panes keep their own badges.
+          <LazyPanelErrorBoundary resetKey={paneDetail.run.id} label="run pane">
           <StatusBarSlotsContext.Provider value={isFocused && statusBarVisible ? statusBarSlots : null}><InstanceScope entityId={paneDetail.run.id}><RunDetailPage
             className="min-h-0 min-w-0 flex-1"
             runDetail={paneDetail}
@@ -4514,6 +4574,7 @@ export const App = () => {
             onQueueRunFollowUp={queueRunFollowUp}
             onUpdateRunFollowUpQueue={updateRunFollowUpQueue}
           /></InstanceScope></StatusBarSlotsContext.Provider>
+          </LazyPanelErrorBoundary>
         ) : (
           <RunLoadPlaceholder
             className="flex-1"
@@ -5514,6 +5575,10 @@ export const App = () => {
           )}
         >
         <section className={cn("w-full", sectionLayoutClassName)}>
+          <LazyPanelErrorBoundary
+            resetKey={settingsOpen ? "settings" : isAgentRunDetailView ? `run:${selectedRunId ?? ""}` : isChatDetailView ? `chat:${selectedChat?.id ?? ""}` : isProjectWorkspaceView ? `project:${selectedProject?.project.id ?? ""}` : isAllRunsView ? "all-runs" : isBookmarkDetailView ? `bookmark:${selectedBookmark?.id ?? ""}` : isBookmarkListView ? "bookmarks" : isChatListView ? "chats" : "home"}
+            label="page"
+          >
           <Suspense
             fallback={
               <div className="flex min-h-[200px] flex-1 items-center justify-center">
@@ -5530,6 +5595,7 @@ export const App = () => {
           </RunToolCallCollapseThresholdProvider>
 
           </Suspense>
+          </LazyPanelErrorBoundary>
         </section>
         </main>
         </div>

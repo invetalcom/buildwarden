@@ -16,7 +16,6 @@ import {
   type BookmarkListEntry,
   type BookmarkRecord,
   type ChatBookmarkRecord,
-  type DesktopApi,
   type RemoteApiMethod,
   type RemoteApiMethodArgs,
   type RemoteApiMethodResult,
@@ -150,8 +149,14 @@ export interface RemoteBuildWardenClientOptions {
   webSocketFactory?: (url: string) => WebSocket;
   scopes?: readonly RemoteAccessScope[];
   onSessionExpired?: () => void;
+  /** Called when the live WebSocket reconnects after a drop so callers can re-sync missed state. */
+  onReconnected?: () => void;
   /** Bound background list reads without imposing a deadline on long-running commands. */
   backgroundReadTimeoutMs?: number;
+  /** Interval for client-initiated WebSocket `ping` frames (0 disables). */
+  heartbeatIntervalMs?: number;
+  /** How long to wait for a `pong` (or any server frame) before closing a zombie socket. */
+  heartbeatTimeoutMs?: number;
   /** Connection registries can block commands while retaining an offline detail view. */
   canSendMutations?: () => boolean;
 }
@@ -255,10 +260,14 @@ export const createRemoteBuildWardenClient = (options: RemoteBuildWardenClientOp
   const scopes = options.scopes ?? ["state:read"];
   const capabilities = webCapabilities(scopes);
   const listeners = new Map<RemoteStreamEventType, Set<(payload: unknown) => void>>();
+  const reconnectedListeners = new Set<() => void>();
   const browserListenerRunIds = new Map<(payload: unknown) => void, Set<string>>();
   let eventSocket: WebSocket | null = null;
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   let reconnectAttempt = 0;
+  let hasEstablishedConnection = false;
+  let heartbeatInterval: ReturnType<typeof setInterval> | null = null;
+  let heartbeatTimeout: ReturnType<typeof setTimeout> | null = null;
   /** Set while a lost socket waits for the page to show before it reconnects. */
   let reconnectWhenVisible: (() => void) | null = null;
 
@@ -296,6 +305,45 @@ export const createRemoteBuildWardenClient = (options: RemoteBuildWardenClientOp
     }));
   };
 
+  const clearHeartbeat = () => {
+    if (heartbeatInterval != null) {
+      clearInterval(heartbeatInterval);
+      heartbeatInterval = null;
+    }
+    if (heartbeatTimeout != null) {
+      clearTimeout(heartbeatTimeout);
+      heartbeatTimeout = null;
+    }
+  };
+
+  const startHeartbeat = (socket: WebSocket) => {
+    clearHeartbeat();
+    const intervalMs = options.heartbeatIntervalMs ?? 25_000;
+    const timeoutMs = options.heartbeatTimeoutMs ?? 10_000;
+    if (intervalMs <= 0) return;
+    heartbeatInterval = setInterval(() => {
+      if (eventSocket !== socket || socket.readyState !== 1 || !socketAuthenticated) return;
+      if (typeof document !== "undefined" && document.hidden) return;
+      if (heartbeatTimeout != null) return;
+      try {
+        socket.send(JSON.stringify({
+          protocolVersion: REMOTE_ACCESS_PROTOCOL_VERSION,
+          type: "ping",
+          requestId: crypto.randomUUID(),
+        }));
+      } catch {
+        socket.close(4001, "Heartbeat send failed");
+        return;
+      }
+      heartbeatTimeout = setTimeout(() => {
+        heartbeatTimeout = null;
+        if (eventSocket === socket && socket.readyState === 1) {
+          socket.close(4001, "Heartbeat timeout");
+        }
+      }, timeoutMs);
+    }, intervalMs);
+  };
+
   const connectEvents = () => {
     if (eventSocket || activeEventTypes().length === 0) return;
     const socket = options.webSocketFactory?.(eventSocketUrl()) ?? new WebSocket(eventSocketUrl());
@@ -304,8 +352,17 @@ export const createRemoteBuildWardenClient = (options: RemoteBuildWardenClientOp
     socketAuthenticated = !options.sessionToken;
     // The host keeps one encoder per connection, so each socket starts with empty decoders.
     const stepDecoders = { run: new StreamedStepEventDecoder(), chat: new StreamedStepEventDecoder() };
-    socket.addEventListener("open", () => {
+    const markConnected = () => {
       reconnectAttempt = 0;
+      startHeartbeat(socket);
+      if (hasEstablishedConnection) {
+        options.onReconnected?.();
+        for (const listener of [...reconnectedListeners]) listener();
+      } else {
+        hasEstablishedConnection = true;
+      }
+    };
+    socket.addEventListener("open", () => {
       if (options.sessionToken) {
         socket.send(JSON.stringify({
           protocolVersion: REMOTE_ACCESS_PROTOCOL_VERSION,
@@ -314,10 +371,15 @@ export const createRemoteBuildWardenClient = (options: RemoteBuildWardenClientOp
           token: options.sessionToken,
         }));
       } else {
+        markConnected();
         sendSubscription();
       }
     });
     socket.addEventListener("message", (event) => {
+      if (heartbeatTimeout != null) {
+        clearTimeout(heartbeatTimeout);
+        heartbeatTimeout = null;
+      }
       if (typeof event.data !== "string") return;
       let decoded: unknown;
       try {
@@ -328,7 +390,11 @@ export const createRemoteBuildWardenClient = (options: RemoteBuildWardenClientOp
       const message = parseRemoteServerMessage(decoded);
       if (message?.type === "authenticated") {
         socketAuthenticated = true;
+        markConnected();
         sendSubscription();
+        return;
+      }
+      if (message?.type === "pong") {
         return;
       }
       if (message?.type === "hello") {
@@ -361,7 +427,10 @@ export const createRemoteBuildWardenClient = (options: RemoteBuildWardenClientOp
       });
     });
     socket.addEventListener("close", (event) => {
-      if (eventSocket === socket) eventSocket = null;
+      if (eventSocket === socket) {
+        eventSocket = null;
+        clearHeartbeat();
+      }
       if (event.code === 1008) {
         options.onSessionExpired?.();
         return;
@@ -381,7 +450,8 @@ export const createRemoteBuildWardenClient = (options: RemoteBuildWardenClientOp
           document.addEventListener("visibilitychange", onVisible);
           return;
         }
-        const delay = Math.min(10_000, 500 * 2 ** reconnectAttempt++);
+        const baseDelay = Math.min(10_000, 500 * 2 ** reconnectAttempt++);
+        const delay = Math.round(baseDelay * (0.75 + Math.random() * 0.25));
         reconnectTimer = setTimeout(() => {
           reconnectTimer = null;
           connectEvents();
@@ -421,6 +491,7 @@ export const createRemoteBuildWardenClient = (options: RemoteBuildWardenClientOp
       browserListenerRunIds.delete(untypedListener);
       if (eventSocket?.readyState === 1) sendSubscription();
       if (activeEventTypes().length === 0) {
+        clearHeartbeat();
         if (reconnectTimer != null) clearTimeout(reconnectTimer);
         reconnectTimer = null;
         if (reconnectWhenVisible) document.removeEventListener("visibilitychange", reconnectWhenVisible);
@@ -527,7 +598,7 @@ export const createRemoteBuildWardenClient = (options: RemoteBuildWardenClientOp
     };
   };
 
-  const localApi: Partial<DesktopApi> & { capabilities: Readonly<BuildWardenClientCapabilities>; draftScopeId: string } = {
+  const localApi: Partial<BuildWardenClient> & { capabilities: Readonly<BuildWardenClientCapabilities>; draftScopeId: string } = {
     draftScopeId: options.draftScopeId ?? remoteDraftScope(options.baseUrl),
     capabilities,
     getSnapshot: () => loadSnapshot("getSnapshot"),
@@ -686,6 +757,12 @@ export const createRemoteBuildWardenClient = (options: RemoteBuildWardenClientOp
     onRunTerminalData: (listener) => subscribe("terminal-data", listener),
     onRunTerminalExit: (listener) => subscribe("terminal-exit", listener),
     onRunBrowserEvent: (listener, runIds) => subscribe("browser", listener, runIds),
+    onLiveStreamReconnected: (listener) => {
+      reconnectedListeners.add(listener);
+      return () => {
+        reconnectedListeners.delete(listener);
+      };
+    },
     sendRunBrowserInput: async ({ runId, input }) => {
       if (!capabilities.browserControl) throw new Error("Browser control is not available for this remote session. Re-pair the device.");
       if (eventSocket?.readyState !== 1) throw new Error("The remote browser event connection is not ready.");

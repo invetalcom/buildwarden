@@ -2,7 +2,7 @@ import { useLatestRef } from "./use-latest-ref";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { ChatDetail, ChatEvent } from "@buildwarden/shared";
 import type { BuildWardenClient } from "./buildwarden-client-core";
-import { applyLiveChatEventToDetail, mergeOrderedRecords, readQueuedFollowUpsFromEvent } from "./live-state";
+import { applyLiveChatEventToDetail, chatEventNeedsDetailRefresh, isTerminalChatEvent, mergeOrderedRecords, readQueuedFollowUpsFromEvent } from "./live-state";
 import { useStableCallback } from "./use-stable-callback";
 
 const RECENT_CHAT_LIMIT = 6;
@@ -174,6 +174,9 @@ export const useChatDetail = (
     const unsubscribeSettings = client.onAppSettingsChanged?.(() => {
       if (selectedId.current) void refresh(selectedId.current);
     });
+    const unsubscribeReconnected = client.onLiveStreamReconnected?.(() => {
+      if (selectedId.current) void refresh(selectedId.current);
+    });
     const unsubscribe = client.onChatEvent((event) => {
       notifyEvent(event);
       const request = requests.current.get(event.chatId);
@@ -185,25 +188,31 @@ export const useChatDetail = (
       if (current && (event.step || event.chat || readQueuedFollowUpsFromEvent(event))) {
         publish(event.chatId, { ...current, detail: applyLiveChatEventToDetail(current.detail, event) });
       }
-      // Legacy/status events may describe persisted steps without carrying them.
-      // Hidden cached chats revalidate when opened; don't fetch their histories.
-      if (!event.metadata?.sessionTitle && !event.step && !readQueuedFollowUpsFromEvent(event) && selectedId.current === event.chatId && !refreshTimers.current.has(event.chatId)) {
-        refreshTimers.current.set(event.chatId, setTimeout(() => {
-          refreshTimers.current.delete(event.chatId);
-          if (selectedId.current === event.chatId) void refresh(event.chatId);
-        }, REFRESH_DELAY_MS));
+      // Legacy/status events may describe persisted steps without carrying them, and older hosts
+      // omit `event.chat` on terminal step events. Hidden cached chats revalidate when opened.
+      if (chatEventNeedsDetailRefresh(event) && selectedId.current === event.chatId) {
+        if (isTerminalChatEvent(event)) {
+          clearRefresh(event.chatId);
+          void refresh(event.chatId);
+        } else if (!refreshTimers.current.has(event.chatId)) {
+          refreshTimers.current.set(event.chatId, setTimeout(() => {
+            refreshTimers.current.delete(event.chatId);
+            if (selectedId.current === event.chatId) void refresh(event.chatId);
+          }, REFRESH_DELAY_MS));
+        }
       }
     });
     return () => {
       mounted.current = false;
       unsubscribe();
       unsubscribeSettings?.();
+      unsubscribeReconnected?.();
       for (const timer of timers.values()) clearTimeout(timer);
       timers.clear();
       pendingDetails.clear();
       pendingHistory.clear();
     };
-  }, [cache, client, notifyEvent, publish, refresh, selectedId]);
+  }, [cache, clearRefresh, client, notifyEvent, publish, refresh, selectedId]);
 
   useEffect(() => {
     if (chatId) void load(chatId);

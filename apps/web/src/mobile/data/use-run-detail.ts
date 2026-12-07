@@ -2,7 +2,7 @@ import { useLatestRef } from "@buildwarden/renderer/logic";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { RunDetail, RunEvent, RunForgeRequestChangedPayload, RunWorktreeDiffResult, WorkspaceRevision } from "@buildwarden/shared";
 import type { BuildWardenClient } from "@buildwarden/renderer";
-import { applyLiveRunEventToDetail, mergeOrderedRecords, readQueuedFollowUpsFromEvent } from "@buildwarden/renderer/logic";
+import { applyLiveRunEventToDetail, mergeOrderedRecords, mergeRefreshedHistoryPage, readQueuedFollowUpsFromEvent } from "@buildwarden/renderer/logic";
 import { errorMessage } from "../lib/format";
 import { hasUnhydratedAttachmentMetadata } from "../lib/task-attachments";
 
@@ -36,7 +36,9 @@ export const useRunDetail = (client: BuildWardenClient, runId: string | null): R
   const [detail, setDetail] = useState<RunDetail | null>(null);
   const detailRef = useLatestRef<RunDetail | null>(detail);
   const [loading, setLoading] = useState(Boolean(runId));
-  const [error, setError] = useState<string | null>(null);
+  const [detailError, setDetailError] = useState<string | null>(null);
+  const [historyError, setHistoryError] = useState<string | null>(null);
+  const error = detailError ?? historyError;
   const [historyLoading, setHistoryLoading] = useState(false);
   const [diffRevision, setDiffRevision] = useState<WorkspaceRevision | null | undefined>(undefined);
   const [diff, setDiff] = useState("");
@@ -69,6 +71,8 @@ export const useRunDetail = (client: BuildWardenClient, runId: string | null): R
       recentLiveEventsRef.current = [];
       activeLoadRequestRef.current = null;
       setDetail(null);
+      setDetailError(null);
+      setHistoryError(null);
       setLoading(false);
       return;
     }
@@ -86,17 +90,15 @@ export const useRunDetail = (client: BuildWardenClient, runId: string | null): R
       }
       recentLiveEventsRef.current = recentLiveEventsRef.current.filter(({ revision }) => revision > revisionAtCompletion);
       setDetail((current) => {
-        const currentPage = current?.historyPage;
-        const historyWasExpanded = silent && current?.run.id === merged.run.id && Boolean(currentPage &&
-          (currentPage.beforeCursor !== merged.historyPage?.beforeCursor || currentPage.hasMore === false));
-        return historyWasExpanded
-          ? { ...merged, steps: mergeOrderedRecords(merged.steps, current!.steps), historyPage: currentPage }
-          : merged;
+        if (!silent || current?.run.id !== merged.run.id) return merged;
+        const mergedHistory = mergeRefreshedHistoryPage(current, merged);
+        return { ...merged, steps: mergedHistory.steps, historyPage: mergedHistory.historyPage };
       });
-      setError(null);
+      setDetailError(null);
+      setHistoryError(null);
     } catch (caught) {
       if (loadRequestRef.current !== requestId) return;
-      setError(errorMessage(caught, "Could not load this run."));
+      setDetailError(errorMessage(caught, "Could not load this run."));
     } finally {
       if (activeLoadRequestRef.current === requestId) activeLoadRequestRef.current = null;
       if (loadRequestRef.current === requestId) setLoading(false);
@@ -123,6 +125,9 @@ export const useRunDetail = (client: BuildWardenClient, runId: string | null): R
       setDetail((detail) => detail?.run.id === runId && detail.historyPage?.beforeCursor === request.beforeCursor
         ? { ...detail, steps: mergeOrderedRecords(result.steps, detail.steps), historyPage: result.page }
         : detail);
+      setHistoryError(null);
+    } catch (err) {
+      if (current()) setHistoryError(err instanceof Error ? err.message : String(err));
     } finally {
       if (current()) setHistoryLoading(false);
     }
@@ -200,6 +205,10 @@ export const useRunDetail = (client: BuildWardenClient, runId: string | null): R
       }, RELOAD_DEBOUNCE_MS);
     });
     const unsubscribeSettings = client.onAppSettingsChanged?.(() => { void load(true); });
+    const unsubscribeReconnected = client.onLiveStreamReconnected?.(() => {
+      void load(true);
+      if (diffRequested.current) void loadDiff();
+    });
     const unsubscribeForge = client.onRunForgeRequestChanged((event) => {
       if (event.runId !== runId) return;
       latestForgeEventRef.current = event;
@@ -209,6 +218,7 @@ export const useRunDetail = (client: BuildWardenClient, runId: string | null): R
       unsubscribe();
       unsubscribeForge();
       unsubscribeSettings?.();
+      unsubscribeReconnected?.();
       if (timerRef.current !== null) {
         window.clearTimeout(timerRef.current);
         timerRef.current = null;

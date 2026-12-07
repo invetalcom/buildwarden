@@ -1,4 +1,6 @@
 /** @vitest-environment happy-dom */
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
@@ -162,6 +164,31 @@ it("shows an effort-only change in a chat as its own divider", async () => {
     expect(divider?.getAttribute("aria-label")).toBe("Effort Low → Extra high");
     expect(divider?.textContent).toContain("Extra high");
     expect(container.querySelector(".chat-system-message")).toBeNull();
+  } finally {
+    await act(() => root.unmount());
+  }
+});
+
+it("keeps the chat working indicator in normal bottom flow instead of floating over scrolled text", async () => {
+  const css = readFileSync(join(__dirname, "..", "ui", "response-content.css"), "utf8");
+  const rule = css.match(/\.chat-working-indicator\s*\{([^}]*)\}/)?.[1] ?? "";
+  expect(rule).not.toMatch(/position\s*:\s*(?:sticky|fixed|absolute)/i);
+
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const client = createElectronBuildWardenClient({} as DesktopApi);
+  const items: ChatTranscriptItem[] = [
+    { id: "user", eventType: "log", title: "User", content: "Hello", metadataJson: JSON.stringify({ source: "user" }), createdAt: "2026-10-18T10:00:00Z" },
+    { id: "answer", eventType: "output", title: "Answer", content: "Long streaming response", metadataJson: "{}", createdAt: "2026-10-18T10:00:01Z" },
+  ];
+  try {
+    await act(() => root.render(<BuildWardenClientProvider client={client}><ChatTranscript items={items} active emptyMessage="Empty" /></BuildWardenClientProvider>));
+    const transcript = container.querySelector(".chat-transcript")!;
+    const children = [...transcript.children];
+    const indicatorIndex = children.findIndex((child) => child.classList.contains("chat-working-indicator"));
+    const lastTurnIndex = children.findLastIndex((child) => child.classList.contains("chat-turn"));
+    expect(indicatorIndex).toBeGreaterThan(lastTurnIndex);
+    expect(indicatorIndex).toBe(children.length - 2);
   } finally {
     await act(() => root.unmount());
   }

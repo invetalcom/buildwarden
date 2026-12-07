@@ -8,16 +8,26 @@ import { Button } from "../ui/button";
  * back is reloading the window. A dialog has no place of its own in the page, so with `floating`
  * the message floats over the window instead.
  */
-export class LazyPanelErrorBoundary extends Component<{
+export interface LazyPanelErrorBoundaryProps {
   children: ReactNode;
   fallback?: ReactNode;
   floating?: boolean;
   label: string;
-}, { failed: boolean }> {
+  /** Clears a caught error when the caller navigates without remounting healthy subtrees. */
+  resetKey?: string;
+}
+
+export class LazyPanelErrorBoundary extends Component<LazyPanelErrorBoundaryProps, { failed: boolean }> {
   state = { failed: false };
 
   static getDerivedStateFromError() {
     return { failed: true };
+  }
+
+  componentDidUpdate(prevProps: Readonly<LazyPanelErrorBoundaryProps>) {
+    if (this.state.failed && prevProps.resetKey !== this.props.resetKey) {
+      this.setState({ failed: false });
+    }
   }
 
   render() {

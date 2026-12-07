@@ -2,7 +2,7 @@ import { useLatestRef } from "@buildwarden/renderer/logic";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ChatDetail, ChatEvent } from "@buildwarden/shared";
 import type { BuildWardenClient } from "@buildwarden/renderer";
-import { applyLiveChatEventToDetail, mergeOrderedRecords, readQueuedFollowUpsFromEvent } from "@buildwarden/renderer/logic";
+import { applyLiveChatEventToDetail, isTerminalChatEvent, mergeOrderedRecords, mergeRefreshedHistoryPage, readQueuedFollowUpsFromEvent } from "@buildwarden/renderer/logic";
 import { errorMessage } from "../lib/format";
 import { hasUnhydratedAttachmentMetadata } from "../lib/task-attachments";
 
@@ -22,7 +22,9 @@ export const useChatDetail = (client: BuildWardenClient, chatId: string | null):
   const detailRef = useLatestRef<ChatDetail | null>(detail);
   const [loading, setLoading] = useState(Boolean(chatId));
   const [historyLoading, setHistoryLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [detailError, setDetailError] = useState<string | null>(null);
+  const [historyError, setHistoryError] = useState<string | null>(null);
+  const error = detailError ?? historyError;
   const timerRef = useRef<number | null>(null);
   const activeLoadRequestRef = useRef<number | null>(null);
   const liveEventRevisionRef = useRef(0);
@@ -42,6 +44,8 @@ export const useChatDetail = (client: BuildWardenClient, chatId: string | null):
       recentLiveEventsRef.current = [];
       activeLoadRequestRef.current = null;
       setDetail(null);
+      setDetailError(null);
+      setHistoryError(null);
       setLoading(false);
       return;
     }
@@ -55,17 +59,15 @@ export const useChatDetail = (client: BuildWardenClient, chatId: string | null):
         .reduce((current, { event }) => applyLiveChatEventToDetail(current, event), next);
       recentLiveEventsRef.current = recentLiveEventsRef.current.filter(({ revision }) => revision > revisionAtCompletion);
       setDetail((current) => {
-        const currentPage = current?.historyPage;
-        const historyWasExpanded = silent && current?.chat.id === merged.chat.id && Boolean(currentPage &&
-          (currentPage.beforeCursor !== merged.historyPage?.beforeCursor || currentPage.hasMore === false));
-        return historyWasExpanded
-          ? { ...merged, steps: mergeOrderedRecords(merged.steps, current!.steps), historyPage: currentPage }
-          : merged;
+        if (!silent || current?.chat.id !== merged.chat.id) return merged;
+        const mergedHistory = mergeRefreshedHistoryPage(current, merged);
+        return { ...merged, steps: mergedHistory.steps, historyPage: mergedHistory.historyPage };
       });
-      setError(null);
+      setDetailError(null);
+      setHistoryError(null);
     } catch (caught) {
       if (requestRef.current !== requestId) return;
-      setError(errorMessage(caught, "Could not load this chat."));
+      setDetailError(errorMessage(caught, "Could not load this chat."));
     } finally {
       if (activeLoadRequestRef.current === requestId) activeLoadRequestRef.current = null;
       if (requestRef.current === requestId) setLoading(false);
@@ -102,8 +104,9 @@ export const useChatDetail = (client: BuildWardenClient, chatId: string | null):
       setDetail((detail) => detail?.chat.id === chatId && detail.historyPage?.beforeCursor === request.beforeCursor
         ? { ...detail, steps: mergeOrderedRecords(result.steps, detail.steps), historyPage: result.page }
         : detail);
+      setHistoryError(null);
     } catch (caught) {
-      if (current()) setError(errorMessage(caught, "Could not load earlier turns."));
+      if (current()) setHistoryError(errorMessage(caught, "Could not load earlier turns."));
     } finally {
       if (current()) setHistoryLoading(false);
     }
@@ -118,10 +121,19 @@ export const useChatDetail = (client: BuildWardenClient, chatId: string | null):
       if (event.step || event.chat || readQueuedFollowUpsFromEvent(event)) {
         setDetail((current) => current ? applyLiveChatEventToDetail(current, event) : current);
       }
-      if (event.step && !hasUnhydratedAttachmentMetadata(event.step.metadataJson)) return;
+      const needsTerminalRefresh = !event.chat && isTerminalChatEvent(event);
+      if (event.step && !hasUnhydratedAttachmentMetadata(event.step.metadataJson) && !needsTerminalRefresh) return;
       if (event.metadata?.sessionTitle) return;
       // Queue events carry the whole queue, which the patch above already applied.
       if (readQueuedFollowUpsFromEvent(event)) return;
+      if (needsTerminalRefresh) {
+        if (timerRef.current !== null) {
+          window.clearTimeout(timerRef.current);
+          timerRef.current = null;
+        }
+        void load(true);
+        return;
+      }
       if (timerRef.current !== null) return;
       timerRef.current = window.setTimeout(() => {
         timerRef.current = null;
@@ -129,15 +141,34 @@ export const useChatDetail = (client: BuildWardenClient, chatId: string | null):
       }, RELOAD_DEBOUNCE_MS);
     });
     const unsubscribeSettings = client.onAppSettingsChanged?.(() => { void load(true); });
+    const unsubscribeReconnected = client.onLiveStreamReconnected?.(() => { void load(true); });
     return () => {
       unsubscribe();
       unsubscribeSettings?.();
+      unsubscribeReconnected?.();
       if (timerRef.current !== null) {
         window.clearTimeout(timerRef.current);
         timerRef.current = null;
       }
     };
   }, [chatId, client, load]);
+
+  useEffect(() => {
+    if (!chatId) return;
+    const onVisible = () => {
+      if (document.visibilityState !== "visible") return;
+      void load(true);
+    };
+    const onOnline = () => {
+      void load(true);
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("online", onOnline);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("online", onOnline);
+    };
+  }, [chatId, load]);
 
   return { detail, loading, error, reload: () => load(false), historyLoading, loadEarlierHistory };
 };

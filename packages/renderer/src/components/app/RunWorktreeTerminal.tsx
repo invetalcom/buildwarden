@@ -56,7 +56,7 @@ const TerminalSurface = ({ disabled, error, cwd, containerRef, className }: Pick
   );
 };
 
-const configureTerminalClipboard = (term: Terminal): void => {
+const configureTerminalClipboard = (term: Terminal, isDisposed: () => boolean): void => {
   term.attachCustomKeyEventHandler((event) => {
     if (event.type !== "keydown") {
       return true;
@@ -68,11 +68,13 @@ const configureTerminalClipboard = (term: Terminal): void => {
     }
     const pasteFromClipboard = (event.shiftKey && event.key === "Insert" && !mod) || (mod && event.key.toLowerCase() === "v");
     if (pasteFromClipboard) {
-      void navigator.clipboard.readText().then((text) => {
-        if (text) {
-          term.paste(text);
-        }
-      });
+      void navigator.clipboard.readText()
+        .then((text) => {
+          if (text && !isDisposed()) {
+            term.paste(text);
+          }
+        })
+        .catch(() => undefined);
       return false;
     }
     return true;
@@ -140,7 +142,13 @@ export const RunWorktreeTerminal = ({
     termRef.current = term;
     fitRef.current = fit;
 
-    configureTerminalClipboard(term);
+    let tornDown = false;
+    let mountFrameId = 0;
+    let resizeFrameId = 0;
+    let lastSentCols = -1;
+    let lastSentRows = -1;
+
+    configureTerminalClipboard(term, () => cancelled || tornDown);
 
     const dataSub = term.onData((data) => {
       if (!ptyStarted) {
@@ -170,7 +178,10 @@ export const RunWorktreeTerminal = ({
     const unsubData = buildwarden.onRunTerminalData(receiveEvent);
     const unsubExit = buildwarden.onRunTerminalExit(receiveEvent);
 
-    const pushSize = () => {
+    const pushSize = (force = false) => {
+      if (cancelled || tornDown) {
+        return;
+      }
       try {
         fit.fit();
       } catch {
@@ -179,16 +190,41 @@ export const RunWorktreeTerminal = ({
       const dims = fit.proposeDimensions();
       const cols = Math.max(MIN_COLS, dims?.cols ?? 80);
       const rows = Math.max(MIN_ROWS, dims?.rows ?? 24);
-      if (ptyStarted) {
+      if (ptyStarted && (force || cols !== lastSentCols || rows !== lastSentRows)) {
+        lastSentCols = cols;
+        lastSentRows = rows;
         void buildwarden.runTerminalResize({ sessionId, cols, rows });
       }
     };
 
     // A new font changes the cell size: fit the grid to the panel again and tell the shell its new size.
-    const themeObserver = observeTerminalThemeChanges(el, term, pushSize);
+    const themeObserver = observeTerminalThemeChanges(el, term, () => pushSize(true));
+    let ro: ResizeObserver | null = null;
+    const teardown = () => {
+      if (tornDown) return;
+      tornDown = true;
+      if (mountFrameId) {
+        cancelAnimationFrame(mountFrameId);
+        mountFrameId = 0;
+      }
+      if (resizeFrameId) {
+        cancelAnimationFrame(resizeFrameId);
+        resizeFrameId = 0;
+      }
+      pending.length = 0;
+      ro?.disconnect();
+      themeObserver.disconnect();
+      dataSub.dispose();
+      unsubData();
+      unsubExit();
+      /** Keep PTY alive so switching runs and returning preserves the shell (see `killRunTerminalForRunId`). */
+      term.dispose();
+      termRef.current = null;
+      fitRef.current = null;
+    };
 
     const ensurePtyStarted = async () => {
-      if (cancelled || ptyStarted || startPromise || startFailed) {
+      if (cancelled || tornDown || ptyStarted || startPromise || startFailed) {
         return;
       }
       const w = el.clientWidth;
@@ -201,21 +237,13 @@ export const RunWorktreeTerminal = ({
       startPromise = (async () => {
         pushSize();
         const result = await buildwarden.runTerminalStart({ sessionId, cwd });
-        if (cancelled) {
+        if (cancelled || tornDown) {
           return;
         }
         if (!result.ok) {
           startFailed = true;
-          pending.length = 0;
           setError(result.error ?? "Could not start terminal.");
-          ro?.disconnect();
-          themeObserver.disconnect();
-          dataSub.dispose();
-          unsubData();
-          unsubExit();
-          term.dispose();
-          termRef.current = null;
-          fitRef.current = null;
+          teardown();
           return;
         }
         generation = result.generation;
@@ -227,16 +255,14 @@ export const RunWorktreeTerminal = ({
         pending.length = 0;
         attached = true;
         if (!ptyStarted) term.writeln("\r\n[Shell exited. Use Restart to start a new shell.]");
-        pushSize();
+        pushSize(true);
       })();
 
       try {
         await startPromise;
       } catch (error) {
         startFailed = true;
-        pending.length = 0;
-        unsubData();
-        unsubExit();
+        teardown();
         if (!cancelled) setError(String(error));
       } finally {
         starting = false;
@@ -244,29 +270,27 @@ export const RunWorktreeTerminal = ({
       }
     };
 
-    const ro = new ResizeObserver(() => {
-      pushSize();
+    ro = new ResizeObserver(() => {
       void ensurePtyStarted();
+      if (resizeFrameId) return;
+      resizeFrameId = requestAnimationFrame(() => {
+        resizeFrameId = 0;
+        if (cancelled || tornDown) return;
+        pushSize();
+      });
     });
     ro.observe(el);
 
-    requestAnimationFrame(() => {
+    mountFrameId = requestAnimationFrame(() => {
+      mountFrameId = 0;
+      if (cancelled || tornDown) return;
       pushSize();
       void ensurePtyStarted();
     });
 
     return () => {
       cancelled = true;
-      pending.length = 0;
-      ro.disconnect();
-      themeObserver.disconnect();
-      dataSub.dispose();
-      unsubData();
-      unsubExit();
-      /** Keep PTY alive so switching runs and returning preserves the shell (see `killRunTerminalForRunId`). */
-      term.dispose();
-      termRef.current = null;
-      fitRef.current = null;
+      teardown();
     };
   }, [buildwarden, runId, cwd, disabled, linkOptionsRef, sessionId]);
 
@@ -281,8 +305,11 @@ export const RunWorktreeTerminal = ({
       return;
     }
 
+    let active = true;
+    let t0Nested = 0;
     const sid = sessionId;
     const pushSizeAndFocus = () => {
+      if (!active || termRef.current !== term || fitRef.current !== fit) return;
       try {
         fit.fit();
         const dims = fit.proposeDimensions();
@@ -297,12 +324,14 @@ export const RunWorktreeTerminal = ({
 
     const t0 = requestAnimationFrame(() => {
       pushSizeAndFocus();
-      requestAnimationFrame(pushSizeAndFocus);
+      if (active) t0Nested = requestAnimationFrame(pushSizeAndFocus);
     });
     const t1 = window.setTimeout(pushSizeAndFocus, 80);
 
     return () => {
+      active = false;
       cancelAnimationFrame(t0);
+      if (t0Nested) cancelAnimationFrame(t0Nested);
       window.clearTimeout(t1);
     };
   }, [buildwarden, uiActive, disabled, sessionId]);

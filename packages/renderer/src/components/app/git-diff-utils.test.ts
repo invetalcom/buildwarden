@@ -79,4 +79,67 @@ describe("git diff utilities", () => {
       files: [],
     });
   });
+
+  it("decodes Git octal-escaped and C-quoted filenames in diff summaries", () => {
+    const quotedPatch = [
+      'diff --git "a/src/caf\\303\\251.ts" "b/src/caf\\303\\251.ts"',
+      '--- "a/src/caf\\303\\251.ts"',
+      '+++ "b/src/caf\\303\\251.ts"',
+      "@@ -1 +1 @@",
+      "-old",
+      "+new",
+      'diff --git "a/src/old \\"caf\\303\\251\\".ts" "b/src/new \\"caf\\303\\251\\".ts"',
+      "similarity index 100%",
+      'rename from "src/old \\"caf\\303\\251\\".ts"',
+      'rename to "src/new \\"caf\\303\\251\\".ts"',
+      'diff --git "a/src/deleted-caf\\303\\251.ts" "b/src/deleted-caf\\303\\251.ts"',
+      "deleted file mode 100644",
+      '--- "a/src/deleted-caf\\303\\251.ts"',
+      "+++ /dev/null",
+      "@@ -1 +0,0 @@",
+      "-gone",
+    ].join("\n");
+
+    expect(summarizeDiffStats(quotedPatch)).toEqual({
+      totalFiles: 3,
+      totalAdditions: 1,
+      totalDeletions: 2,
+      files: [
+        { path: "src/café.ts", additions: 1, deletions: 1 },
+        { path: 'src/new "café".ts', additions: 0, deletions: 0 },
+        { path: "src/deleted-café.ts", additions: 0, deletions: 1 },
+      ],
+    });
+  });
+
+  it("preserves genuine a/ and b/ repository directories across binary, quoted, rename, and text diffs", () => {
+    const patch = [
+      "diff --git a/a/icon.png b/a/icon.png",
+      "Binary files a/a/icon.png and b/a/icon.png differ",
+      'diff --git "a/a/caf\\303\\251.png" "b/a/caf\\303\\251.png"',
+      'Binary files "a/a/caf\\303\\251.png" and "b/a/caf\\303\\251.png" differ',
+      "diff --git a/b/config.ts b/b/config.ts",
+      "--- a/b/config.ts",
+      "+++ b/b/config.ts",
+      "@@ -1 +1 @@",
+      "-old",
+      "+new",
+      "diff --git a/b/old.ts b/a/moved.ts",
+      "similarity index 100%",
+      "rename from b/old.ts",
+      "rename to a/moved.ts",
+    ].join("\n");
+
+    expect(summarizeDiffStats(patch)).toEqual({
+      totalFiles: 4,
+      totalAdditions: 1,
+      totalDeletions: 1,
+      files: [
+        { path: "a/icon.png", additions: 0, deletions: 0 },
+        { path: "a/café.png", additions: 0, deletions: 0 },
+        { path: "b/config.ts", additions: 1, deletions: 1 },
+        { path: "a/moved.ts", additions: 0, deletions: 0 },
+      ],
+    });
+  });
 });

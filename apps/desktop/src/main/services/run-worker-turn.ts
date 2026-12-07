@@ -126,6 +126,7 @@ export class RunWorkerTurn extends AppService<RunWorkerTurnDependencies> {
     const { run, worker, maxRunMinutes } = this.turn;
     this.lifecycle.onRunBrowserActive?.(run.id, true);
     worker.once("exit", (code) => {
+      this.clearBudgetTimer();
       const active = this.services.activeWorkers.runWorkers.get(run.id);
       if (!active || active.worker === worker) this.lifecycle.onRunBrowserActive?.(run.id, false);
       if (this.settling || !this.isCurrent()) return;
@@ -134,6 +135,7 @@ export class RunWorkerTurn extends AppService<RunWorkerTurnDependencies> {
     });
     if (maxRunMinutes > 0) {
       this.budgetTimer = setTimeout(() => this.exhaustBudget(timeBudgetExhaustion(maxRunMinutes)), maxRunMinutes * 60_000);
+      this.budgetTimer.unref?.();
     }
 
     const runningRun = this.db.updateRunStatus(run.id, "running");
@@ -149,12 +151,16 @@ export class RunWorkerTurn extends AppService<RunWorkerTurnDependencies> {
       run: runningRun,
     });
 
-    worker.on("message", (message: unknown) => this.handleMessage(message as RunWorkerPayload));
-    worker.on("error", async (error) => {
+    worker.on("message", (message: unknown) =>
+      this.handleMessage(message as RunWorkerPayload)
+        .catch((error) => this.logControllerError("Could not handle a run worker message.", error, { runId: run.id })),
+    );
+    worker.on("error", (error) => {
       this.clearBudgetTimer();
       if (!this.isCurrent()) return;
       this.logControllerError("Run worker emitted a thread error.", error, { runId: run.id });
-      await this.fail(error.message);
+      return this.fail(error.message)
+        .catch((failError) => this.logControllerError("Could not settle a run after a worker error.", failError, { runId: run.id }));
     });
   }
 
@@ -168,7 +174,10 @@ export class RunWorkerTurn extends AppService<RunWorkerTurnDependencies> {
   }
 
   private clearBudgetTimer(): void {
-    if (this.budgetTimer) clearTimeout(this.budgetTimer);
+    if (this.budgetTimer) {
+      clearTimeout(this.budgetTimer);
+      this.budgetTimer = null;
+    }
   }
 
   private readonly resetNarrationStreams = (): void => {

@@ -81,7 +81,7 @@ import {
 import { AppController } from "./app-controller";
 import { DesignThemeService } from "./design-theme-service";
 import { registerAttentionInboxIpc } from "./attention-inbox-ipc";
-import { getAppLogDirPath, initializeAppLogger, logError, logInfo, logWarn } from "./logger";
+import { flushAppLogger, flushAppLoggerSync, getAppLogDirPath, initializeAppLogger, logError, logInfo, logWarn } from "./logger";
 import { createMainProcessErrorHandlers } from "./main-process-errors";
 import { loadRemoteAuthKey } from "./remote-auth-key";
 import { ElectronSecretStore } from "./secret-store";
@@ -547,7 +547,10 @@ const bootstrap = async (): Promise<void> => {
     setSetting: (key, value) => db.setSetting(key, value),
     onDesignChanged: () => designChanged.notify(),
   });
-  app.once("will-quit", () => activeWorkPower.dispose());
+  app.once("will-quit", () => {
+    activeWorkPower.dispose();
+    flushAppLoggerSync();
+  });
   const controller = new AppController(
     db,
     secretStore,
@@ -561,7 +564,7 @@ const bootstrap = async (): Promise<void> => {
       // A headless host is watched through its clients at any time, so its background checks stay on.
       isAppVisible: () => headless || Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && !mainWindow.isMinimized()),
       executeBrowserTool: (runId, callId, args) => hostBrowser.executeAgentTool(runId, callId, args),
-      executeThemeTool: (callId, toolName, args) => designTheme.executeTool(callId, toolName, args),
+      executeThemeTool: (callId, toolName, args, options) => designTheme.executeTool(callId, toolName, args, options),
       onRunBrowserActive: (runId, active) => hostBrowser.setAgentActive(runId, active),
       onProviderCliUpdateAvailable: (status) => desktopPlatform.showProviderCliUpdateNotification(status),
     },
@@ -2514,6 +2517,7 @@ const bootstrap = async (): Promise<void> => {
         } catch (error) {
           logError("Failed to flush database during shutdown.", { error });
         }
+        await runShutdownStep("Application logger", () => flushAppLogger());
       } finally {
         appShutdownComplete = true;
         app.quit();
@@ -2711,11 +2715,29 @@ app.whenReady().then(async () => {
     const message = err instanceof Error ? err.message : String(err);
     const stack = err instanceof Error ? err.stack : undefined;
     logError("Failed to start BuildWarden.", { error: err });
+    const flushStartupLogger = async (timeoutMs = 5_000): Promise<void> => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        await Promise.race([
+          flushAppLogger(),
+          new Promise<void>((resolve) => {
+            timer = setTimeout(resolve, timeoutMs);
+            timer.unref?.();
+          }),
+        ]);
+      } catch {
+        // Best-effort flush before exiting on startup failure.
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+    };
     if (headless) {
+      await flushStartupLogger();
       quitWith(1);
       return;
     }
     await desktopPlatform.showErrorDialog("Startup Error", "Failed to start BuildWarden", [message, stack].filter(Boolean).join("\n\n"));
+    await flushStartupLogger();
     app.quit();
     return;
   }

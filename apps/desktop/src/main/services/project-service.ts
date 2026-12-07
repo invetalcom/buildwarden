@@ -502,15 +502,17 @@ export class ProjectService extends AppService<
 
     const runs = this.db.listRunsForProject(projectId);
     for (const run of runs) {
+      this.terminal.killForRunId(run.id);
+      if (run.kind === "council-review" && !existsSync(run.worktreePath)) continue;
+      await this.services.runDeletion.deleteRunResources(project.repoPath, run, "project");
+    }
+    for (const run of runs) {
       for (const chat of this.db.getChatsForRun(run.id)) {
         await this.services.chats.deleteChat(chat.id);
       }
-      this.terminal.killForRunId(run.id);
       this.services.turnState.clearRunCheckpoint(run.id);
       this.services.turnState.clearRunPromptRestorePoint(run.id);
       this.db.deleteProviderSessionRuntime(run.id, "run");
-      if (run.kind === "council-review" && !existsSync(run.worktreePath)) continue;
-      await this.services.runDeletion.deleteRunResources(project.repoPath, run, "project");
     }
 
     const recovery = this.services.orchestrationRecovery;

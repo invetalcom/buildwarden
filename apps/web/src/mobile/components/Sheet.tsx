@@ -36,15 +36,18 @@ export interface SheetProps {
   open: boolean;
   onClose: () => void;
   title?: ReactNode;
-  /** Blocks scrim/Escape dismissal while a mutation is in flight. */
+  /** Blocks scrim/Escape dismissal (and by default the close button) while false. */
   dismissable?: boolean;
+  /** Overrides close-button dismissal independently of scrim/Escape (e.g. approvals without approval scope). */
+  closeButtonDismissable?: boolean;
   children: ReactNode;
   footer?: ReactNode;
   /** Fills the viewport instead of hugging its content — used for composers and diff viewers. */
   full?: boolean;
 }
 
-export const Sheet = ({ open, onClose, title, dismissable = true, children, footer, full = false }: SheetProps) => {
+export const Sheet = ({ open, onClose, title, dismissable = true, closeButtonDismissable, children, footer, full = false }: SheetProps) => {
+  const canClose = closeButtonDismissable ?? dismissable;
   useScrollLock(open);
   useEscapeKey(open && dismissable, onClose);
   if (!open) return null;
@@ -66,14 +69,17 @@ export const Sheet = ({ open, onClose, title, dismissable = true, children, foot
         className={cn(
           "m-sheet-enter relative flex min-h-0 flex-col rounded-t-2xl border-t border-[var(--ec-border)]",
           "bg-[var(--ec-bg-elevated)] shadow-[var(--ec-popover-shadow)]",
-          full ? "h-[100dvh] rounded-t-none" : "max-h-[88dvh]",
+          full ? "h-[var(--m-visual-viewport-height,100dvh)] rounded-t-none" : "max-h-[calc(var(--m-visual-viewport-height,100dvh)*0.88)]",
         )}
-        style={{ paddingBottom: "var(--m-safe-bottom)" }}
+        style={{
+          paddingTop: full ? "var(--m-safe-top)" : undefined,
+          paddingBottom: "var(--m-safe-bottom)",
+        }}
       >
         <header className="flex shrink-0 items-center gap-2 border-b border-[var(--ec-border)] px-2 py-1.5">
           {full ? null : <span className="absolute inset-x-0 -top-2 mx-auto h-1 w-9 rounded-full bg-[var(--ec-border-strong)]" />}
           <h2 className="min-w-0 flex-1 truncate px-2 text-sm font-semibold">{title}</h2>
-          <IconButton label="Close" onClick={onClose}>
+          <IconButton label="Close" onClick={canClose ? onClose : undefined} disabled={!canClose}>
             <X className="size-5" />
           </IconButton>
         </header>

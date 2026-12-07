@@ -62,7 +62,7 @@ export class ChatWorkerHost extends AppService<
       return failure(`Chats cannot use ${payload.toolName}.`);
     }
     try {
-      return this.lifecycle.executeThemeTool(payload.callId, payload.toolName, payload.arguments);
+      return this.lifecycle.executeThemeTool(payload.callId, payload.toolName, payload.arguments, { allowedFileRoot: null });
     } catch (error) {
       return failure(error instanceof Error ? error.message : String(error));
     }
