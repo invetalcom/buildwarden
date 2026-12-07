@@ -1,6 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { BuildWardenDatabase } from "@buildwarden/db";
 import { createAutomationStepState, type AutomationWorkflowRun, type RunRecord } from "@buildwarden/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -53,7 +54,7 @@ const setup = async () => {
     workflow, state: workflow.steps[0]!, step: { id: "prompt", kind: "agent", when: null, check: null }, index: 0, automation,
     save: vi.fn(), isActive: () => active,
   };
-  return { db, steps, services, stepContext, stop: () => { active = false; } };
+  return { db, steps, services, stepContext, dbPath: join(directory, "buildwarden.sqlite"), stop: () => { active = false; } };
 };
 
 describe("automation agent steps", () => {
@@ -107,6 +108,29 @@ describe("automation agent steps", () => {
     db.appendRunStep(run.id, "log", "Follow-up command", "Anything else?", JSON.stringify({ commandType: "follow-up", source: "user" }));
     db.appendRunStep(run.id, "output", "Answer", "ANSWER: yes", "{}");
     await expect(steps.check(fixContext)).resolves.toEqual({ kind: "done", value: "no", note: "Is it fixed?" });
+  });
+
+  it("does not open a pull request while a validation round is active, even one whose stored round is damaged", async () => {
+    const { steps, stepContext, db, dbPath } = await setup();
+    const run = db.createRun({
+      projectId: stepContext.automation.projectId, providerAccountId: db.getModel(stepContext.automation.modelId).providerAccountId,
+      modelId: stepContext.automation.modelId, harnessType: "ai-sdk", mode: "code", workspaceType: "worktree", workspaceVcs: "git",
+      prompt: "Fix", branchName: "b", worktreePath: "w", kind: "automation", automationId: stepContext.automation.id,
+    });
+    db.updateRunStatus(run.id, "completed");
+    const raw = new DatabaseSync(dbPath);
+    try {
+      raw.prepare(`insert into run_council_rounds (id, run_id, project_id, status, created_at, round_json)
+        values ('round-1', ?, ?, 'reviewing', '2026-12-07T10:00:00.000Z', '{not json')`).run(run.id, run.projectId);
+    } finally {
+      raw.close();
+    }
+    stepContext.workflow.steps = [{ ...createAutomationStepState("prompt", "agent"), status: "done", runId: run.id }, createAutomationStepState("pr", "open-pr")];
+    const prContext: AutomationStepContext = {
+      ...stepContext, state: stepContext.workflow.steps[1]!, index: 1,
+      step: { id: "pr", kind: "open-pr", when: null, title: "Fix" },
+    };
+    await expect(steps.begin(prContext)).resolves.toEqual({ kind: "pending" });
   });
 
   it("recovers only a pull request with the same branch, target and fork", () => {
