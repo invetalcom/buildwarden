@@ -113,9 +113,8 @@ const safeParseStepMetadata = (metadataJson: string): Record<string, unknown> | 
  */
 const mergeReplayedRunStep = (existing: RunStepRecord, incoming: RunStepRecord): RunStepRecord => {
   const incomingTruncated = incoming.content.endsWith(REMOTE_LIVE_TRUNCATION_SUFFIX);
-  const content = incomingTruncated || existing.content.length > incoming.content.length
-    ? existing.content
-    : incoming.content;
+  // Accept non-truncated incoming replacements even when shorter than progress text (e.g. ACP tool end).
+  const content = incomingTruncated ? existing.content : incoming.content;
   const existingMeta = safeParseStepMetadata(existing.metadataJson);
   const incomingMeta = safeParseStepMetadata(incoming.metadataJson);
   if (!existingMeta || !incomingMeta) {

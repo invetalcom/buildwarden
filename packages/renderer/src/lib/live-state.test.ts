@@ -247,6 +247,41 @@ describe("live remote state", () => {
     endLiveRunEventCapture(store, run.id);
   });
 
+  it("applies shorter non-truncated final replacements instead of retaining longer progress text", () => {
+    const store: Record<string, RecordedRunEvents> = {};
+    const verboseProgress: RunStepRecord = {
+      id: "acp-tool-1",
+      runId: run.id,
+      eventType: "tool-progress",
+      title: "Tool: search",
+      content: "Scanning repository files with verbose intermediate progress output that is quite long...",
+      metadataJson: JSON.stringify({ provider: "acp", toolName: "search", callId: "1" }),
+      createdAt: "2026-08-28T10:00:01.000Z",
+    };
+
+    const startRevision = beginLiveRunEventCapture(store, run.id);
+    const shortFinalMessage = "Tool cancelled when the ACP turn stopped.";
+    recordLiveRunEvent(store, {
+      runId: run.id,
+      type: "tool-result",
+      title: "Tool: search",
+      content: shortFinalMessage,
+      createdAt: verboseProgress.createdAt,
+      step: {
+        ...verboseProgress,
+        eventType: "tool-result",
+        content: shortFinalMessage,
+        metadataJson: JSON.stringify({ provider: "acp", toolName: "search", callId: "1", ok: false, endedReason: "cancelled" }),
+      },
+    });
+
+    const response = { run, steps: [verboseProgress], notes: [], diff: "" } as RunDetail;
+    const replayed = replayLiveRunEventsSince(response, store, run.id, startRevision);
+    expect(replayed.steps[0]?.eventType).toBe("tool-result");
+    expect(replayed.steps[0]?.content).toBe(shortFinalMessage);
+    endLiveRunEventCapture(store, run.id);
+  });
+
   it("patches every derived run list from one authoritative row", () => {
     const next = applyLiveRunToSnapshot(snapshot, run).projects[0]!;
     expect(next.runs[0]).toBe(run);
