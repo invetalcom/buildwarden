@@ -2037,6 +2037,15 @@ export class BuildWardenDatabase {
       .filter((record): record is AutomationWorkflowRun => record !== null);
   }
 
+  /** Answers from the status column alone, so a damaged record still counts for the guards that ask. */
+  hasAutomationWorkflowRunWithStatuses(automationId: string, statuses: readonly AutomationWorkflowRunStatus[]): boolean {
+    if (!statuses.length) return false;
+    return this.first<{ found: number }>(
+      `select 1 as found from automation_workflow_runs where automation_id = ? and status in (${statuses.map(() => "?").join(",")}) limit 1`,
+      [automationId, ...statuses],
+    ) !== null;
+  }
+
   linkProjectTaskToRun(taskId: string, runId: string): ProjectTaskRecord {
     const task = this.getProjectTask(taskId);
     const run = this.getRun(runId);

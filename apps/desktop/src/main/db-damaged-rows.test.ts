@@ -39,4 +39,16 @@ describe("damaged rows that guard recovery or later writes", () => {
     exec("insert into skill_session_state (owner_kind, owner_id, snapshot_json) values ('run', 'run-1', '{not json')");
     expect(() => db.getSessionSkills("run", "run-1")).toThrow("skill selection is damaged");
   });
+
+  it("counts a damaged active workflow run for the active-workflow guard", async () => {
+    const { db, exec } = await makeDb();
+    expect(db.hasAutomationWorkflowRunWithStatuses("automation-1", ["running", "waiting"])).toBe(false);
+    exec(
+      `insert into automation_workflow_runs (id, automation_id, project_id, status, created_at, updated_at, record_json)
+       values ('workflow-1', 'automation-1', 'project-1', 'running', '2026-12-07T10:00:00.000Z', '2026-12-07T10:00:00.000Z', '{not json')`,
+    );
+    expect(db.listAutomationWorkflowRuns({ automationId: "automation-1" })).toEqual([]);
+    expect(db.hasAutomationWorkflowRunWithStatuses("automation-1", ["running", "waiting"])).toBe(true);
+    expect(db.hasAutomationWorkflowRunWithStatuses("automation-1", ["completed"])).toBe(false);
+  });
 });
