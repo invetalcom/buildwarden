@@ -837,10 +837,19 @@ describe("remote access authentication", () => {
     expect(indexResponse.status).toBe(200);
     const indexCsp = indexResponse.headers.get("content-security-policy") ?? "";
     expect(indexCsp).toContain("default-src 'self'");
-    expect(indexCsp).toContain("connect-src 'self' https://*.ts.net wss://*.ts.net");
-    expect(indexCsp).toContain("frame-src 'self' https://*.ts.net");
+    expect(indexCsp).toContain("connect-src 'self';");
+    expect(indexCsp).toContain("frame-src 'self';");
+    expect(indexCsp).not.toContain("*.ts.net");
     expect(indexResponse.headers.get("cache-control")).toBe("no-cache");
     await expect(indexResponse.text()).resolves.toContain("BuildWarden Remote");
+
+    const tailnetServer = await startServer(directory, () => ["buildwarden-host.tail1a2b.ts.net:8443"]);
+    const tailnetIndexResponse = await fetch(`${tailnetServer.info.baseUrl}/`);
+    expect(tailnetIndexResponse.status).toBe(200);
+    const tailnetCsp = tailnetIndexResponse.headers.get("content-security-policy") ?? "";
+    expect(tailnetCsp).toContain("connect-src 'self' https://*.tail1a2b.ts.net:* wss://*.tail1a2b.ts.net:*;");
+    expect(tailnetCsp).toContain("frame-src 'self' https://*.tail1a2b.ts.net:*;");
+    expect(tailnetCsp).not.toContain("https://*.ts.net");
 
     const assetResponse = await fetch(`${info.baseUrl}/assets/app-ABC12345.js`, { headers: { "Accept-Encoding": "br" } });
     expect(assetResponse.status).toBe(200);

@@ -887,6 +887,32 @@ const sessionCookie = (cookieName: string, token: string, expiresAt: string, sec
 const expiredSessionCookie = (cookieName: string): string =>
   `${cookieName}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0`;
 
+/**
+ * Derives CSP host wildcards scoped strictly to this host's own Tailscale tailnet suffix
+ * (e.g. `my-box.tail1a2b.ts.net` -> `*.tail1a2b.ts.net:*`) so federated multi-host pages
+ * can reach sibling machines on the same tailnet without opening CSP to every `*.ts.net`
+ * tailnet on the internet.
+ */
+const tailnetCspHostPatterns = (trustedProxyHosts: readonly string[]): string[] => {
+  const suffixes = new Set<string>();
+  for (const authority of trustedProxyHosts) {
+    try {
+      const hostname = new URL(`https://${authority}`).hostname.toLowerCase();
+      const labels = hostname.split(".");
+      // MagicDNS hostnames have the form `<machine>.<tailnet>.ts.net` (>= 4 labels).
+      if (labels.length >= 4 && labels[labels.length - 2] === "ts" && labels[labels.length - 1] === "net") {
+        const tailnetSuffix = labels.slice(1).join(".");
+        if (/^[a-z0-9-]+(?:\.[a-z0-9-]+)*\.ts\.net$/.test(tailnetSuffix)) {
+          suffixes.add(tailnetSuffix);
+        }
+      }
+    } catch {
+      // Ignore malformed proxy authorities.
+    }
+  }
+  return [...suffixes].map((suffix) => `*.${suffix}:*`);
+};
+
 const writeStaticResponse = (
   response: ServerResponse,
   statusCode: number,
@@ -896,7 +922,11 @@ const writeStaticResponse = (
   cacheControl: string,
   contentEncoding?: HttpContentEncoding,
   etag?: string,
+  trustedProxyHosts: readonly string[] = [],
 ): void => {
+  const tailnetHosts = tailnetCspHostPatterns(trustedProxyHosts);
+  const connectSources = ["'self'", ...tailnetHosts.flatMap((pattern) => [`https://${pattern}`, `wss://${pattern}`])];
+  const frameSources = ["'self'", ...tailnetHosts.map((pattern) => `https://${pattern}`)];
   response.writeHead(statusCode, {
     "Cache-Control": cacheControl,
     ...(etag ? { ETag: etag } : {}),
@@ -908,8 +938,8 @@ const writeStaticResponse = (
       "img-src 'self' https: http: data: blob:",
       "font-src 'self' data:",
       "manifest-src 'self'",
-      "connect-src 'self' https://*.ts.net wss://*.ts.net",
-      "frame-src 'self' https://*.ts.net",
+      `connect-src ${connectSources.join(" ")}`,
+      `frame-src ${frameSources.join(" ")}`,
       "object-src 'none'",
       "frame-ancestors 'none'",
       "base-uri 'none'",
@@ -1942,6 +1972,7 @@ export class RemoteAccessServer {
         cacheControl,
         compressedBody ? requestedEncoding ?? undefined : undefined,
         etag,
+        this.options.trustedProxyHosts?.() ?? [],
       );
       return true;
     } catch {
