@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, realpathSync } from "node:fs";
-import { access, copyFile, lstat, mkdtemp, readdir, readFile, readlink, rm, stat, symlink, unlink, utimes, writeFile } from "node:fs/promises";
+import { access, copyFile, lstat, mkdtemp, readdir, readFile, readlink, rm, rmdir, stat, symlink, unlink, utimes, writeFile } from "node:fs/promises";
 import { execFile } from "node:child_process";
 import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -410,6 +410,7 @@ export const readProjectReleaseHistory = async (repoPath: string, limit = 12): P
 
 // Repositories whose long-path setting was already checked this session.
 const longPathSupportCheckedPaths = new Set<string>();
+const longPathSupportInFlight = new Map<string, Promise<void>>();
 
 /**
  * BuildWarden's own commands pass core.longpaths per command. Agents run their own Git inside run
@@ -427,11 +428,25 @@ const ensureGitLongPathSupport = async (git: SimpleGit, gitPath: string): Promis
   if (longPathSupportCheckedPaths.has(cacheKey)) {
     return;
   }
-  const configured = (await git.raw(["config", "--local", "--get", LONG_PATHS_CONFIG_KEY]).catch(() => "")).trim();
-  if (!configured) {
-    await git.raw(["config", "--local", LONG_PATHS_CONFIG_KEY, LONG_PATHS_CONFIG_VALUE]);
+  const existing = longPathSupportInFlight.get(cacheKey);
+  if (existing) {
+    return existing;
   }
-  longPathSupportCheckedPaths.add(cacheKey);
+  const check = (async () => {
+    const configured = (await git.raw(["config", "--local", "--get", LONG_PATHS_CONFIG_KEY]).catch(() => "")).trim();
+    if (!configured) {
+      await git.raw(["config", "--local", LONG_PATHS_CONFIG_KEY, LONG_PATHS_CONFIG_VALUE]);
+    }
+    longPathSupportCheckedPaths.add(cacheKey);
+  })();
+  longPathSupportInFlight.set(cacheKey, check);
+  try {
+    await check;
+  } finally {
+    if (longPathSupportInFlight.get(cacheKey) === check) {
+      longPathSupportInFlight.delete(cacheKey);
+    }
+  }
 };
 
 const pathExists = async (p: string): Promise<boolean> => {
@@ -444,17 +459,16 @@ const pathExists = async (p: string): Promise<boolean> => {
 };
 
 const removeEmptyDirectoryIfPossible = async (dirPath: string): Promise<boolean> => {
-  if (!(await pathExists(dirPath))) {
-    return false;
+  try {
+    await rmdir(dirPath);
+    return true;
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ENOENT" || code === "ENOTEMPTY" || code === "EEXIST" || code === "EBUSY" || code === "EPERM") {
+      return false;
+    }
+    throw error;
   }
-
-  const entries = await readdir(dirPath);
-  if (entries.length > 0) {
-    return false;
-  }
-
-  await rm(dirPath, { recursive: true, force: true });
-  return true;
 };
 
 const SHARED_DEPENDENCY_DIR_NAMES = ["node_modules"] as const;
