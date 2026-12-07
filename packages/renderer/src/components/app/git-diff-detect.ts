@@ -8,8 +8,10 @@ export type GitDiffFileStat = {
 
 const NULL_DEVICE_PATH = "/dev/null";
 
+const normalizeStrippedDiffPath = (value: string) => value.replace(/\\/g, "/").trim();
+
 export const normalizeDiffPathSegment = (value: string) =>
-  value.replace(/\\/g, "/").replace(/^a\//, "").replace(/^b\//, "").trim();
+  normalizeStrippedDiffPath(value).replace(/^(?:a|b)\//, "");
 
 export const looksLikeGitDiff = (value: string) => {
   const trimmed = value.trimStart();
@@ -18,20 +20,21 @@ export const looksLikeGitDiff = (value: string) => {
 
 const QUOTED_DIFF_NEW_PATH = /"b\/((?:[^"\\]|\\.)*)"$/;
 
-const parseDiffHeaderPath = (raw: string): string => {
+const parseDiffHeaderPath = (raw: string, gitPrefix?: "a/" | "b/"): string => {
   const withoutTab = raw.split("\t")[0] ?? raw;
   const trimmed = withoutTab.trim();
   const unquoted = trimmed.startsWith('"') && trimmed.endsWith('"') && trimmed.length >= 2
     ? unquoteGitPath(trimmed.slice(1, -1))
     : trimmed;
   if (unquoted === NULL_DEVICE_PATH) return NULL_DEVICE_PATH;
-  return normalizeDiffPathSegment(unquoted);
+  const normalized = normalizeStrippedDiffPath(unquoted);
+  return gitPrefix && normalized.startsWith(gitPrefix) ? normalized.slice(gitPrefix.length) : normalized;
 };
 
 const parseGitDiffLinePath = (line: string): string => {
   const quoted = QUOTED_DIFF_NEW_PATH.exec(line);
   if (quoted) {
-    return normalizeDiffPathSegment(unquoteGitPath(quoted[1] ?? ""));
+    return normalizeStrippedDiffPath(unquoteGitPath(quoted[1] ?? ""));
   }
   const rest = line.slice("diff --git ".length).trim();
   const half = (rest.length - 1) / 2;
@@ -41,11 +44,11 @@ const parseGitDiffLinePath = (line: string): string => {
     && rest.slice(half, half + 3) === " b/"
     && rest.slice(2, half) === rest.slice(half + 3)
   ) {
-    return normalizeDiffPathSegment(rest.slice(half + 3));
+    return normalizeStrippedDiffPath(rest.slice(half + 3));
   }
   const bMarker = rest.lastIndexOf(" b/");
   if (bMarker >= 0) {
-    return normalizeDiffPathSegment(rest.slice(bMarker + 1));
+    return normalizeStrippedDiffPath(rest.slice(bMarker + 3));
   }
   const parts = rest.split(" ");
   return normalizeDiffPathSegment(parts[parts.length - 1] ?? "");
@@ -125,7 +128,7 @@ export const summarizeDiffStats = (
       continue;
     }
     if (rawLine.startsWith("--- ")) {
-      const prev = parseDiffHeaderPath(rawLine.slice(4));
+      const prev = parseDiffHeaderPath(rawLine.slice(4), "a/");
       if (!current || (current.prevPath && current.path && current.additions + current.deletions > 0)) {
         current = { path: "", prevPath: prev === NULL_DEVICE_PATH ? "" : prev, additions: 0, deletions: 0 };
         files.push(current);
@@ -135,7 +138,7 @@ export const summarizeDiffStats = (
       continue;
     }
     if (rawLine.startsWith("+++ ")) {
-      const next = parseDiffHeaderPath(rawLine.slice(4));
+      const next = parseDiffHeaderPath(rawLine.slice(4), "b/");
       const file = ensureFile("");
       if (next !== NULL_DEVICE_PATH) {
         file.path = next;

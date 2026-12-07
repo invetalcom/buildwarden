@@ -111,4 +111,35 @@ describe("git diff utilities", () => {
       ],
     });
   });
+
+  it("preserves genuine a/ and b/ repository directories across binary, quoted, rename, and text diffs", () => {
+    const patch = [
+      "diff --git a/a/icon.png b/a/icon.png",
+      "Binary files a/a/icon.png and b/a/icon.png differ",
+      'diff --git "a/a/caf\\303\\251.png" "b/a/caf\\303\\251.png"',
+      'Binary files "a/a/caf\\303\\251.png" and "b/a/caf\\303\\251.png" differ',
+      "diff --git a/b/config.ts b/b/config.ts",
+      "--- a/b/config.ts",
+      "+++ b/b/config.ts",
+      "@@ -1 +1 @@",
+      "-old",
+      "+new",
+      "diff --git a/b/old.ts b/a/moved.ts",
+      "similarity index 100%",
+      "rename from b/old.ts",
+      "rename to a/moved.ts",
+    ].join("\n");
+
+    expect(summarizeDiffStats(patch)).toEqual({
+      totalFiles: 4,
+      totalAdditions: 1,
+      totalDeletions: 1,
+      files: [
+        { path: "a/icon.png", additions: 0, deletions: 0 },
+        { path: "a/café.png", additions: 0, deletions: 0 },
+        { path: "b/config.ts", additions: 1, deletions: 1 },
+        { path: "a/moved.ts", additions: 0, deletions: 0 },
+      ],
+    });
+  });
 });
