@@ -817,6 +817,9 @@ describe("run tool context", () => {
     expect(findDisallowedShellOperator("ls @(whoami)", "win32")).not.toBeNull();
     expect(findDisallowedShellOperator("Get-Content (Get-Date)", "win32")).not.toBeNull();
     expect(findDisallowedShellOperator("cat {whoami}", "win32")).not.toBeNull();
+    expect(findDisallowedShellOperator("rg $'\\x2d\\x2dpre' sh README.md", "linux")).not.toBeNull();
+    expect(findDisallowedShellOperator('rg $"--pre" sh README.md', "linux")).not.toBeNull();
+    expect(findDisallowedShellOperator("rg $'\\x2d\\x2dpre' sh README.md", "win32")).not.toBeNull();
     // Quoted grouping characters stay allowed (e.g. regex patterns passed to rg).
     expect(findDisallowedShellOperator('rg "(foo|bar)" src', "win32")).toBeNull();
     // Legitimate quoted strings and escaped sequences stay allowed.
@@ -827,6 +830,13 @@ describe("run tool context", () => {
 
   it("requires approval for rg --pre and --pre-glob while still allowlisting normal rg searches", async () => {
     await expect(authorizeShellCommand('rg --pretty "(foo|bar)" src', {})).resolves.toBeUndefined();
+    await expect(authorizeShellCommand('rg "foo$" src', {})).resolves.toBeUndefined();
+    await expect(authorizeShellCommand("rg 'foo$' src", {})).resolves.toBeUndefined();
+    await expect(authorizeShellCommand('rg "a{2,3}" src', {})).resolves.toBeUndefined();
+
+    // ANSI-C / locale quoting is blocked outright as a disallowed shell operator.
+    await expect(authorizeShellCommand("rg $'\\x2d\\x2dpre' sh README.md", {})).rejects.toThrow("disallowed operators");
+    await expect(authorizeShellCommand('rg $"--pre" sh README.md', {})).rejects.toThrow("disallowed operators");
 
     const blockedRgCommands = [
       "rg --pre sh README.md",
@@ -837,6 +847,8 @@ describe("run tool context", () => {
       "rg -e -- --p'r'e=sh README.md",
       'rg -e -- "--pre=sh" README.md',
       "rg --regexp -- --p'r'e-glob='*.txt' README.md",
+      "rg $PRE sh README.md",
+      'rg "--p${x}re" sh README.md',
     ];
     for (const command of blockedRgCommands) {
       let asked = false;

@@ -402,8 +402,8 @@ const scanShellCharacter = (
   if ((char === "&" && next === "&") || (char === "|" && next === "|")) {
     return { state, operator: `${char}${next}` };
   }
-  if (char === "$" && next === "(") {
-    return { state, operator: "$(" };
+  if (char === "$" && (next === "(" || next === "'" || next === '"')) {
+    return { state, operator: `${char}${next}` };
   }
   if (platform === "win32") {
     if (char === "@" && next === "(") {
@@ -984,15 +984,70 @@ const tokenizeShellWords = (command: string, platform: NodeJS.Platform): string[
 };
 
 /**
- * Rejects `rg --pre` / `--pre-glob` (even when split across shell quotes/escapes) from
- * auto-allowlisting. Scans every argument without stopping at `--`, because a preceding flag
- * such as `-e` or `--regexp` can consume `--` as its option value while leaving later `--pre`
- * flags active (matching the raw regex allowlist, which also requires approval for `--pre`
- * anywhere in an `rg` command).
+ * Returns true when an `rg` command contains unquoted or double-quoted shell expansion syntax
+ * (`$VAR`, `${...}`, `$'...'`, `$"..."`, or unquoted brace expansion `{...}`) that could expand
+ * into `--pre` / `--pre-glob` at shell execution time. Single-quoted patterns and regex end-of-line
+ * anchors such as `"foo$"` or `'foo$'` remain auto-allowlisted.
+ */
+const hasShellExpansionRisk = (command: string, platform: NodeJS.Platform): boolean => {
+  let quote: "'" | '"' | null = null;
+  let escaped = false;
+  const backslashEscapes = platform !== "win32";
+  for (let index = 0; index < command.length; index += 1) {
+    const char = command[index]!;
+    const next = command[index + 1];
+    if (escaped) {
+      escaped = false;
+      continue;
+    }
+    if (quote === "'") {
+      if (char === "'") quote = null;
+      continue;
+    }
+    if (quote === '"') {
+      if (backslashEscapes && char === "\\" && next !== undefined) {
+        escaped = true;
+        continue;
+      }
+      if (char === '"') {
+        quote = null;
+        continue;
+      }
+      if (char === "$" && next !== undefined && /[{A-Za-z0-9_@*?!$#-]/.test(next)) {
+        return true;
+      }
+      continue;
+    }
+    if (backslashEscapes && char === "\\") {
+      escaped = true;
+      continue;
+    }
+    if (char === "'" || char === '"') {
+      quote = char;
+      continue;
+    }
+    if (char === "$" && next !== undefined && /['"{A-Za-z0-9_@*?!$#-]/.test(next)) {
+      return true;
+    }
+    if (char === "{" || char === "}") {
+      return true;
+    }
+  }
+  return false;
+};
+
+/**
+ * Rejects `rg --pre` / `--pre-glob` (even when split across shell quotes/escapes or hidden behind
+ * shell expansions) from auto-allowlisting. Scans every argument without stopping at `--`, because
+ * a preceding flag such as `-e` or `--regexp` can consume `--` as its option value while leaving
+ * later `--pre` flags active (matching the raw regex allowlist, which also requires approval for
+ * `--pre` anywhere in an `rg` command).
  */
 const hasDisallowedRgPreFlag = (command: string, platform: NodeJS.Platform): boolean => {
   const words = tokenizeShellWords(command, platform);
-  if ((words[0] ?? "").toLowerCase() !== "rg") return false;
+  const executable = (words[0] ?? "").toLowerCase();
+  if (executable !== "rg" && executable !== "rg.exe") return false;
+  if (hasShellExpansionRisk(command, platform)) return true;
   for (let index = 1; index < words.length; index += 1) {
     const lower = words[index]!.toLowerCase();
     if (lower === "--pre" || lower.startsWith("--pre=") || lower === "--pre-glob" || lower.startsWith("--pre-glob=")) {
