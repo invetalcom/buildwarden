@@ -9,18 +9,11 @@ type LogMetadata = Record<string, unknown> | undefined;
 const MAX_LOG_FILE_BYTES = 20 * 1024 * 1024;
 const MAX_ROTATED_LOG_FILES = 10;
 
-type InFlightLogWrite = {
-  path: string;
-  payload: string;
-  promise: Promise<void>;
-  settled: boolean;
-};
-
 let currentLogDirPath: string | null = null;
 let currentLogFilePath: string | null = null;
 let currentLogFileBytes = 0;
 let pendingLogChunks: string[] = [];
-let inFlightLogWrite: InFlightLogWrite | null = null;
+let inFlightLogWrite: Promise<void> | null = null;
 let logDrainScheduled = false;
 let exitFlushRegistered = false;
 
@@ -152,36 +145,13 @@ const writeToConsole = (level: LogLevel, message: string, metadata: LogMetadata)
 };
 
 export const flushAppLoggerSync = (): void => {
-  const pendingInFlight = inFlightLogWrite && !inFlightLogWrite.settled ? inFlightLogWrite : null;
-  const targetPath = currentLogFilePath ?? pendingInFlight?.path ?? null;
-  if (!targetPath) return;
-  const chunks: string[] = [];
-  if (pendingInFlight) {
-    pendingInFlight.settled = true;
-    if (pendingInFlight.path === targetPath) {
-      chunks.push(pendingInFlight.payload);
-    } else {
-      try {
-        appendFileSync(pendingInFlight.path, pendingInFlight.payload, "utf8");
-      } catch (error) {
-        writeToConsole("error", "Failed to write log line", { error: normalizeError(error) });
-      }
-    }
-  }
-  if (pendingLogChunks.length > 0) {
-    chunks.push(pendingLogChunks.join(""));
-    pendingLogChunks = [];
-  }
-  if (chunks.length === 0) return;
-  const payload = chunks.join("");
+  if (!currentLogFilePath || pendingLogChunks.length === 0) return;
+  const payload = pendingLogChunks.join("");
+  pendingLogChunks = [];
   try {
-    if (targetPath === currentLogFilePath) {
-      rotateLogFileIfNeeded();
-    }
-    appendFileSync(targetPath, payload, "utf8");
-    if (targetPath === currentLogFilePath) {
-      currentLogFileBytes += Buffer.byteLength(payload, "utf8");
-    }
+    rotateLogFileIfNeeded();
+    appendFileSync(currentLogFilePath, payload, "utf8");
+    currentLogFileBytes += Buffer.byteLength(payload, "utf8");
   } catch (error) {
     writeToConsole("error", "Failed to write log line", { error: normalizeError(error) });
   }
@@ -194,7 +164,7 @@ export const flushAppLogger = async (): Promise<void> => {
     }
     const current = inFlightLogWrite;
     if (!current) break;
-    await current.promise;
+    await current;
   }
 };
 
@@ -209,15 +179,9 @@ const drainPendingLogChunks = (): void => {
   const targetPath = currentLogFilePath;
   const payload = pendingLogChunks.join("");
   pendingLogChunks = [];
-  const entry: InFlightLogWrite = {
-    path: targetPath,
-    payload,
-    settled: false,
-    promise: Promise.resolve(),
-  };
-  entry.promise = appendFile(targetPath, payload, "utf8")
+  const writePromise = appendFile(targetPath, payload, "utf8")
     .then(() => {
-      if (!entry.settled && currentLogFilePath === targetPath) {
+      if (currentLogFilePath === targetPath) {
         currentLogFileBytes += Buffer.byteLength(payload, "utf8");
       }
     })
@@ -225,13 +189,12 @@ const drainPendingLogChunks = (): void => {
       writeToConsole("error", "Failed to write log line", { error: normalizeError(error) });
     })
     .finally(() => {
-      entry.settled = true;
-      if (inFlightLogWrite === entry) {
+      if (inFlightLogWrite === writePromise) {
         inFlightLogWrite = null;
       }
       if (pendingLogChunks.length > 0) drainPendingLogChunks();
     });
-  inFlightLogWrite = entry;
+  inFlightLogWrite = writePromise;
 };
 
 const scheduleLogDrain = (): void => {

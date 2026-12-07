@@ -1,5 +1,5 @@
 import { EventEmitter } from "node:events";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { appendFileSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -84,34 +84,51 @@ describe("logger console output", () => {
     expect(lines.map((line) => line.message)).toEqual(["Application logger initialized.", "queued-before-shutdown"]);
   });
 
-  it("flushes an unsettled in-flight async batch synchronously on abrupt exit", async () => {
-    let releaseAppend!: () => void;
-    const appendFileMock = vi.fn(() => new Promise<void>((resolve) => {
-      releaseAppend = resolve;
+  it("flushes urgent errors synchronously without duplicating an already in-flight async batch", async () => {
+    const pendingWrites: Array<() => void> = [];
+    const appendFileMock = vi.fn((filePath: string, payload: string) => new Promise<void>((resolve) => {
+      pendingWrites.push(() => {
+        appendFileSync(filePath, payload, "utf8");
+        resolve();
+      });
     }));
     vi.doMock("node:fs/promises", () => ({ appendFile: appendFileMock }));
     try {
       const logger = await import("./logger");
       logger.watchConsoleStreams([new EventEmitter()]);
       vi.spyOn(console, "info").mockImplementation(() => undefined);
+      vi.spyOn(console, "error").mockImplementation(() => undefined);
       logger.initializeAppLogger(logDir);
       logger.logInfo("in-flight-line");
-      // Let setImmediate start the mocked async write without resolving it.
+      // Let setImmediate submit the async write without resolving it yet.
       await new Promise<void>((resolve) => setImmediate(resolve));
       expect(appendFileMock).toHaveBeenCalledTimes(1);
 
-      logger.logInfo("queued-after-in-flight");
-      logger.flushAppLoggerSync();
+      // Logging an error flushes queued lines synchronously without replaying the active append.
+      logger.logInfo("queued-before-error");
+      logger.logError("urgent-error");
 
-      const lines = readFileSync(join(logDir, "main.log"), "utf8").trim().split("\n").map((line) => JSON.parse(line) as { message: string });
-      expect(lines.map((line) => line.message)).toEqual([
+      const beforeCompletion = readFileSync(join(logDir, "main.log"), "utf8")
+        .trim()
+        .split("\n")
+        .map((line) => (JSON.parse(line) as { message: string }).message);
+      expect(beforeCompletion).toEqual(["queued-before-error", "urgent-error"]);
+
+      // Completing the delayed async append writes its batch exactly once.
+      const flushPromise = logger.flushAppLogger();
+      pendingWrites.shift()!();
+      await flushPromise;
+
+      const afterCompletion = readFileSync(join(logDir, "main.log"), "utf8")
+        .trim()
+        .split("\n")
+        .map((line) => (JSON.parse(line) as { message: string }).message);
+      expect(afterCompletion).toEqual([
+        "queued-before-error",
+        "urgent-error",
         "Application logger initialized.",
         "in-flight-line",
-        "queued-after-in-flight",
       ]);
-
-      releaseAppend();
-      await logger.flushAppLogger();
     } finally {
       vi.doUnmock("node:fs/promises");
     }
