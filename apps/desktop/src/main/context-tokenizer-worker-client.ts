@@ -59,6 +59,8 @@ export class ContextTokenizerWorkerClient {
   private worker: ContextTokenizerWorker | null = null;
   private nextRequestId = 0;
   private disposing = false;
+  /** An abandoned worker that has not exited yet; no new work starts until it has. */
+  private retiringWorker: Promise<void> | null = null;
   private readonly pending = new Map<number, PendingRequest>();
   private readonly inFlightByKey = new Map<string, Promise<ContextTokenCounts | null>>();
   private readonly cache = new Map<string, ContextTokenCounts>();
@@ -130,12 +132,16 @@ export class ContextTokenizerWorkerClient {
   /**
    * Ends a worker that did not answer in time. Its queue still holds the timed-out job and every job
    * behind it, so keeping it would let unfinished work grow past the in-flight cap; the requests it
-   * still holds resolve to null, and the next count starts a fresh worker.
+   * still holds resolve to null. Termination is asynchronous, so counts are refused until the old
+   * worker has exited; the next count after that starts a fresh worker.
    */
   private abandonWorker(instance: ContextTokenizerWorker): void {
     if (this.worker !== instance) return;
+    const retiring = instance.terminate().then(() => undefined, () => undefined).finally(() => {
+      if (this.retiringWorker === retiring) this.retiringWorker = null;
+    });
+    this.retiringWorker = retiring;
     this.resetWorker();
-    void instance.terminate().catch(() => {});
   }
 
   private runInWorker(prompt: string, history: string): Promise<ContextTokenCounts | null> {
@@ -196,7 +202,7 @@ export class ContextTokenizerWorkerClient {
     if (existing) {
       return existing;
     }
-    if (this.activeCount >= this.maxInFlight || !this.consumeRateLimitSlot()) {
+    if (this.retiringWorker || this.activeCount >= this.maxInFlight || !this.consumeRateLimitSlot()) {
       return null;
     }
     this.activeCount += 1;

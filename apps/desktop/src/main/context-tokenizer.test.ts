@@ -84,6 +84,7 @@ describe("ContextTokenizerWorkerClient", () => {
   it("ends a worker that timed out, so its queued jobs do not outlive the in-flight cap", async () => {
     vi.useFakeTimers();
     try {
+      let finishTermination = () => {};
       const workers: Array<EventEmitter & { terminate: ReturnType<typeof vi.fn>; posted: unknown[] }> = [];
       const createWorker = () => {
         const worker = Object.assign(new EventEmitter(), {
@@ -91,7 +92,7 @@ describe("ContextTokenizerWorkerClient", () => {
           postMessage(message: unknown) { worker.posted.push(message); },
           ref() { return worker; },
           unref() { return worker; },
-          terminate: vi.fn(async () => 0),
+          terminate: vi.fn(() => new Promise<number>((resolve) => { finishTermination = () => resolve(1); })),
         });
         workers.push(worker);
         return worker as unknown as ContextTokenizerWorker;
@@ -103,7 +104,13 @@ describe("ContextTokenizerWorkerClient", () => {
       await expect(first).resolves.toBeNull();
       expect(workers[0]!.terminate).toHaveBeenCalledTimes(1);
 
-      // The next count gets a fresh worker instead of queuing behind the abandoned job.
+      // Termination is asynchronous: no new work starts while the old worker still holds its jobs.
+      await expect(client.count("two", "")).resolves.toBeNull();
+      expect(workers).toHaveLength(1);
+      finishTermination();
+      await vi.advanceTimersByTimeAsync(0);
+
+      // Once it exited, the next count gets a fresh worker instead of queuing behind the abandoned job.
       const second = client.count("two", "");
       expect(workers).toHaveLength(2);
       const request = workers[1]!.posted[0] as { requestId: number };
