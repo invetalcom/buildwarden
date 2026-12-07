@@ -367,6 +367,9 @@ const areActivityEntriesEqualForRender = (
   if (prev.kind === "single-group" && next.kind === "single-group") {
     if (prev.groupKey !== next.groupKey || prev.items.length !== next.items.length) return false;
     if (prevContext.finalAnswerEntries.has(prev) !== nextContext.finalAnswerEntries.has(next)) return false;
+    const prevCopyId = `sg-${prev.items[0]!.step.id}-${prev.groupKey}-${prev.items.length}`;
+    const nextCopyId = `sg-${next.items[0]!.step.id}-${next.groupKey}-${next.items.length}`;
+    if ((prevContext.activeCopiedStepId === prevCopyId) !== (nextContext.activeCopiedStepId === nextCopyId)) return false;
     return prev.items.every((item, index) => {
       const nextItem = next.items[index]!;
       return item.step === nextItem.step
