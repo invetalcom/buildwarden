@@ -596,6 +596,55 @@ describe("OwnedProcessRegistry actions", () => {
     expect(harness.registry.getSnapshot(RUN).processes).toEqual([]);
     expect(harness.terminator.forceExit).not.toHaveBeenCalled();
   });
+
+  it("skips listening-port probes between unobserved polls and re-enables them when observed", async () => {
+    vi.useFakeTimers();
+    try {
+      let nowMs = 10_000;
+      const portFlags: boolean[] = [];
+      const snap = () => table(nowMs, [entry(100, 1, "node", 9_000), entry(101, 100, "vite", 9_500)], [[101, [5173]]]);
+      const registry = new OwnedProcessRegistry({
+        createReader: () => ({
+          supported: true,
+          snapshot: async ({ ports }) => {
+            portFlags.push(ports);
+            const current = snap();
+            return ports ? current : { ...current, ports: null };
+          },
+          dispose: () => undefined,
+        }),
+        supported: true,
+        terminator: { requestExit: vi.fn(async () => true), forceExit: vi.fn(async () => undefined), isAlive: () => true },
+        onChange: () => undefined,
+        platform: "win32",
+        cpuCount: 2,
+        now: () => nowMs,
+        pollIntervalMs: 3_000,
+        unobservedPortsPollIntervalMs: 15_000,
+        pathExists: () => true,
+      });
+
+      registry.registerSpawn(RUN, { pid: 100, role: "agent", commandLine: "node", spawnedAtMs: 9_000 }, "/repo");
+      // First poll picks up pending spawn and includes ports.
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(portFlags).toEqual([true]);
+
+      // Next unobserved poll 3s later skips expensive port lookup.
+      nowMs += 3_000;
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(portFlags).toEqual([true, false]);
+
+      // Reading a snapshot marks processes as observed so the next poll includes ports again.
+      expect(registry.getSnapshot(RUN).processes.find((p) => p.pid === 101)?.ports).toEqual([5173]);
+      nowMs += 3_000;
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(portFlags).toEqual([true, false, true]);
+
+      registry.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe("agent process recognition", () => {
