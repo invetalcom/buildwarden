@@ -3514,20 +3514,29 @@ export const App = () => {
     if (!buildwarden) {
       return;
     }
-    const reloadOpenRuns = () => {
-      void loadSnapshot();
-      recentRunDetailsRef.current.clear();
+    const collectOpenRunIds = () => {
       const ids = new Set(getOpenRunPaneEntries(openRunPanesRef.current).map((entry) => entry.runId));
       if (selectedRunIdRef.current) ids.add(selectedRunIdRef.current);
-      for (const id of ids) void loadRunDetailForRun(id).catch((caught: unknown) => setError(String(caught)));
+      return ids;
     };
-    const unsubscribeSettings = buildwarden.onAppSettingsChanged(reloadOpenRuns);
-    const unsubscribeReconnected = buildwarden.onLiveStreamReconnected?.(reloadOpenRuns);
+    const unsubscribeSettings = buildwarden.onAppSettingsChanged(() => {
+      void loadSnapshot();
+      recentRunDetailsRef.current.clear();
+      for (const id of collectOpenRunIds()) void loadRunDetailForRun(id).catch((caught: unknown) => setError(String(caught)));
+    });
+    const unsubscribeReconnected = buildwarden.onLiveStreamReconnected?.(() => {
+      void loadSnapshot();
+      recentRunDetailsRef.current.clear();
+      // Preserve expanded earlier turns on reconnect instead of resetting to the default page.
+      for (const id of collectOpenRunIds()) {
+        void refreshOpenRunDetailForEvent(id, { refreshDiff: true }).catch((caught: unknown) => setError(String(caught)));
+      }
+    });
     return () => {
       unsubscribeSettings();
       unsubscribeReconnected?.();
     };
-  }, [buildwarden, loadSnapshot, loadRunDetailForRun, openRunPanesRef, selectedRunIdRef]);
+  }, [buildwarden, loadSnapshot, loadRunDetailForRun, openRunPanesRef, refreshOpenRunDetailForEvent, selectedRunIdRef]);
 
   const addRunToBookmarks = async (runId: string) => {
     if (!buildwarden) return;
