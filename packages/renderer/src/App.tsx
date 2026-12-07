@@ -5524,13 +5524,16 @@ export const App = () => {
 
       <div data-ui="app-body" className="flex min-h-0 flex-1 text-[var(--ec-text)]">
         {commandPaletteOpen ? (
-          <Suspense fallback={null}>
-            <CommandPalette
-              open
-              items={commandPaletteItems}
-              onClose={() => setCommandPaletteOpen(false)}
-            />
-          </Suspense>
+          // A failed chunk load stays in the overlay instead of replacing the whole app.
+          <LazyPanelErrorBoundary floating label="command palette">
+            <Suspense fallback={null}>
+              <CommandPalette
+                open
+                items={commandPaletteItems}
+                onClose={() => setCommandPaletteOpen(false)}
+              />
+            </Suspense>
+          </LazyPanelErrorBoundary>
         ) : null}
         <Sidebar
         projects={snapshot.projects}
