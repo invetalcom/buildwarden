@@ -71,6 +71,9 @@ export interface OwnedProcessesState {
   clearError: () => void;
 }
 
+/** Below the host's 30-second observation window for listening-port probes. */
+const OBSERVATION_HEARTBEAT_MS = 20_000;
+
 /** Re-renders once a second while something runs, so durations stay current. */
 export const useProcessClock = (active: boolean): number => {
   const [now, setNow] = useState(() => Date.now());
@@ -119,8 +122,14 @@ export const useOwnedProcesses = (kind: OwnedProcessOwnerKind, id: string | null
         if (!disposed) setError(caught instanceof Error ? caught.message : "Could not load processes.");
       },
     );
+    // The host probes listening ports every few seconds only while someone looks at processes; a
+    // read keeps that window open (30 s). Changes arrive as events, so the result is not needed.
+    const heartbeat = window.setInterval(() => {
+      if (document.visibilityState === "visible") void client.getOwnedProcesses(owner).catch(() => undefined);
+    }, OBSERVATION_HEARTBEAT_MS);
     return () => {
       disposed = true;
+      window.clearInterval(heartbeat);
       unsubscribe();
     };
   }, [available, client, owner, ownerKey]);
