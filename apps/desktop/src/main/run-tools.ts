@@ -364,6 +364,12 @@ const buildDisallowedShellOperatorsMessage = (command: string) => {
 type ShellScanState = { quote: "'" | '"' | null; escaped: boolean };
 type ShellScanResult = { state: ShellScanState; operator?: string };
 
+const isShellSingleQuote = (char: string | undefined, platform: NodeJS.Platform): boolean =>
+  char === "'" || (platform === "win32" && (char === "\u2018" || char === "\u2019" || char === "\u201A" || char === "\u201B"));
+
+const isShellDoubleQuote = (char: string | undefined, platform: NodeJS.Platform): boolean =>
+  char === '"' || (platform === "win32" && (char === "\u201C" || char === "\u201D" || char === "\u201E"));
+
 const scanShellCharacter = (
   state: ShellScanState,
   char: string,
@@ -379,7 +385,7 @@ const scanShellCharacter = (
   const backslashEscapes = platform !== "win32";
   if (state.quote === "'") {
     // Neither POSIX shells nor PowerShell treat backslash as an escape inside single quotes.
-    return { state: { ...state, quote: char === "'" ? null : "'" } };
+    return { state: { ...state, quote: isShellSingleQuote(char, platform) ? null : "'" } };
   }
   if (state.quote === '"') {
     if (backslashEscapes && char === "\\" && (next === '"' || next === "\\" || next === "$" || next === "`")) {
@@ -391,18 +397,21 @@ const scanShellCharacter = (
     if (char === "`") {
       return { state, operator: char };
     }
-    return { state: { ...state, quote: char === '"' ? null : '"' } };
+    return { state: { ...state, quote: isShellDoubleQuote(char, platform) ? null : '"' } };
   }
   if (backslashEscapes && char === "\\") {
     return { state: { ...state, escaped: true } };
   }
-  if (char === "'" || char === '"') {
-    return { state: { ...state, quote: char } };
+  if (isShellSingleQuote(char, platform)) {
+    return { state: { ...state, quote: "'" } };
+  }
+  if (isShellDoubleQuote(char, platform)) {
+    return { state: { ...state, quote: '"' } };
   }
   if ((char === "&" && next === "&") || (char === "|" && next === "|")) {
     return { state, operator: `${char}${next}` };
   }
-  if (char === "$" && (next === "(" || next === "'" || next === '"')) {
+  if (char === "$" && (next === "(" || isShellSingleQuote(next, platform) || isShellDoubleQuote(next, platform))) {
     return { state, operator: `${char}${next}` };
   }
   if (platform === "win32") {

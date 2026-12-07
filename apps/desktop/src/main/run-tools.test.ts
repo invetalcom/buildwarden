@@ -810,6 +810,11 @@ describe("run tool context", () => {
     expect(findDisallowedShellOperator("cat foo\\; calc", "win32")).not.toBeNull();
     // PowerShell backtick escape inside double quotes is also blocked.
     expect(findDisallowedShellOperator('cat "`" ; calc"', "win32")).not.toBeNull();
+    // PowerShell treats Unicode curly quotes interchangeably with ASCII quotes.
+    expect(findDisallowedShellOperator('ls "a\u201d; calc \u201cb"', "win32")).not.toBeNull();
+    expect(findDisallowedShellOperator("ls 'a\u2019; calc \u2018b'", "win32")).not.toBeNull();
+    expect(findDisallowedShellOperator("ls \u201cfoo\u201d; calc", "win32")).not.toBeNull();
+    expect(findDisallowedShellOperator('rg "don\u2019t" src', "win32")).toBeNull();
     // On POSIX, escaped double-quote leaving a dangling quote is also rejected.
     expect(findDisallowedShellOperator('cat "foo\\" ; id', "linux")).not.toBeNull();
     // PowerShell grouping expressions, array subexpressions, and script blocks are blocked on win32.
