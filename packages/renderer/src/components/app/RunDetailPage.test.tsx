@@ -145,9 +145,12 @@ const changeText = async (element: HTMLTextAreaElement, value: string) => {
   });
 };
 const clickText = async (container: ParentNode, text: string) => {
-  const button = [...container.querySelectorAll("button")].find((entry) => entry.textContent?.trim() === text);
-  expect(button, `Button: ${text}`).toBeDefined();
-  await act(async () => button!.click());
+  const button = await vi.waitFor(() => {
+    const found = [...container.querySelectorAll("button")].find((entry) => entry.textContent?.trim() === text);
+    expect(found, `Button: ${text}`).toBeDefined();
+    return found!;
+  });
+  await act(async () => button.click());
 };
 const mountDraftPage = async (overrides: Partial<RunDetailPageProps> = {}, api: Partial<DesktopApi> = {}) => {
   const container = document.createElement("div");
