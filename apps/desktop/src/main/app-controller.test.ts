@@ -178,6 +178,7 @@ const createHarness = (overrides: DbOverrides = {}) => {
     getOrchestrationTaskByChildRunId: vi.fn(() => null),
     getOrchestrationByCoordinatorRunId: vi.fn(() => null),
     listCouncilRounds: vi.fn(() => []),
+    hasCouncilRoundWithStatuses: vi.fn(() => false),
     listModels: vi.fn(() => []),
     listCouncilChildRunIds: vi.fn(() => []),
     getProviderSessionRuntime: vi.fn(() => null),

@@ -23,6 +23,7 @@ const memoryStore = (): CouncilStore => {
     getCouncilRound: (id) => copy(rounds.get(id)!),
     listCouncilRounds: (runId) => [...rounds.values()].filter((round) => round.runId === runId).map(copy),
     listCouncilRoundsWithStatuses: (statuses) => [...rounds.values()].filter((round) => statuses.includes(round.status)).map(copy),
+    hasCouncilRoundWithStatuses: (runId, statuses) => [...rounds.values()].some((round) => round.runId === runId && statuses.includes(round.status)),
   };
 };
 

@@ -4255,6 +4255,15 @@ export class BuildWardenDatabase {
       .filter((round): round is CouncilRound => round !== null);
   }
 
+  /** Answers from the status column alone, so a damaged round still blocks a new one. */
+  hasCouncilRoundWithStatuses(runId: string, statuses: readonly CouncilRound["status"][]): boolean {
+    if (!statuses.length) return false;
+    return this.first<{ found: number }>(
+      `select 1 as found from run_council_rounds where run_id = ? and status in (${statuses.map(() => "?").join(",")}) limit 1`,
+      [runId, ...statuses],
+    ) !== null;
+  }
+
   listCouncilRoundsWithStatuses(statuses: readonly CouncilRound["status"][]): CouncilRound[] {
     if (!statuses.length) return [];
     return this.all<{ roundJson: string }>(

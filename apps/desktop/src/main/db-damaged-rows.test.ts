@@ -51,4 +51,15 @@ describe("damaged rows that guard recovery or later writes", () => {
     expect(db.hasAutomationWorkflowRunWithStatuses("automation-1", ["running", "waiting"])).toBe(true);
     expect(db.hasAutomationWorkflowRunWithStatuses("automation-1", ["completed"])).toBe(false);
   });
+
+  it("counts a damaged active validation round for the new-round guard", async () => {
+    const { db, exec } = await makeDb();
+    exec(
+      `insert into run_council_rounds (id, run_id, project_id, status, created_at, round_json)
+       values ('round-1', 'run-1', 'project-1', 'reviewing', '2026-12-07T10:00:00.000Z', '{not json')`,
+    );
+    expect(db.listCouncilRounds("run-1")).toEqual([]);
+    expect(db.hasCouncilRoundWithStatuses("run-1", ["reviewing", "assessing", "applying"])).toBe(true);
+    expect(db.hasCouncilRoundWithStatuses("run-1", ["ready"])).toBe(false);
+  });
 });
