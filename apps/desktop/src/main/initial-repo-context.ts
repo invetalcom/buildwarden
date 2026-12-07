@@ -209,6 +209,23 @@ const listGitWorkspaceFiles = (worktreePath: string): Promise<string[] | null> =
     });
   });
 
+const readGitStatusSummary = (worktreePath: string): Promise<InitialToolResult> =>
+  new Promise((resolveStatus) => {
+    execFile("git", ["status", "-sb"], {
+      cwd: worktreePath,
+      env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" },
+      timeout: 10_000,
+      maxBuffer: 8 * 1024 * 1024,
+      windowsHide: true,
+    }, (error, stdout, stderr) => {
+      if (error) {
+        resolveStatus({ ok: false, content: (stderr || stdout || error.message).trim() });
+        return;
+      }
+      resolveStatus({ ok: true, content: stdout.trimEnd() });
+    });
+  });
+
 const topLevelEntry = (file: string): string => file.split("/")[0] ?? file;
 
 /**
@@ -516,11 +533,7 @@ export const buildInitialRepoContext = async (
 
   const gitStatusPromise =
     workspaceVcs === "git"
-      ? toolContext.executeTool({
-          id: "initial-git-status-sb",
-          name: "run_shell",
-          arguments: { command: "git status -sb" },
-        })
+      ? readGitStatusSummary(worktreePath)
       : Promise.resolve(null);
   const packageJsonPreviewPromise = existsSync(resolve(worktreePath, "package.json"))
     ? toolContext.executeTool({
