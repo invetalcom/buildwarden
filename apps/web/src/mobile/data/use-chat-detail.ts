@@ -22,7 +22,8 @@ export const useChatDetail = (client: BuildWardenClient, chatId: string | null):
   const detailRef = useLatestRef<ChatDetail | null>(detail);
   const [loading, setLoading] = useState(Boolean(chatId));
   const [historyLoading, setHistoryLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [errorState, setErrorState] = useState<{ source: "detail" | "history"; message: string } | null>(null);
+  const error = errorState?.message ?? null;
   const timerRef = useRef<number | null>(null);
   const activeLoadRequestRef = useRef<number | null>(null);
   const liveEventRevisionRef = useRef(0);
@@ -42,6 +43,7 @@ export const useChatDetail = (client: BuildWardenClient, chatId: string | null):
       recentLiveEventsRef.current = [];
       activeLoadRequestRef.current = null;
       setDetail(null);
+      setErrorState(null);
       setLoading(false);
       return;
     }
@@ -62,10 +64,10 @@ export const useChatDetail = (client: BuildWardenClient, chatId: string | null):
           ? { ...merged, steps: mergeOrderedRecords(merged.steps, current!.steps), historyPage: currentPage }
           : merged;
       });
-      setError(null);
+      setErrorState(null);
     } catch (caught) {
       if (requestRef.current !== requestId) return;
-      setError(errorMessage(caught, "Could not load this chat."));
+      setErrorState({ source: "detail", message: errorMessage(caught, "Could not load this chat.") });
     } finally {
       if (activeLoadRequestRef.current === requestId) activeLoadRequestRef.current = null;
       if (requestRef.current === requestId) setLoading(false);
@@ -102,8 +104,9 @@ export const useChatDetail = (client: BuildWardenClient, chatId: string | null):
       setDetail((detail) => detail?.chat.id === chatId && detail.historyPage?.beforeCursor === request.beforeCursor
         ? { ...detail, steps: mergeOrderedRecords(result.steps, detail.steps), historyPage: result.page }
         : detail);
+      setErrorState((previous) => (previous?.source === "history" ? null : previous));
     } catch (caught) {
-      if (current()) setError(errorMessage(caught, "Could not load earlier turns."));
+      if (current()) setErrorState({ source: "history", message: errorMessage(caught, "Could not load earlier turns.") });
     } finally {
       if (current()) setHistoryLoading(false);
     }

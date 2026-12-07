@@ -228,4 +228,51 @@ describe("useRunDetail", () => {
     expect(container.textContent).toBe("b:b-step:false");
     expect(vi.mocked(client.getRunDetail).mock.calls.map(([id]) => id)).toEqual(["a", "b"]);
   });
+
+  it("clears an earlier-history error when a later history load succeeds without clearing a detail load error", async () => {
+    const page1 = { beforeCursor: "cursor-1", hasMore: true, snapshotRevision: "r1" };
+    const page2 = { beforeCursor: "cursor-2", hasMore: true, snapshotRevision: "r1" };
+    let failDetail = false;
+    let historyCall = 0;
+    const client = {
+      getRunDetail: vi.fn(async () => {
+        if (failDetail) throw new Error("detail refresh failed");
+        return { ...detail([{ ...step("step-new", "new"), createdAt: "2026-10-18T10:00:03.000Z" }]), historyPage: page1 };
+      }),
+      getEarlierRunHistory: vi.fn(async () => {
+        historyCall += 1;
+        if (historyCall === 1) throw new Error("earlier history failed");
+        if (historyCall === 2) return { stale: false, steps: [{ ...step("step-mid", "mid"), createdAt: "2026-10-18T10:00:02.000Z" }], page: page2 };
+        return { stale: false, steps: [{ ...step("step-old", "old"), createdAt: "2026-10-18T10:00:01.000Z" }], page: { ...page2, hasMore: false } };
+      }),
+      refreshRunForgeRequest: vi.fn(() => new Promise<void>(() => undefined)),
+      onRunEvent: vi.fn(() => vi.fn()),
+      onRunForgeRequestChanged: vi.fn(() => vi.fn()),
+    } as unknown as BuildWardenClient;
+    let store!: ReturnType<typeof useRunDetail>;
+    const Harness = () => {
+      store = useRunDetail(client, "run-1");
+      return <output>{store.detail?.steps.map((s) => s.id).join(",") ?? ""}|{store.error ?? ""}</output>;
+    };
+    container = document.createElement("div");
+    root = createRoot(container);
+    await act(async () => root?.render(<Harness />));
+    expect(container.textContent).toBe("step-new|");
+
+    // First earlier-history request fails and sets the history error.
+    await act(async () => { await store.loadEarlierHistory(); });
+    expect(container.textContent).toBe("step-new|earlier history failed");
+
+    // Retrying earlier history succeeds and clears the earlier-history error.
+    await act(async () => { await store.loadEarlierHistory(); });
+    expect(container.textContent).toBe("step-mid,step-new|");
+
+    // A full detail reload failure is NOT cleared by a succeeding earlier-history request.
+    failDetail = true;
+    await act(async () => { await store.reload(); });
+    expect(container.textContent).toBe("step-mid,step-new|detail refresh failed");
+
+    await act(async () => { await store.loadEarlierHistory(); });
+    expect(container.textContent).toBe("step-old,step-mid,step-new|detail refresh failed");
+  });
 });

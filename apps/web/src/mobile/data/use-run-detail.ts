@@ -36,7 +36,8 @@ export const useRunDetail = (client: BuildWardenClient, runId: string | null): R
   const [detail, setDetail] = useState<RunDetail | null>(null);
   const detailRef = useLatestRef<RunDetail | null>(detail);
   const [loading, setLoading] = useState(Boolean(runId));
-  const [error, setError] = useState<string | null>(null);
+  const [errorState, setErrorState] = useState<{ source: "detail" | "history"; message: string } | null>(null);
+  const error = errorState?.message ?? null;
   const [historyLoading, setHistoryLoading] = useState(false);
   const [diffRevision, setDiffRevision] = useState<WorkspaceRevision | null | undefined>(undefined);
   const [diff, setDiff] = useState("");
@@ -69,6 +70,7 @@ export const useRunDetail = (client: BuildWardenClient, runId: string | null): R
       recentLiveEventsRef.current = [];
       activeLoadRequestRef.current = null;
       setDetail(null);
+      setErrorState(null);
       setLoading(false);
       return;
     }
@@ -93,10 +95,10 @@ export const useRunDetail = (client: BuildWardenClient, runId: string | null): R
           ? { ...merged, steps: mergeOrderedRecords(merged.steps, current!.steps), historyPage: currentPage }
           : merged;
       });
-      setError(null);
+      setErrorState(null);
     } catch (caught) {
       if (loadRequestRef.current !== requestId) return;
-      setError(errorMessage(caught, "Could not load this run."));
+      setErrorState({ source: "detail", message: errorMessage(caught, "Could not load this run.") });
     } finally {
       if (activeLoadRequestRef.current === requestId) activeLoadRequestRef.current = null;
       if (loadRequestRef.current === requestId) setLoading(false);
@@ -123,8 +125,9 @@ export const useRunDetail = (client: BuildWardenClient, runId: string | null): R
       setDetail((detail) => detail?.run.id === runId && detail.historyPage?.beforeCursor === request.beforeCursor
         ? { ...detail, steps: mergeOrderedRecords(result.steps, detail.steps), historyPage: result.page }
         : detail);
+      setErrorState((previous) => (previous?.source === "history" ? null : previous));
     } catch (err) {
-      if (current()) setError(err instanceof Error ? err.message : String(err));
+      if (current()) setErrorState({ source: "history", message: err instanceof Error ? err.message : String(err) });
     } finally {
       if (current()) setHistoryLoading(false);
     }
