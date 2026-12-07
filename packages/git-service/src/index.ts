@@ -458,16 +458,22 @@ const pathExists = async (p: string): Promise<boolean> => {
   }
 };
 
-const removeEmptyDirectoryIfPossible = async (dirPath: string): Promise<boolean> => {
+export const removeEmptyDirectoryIfPossible = async (dirPath: string): Promise<boolean> => {
   try {
     await rmdir(dirPath);
     return true;
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
-    // Missing or still in use by another worktree. Permission and lock failures are real cleanup
-    // failures and reach removeWorktree's error list.
-    if (code === "ENOENT" || code === "ENOTEMPTY" || code === "EEXIST") {
+    // Missing, still in use by another worktree, or not a real directory (a symlinked root, which
+    // rmdir never removes).
+    if (code === "ENOENT" || code === "ENOTEMPTY" || code === "EEXIST" || code === "ENOTDIR") {
       return false;
+    }
+    // Without write access to the parent, a root that still holds another worktree reports a
+    // permission error instead of ENOTEMPTY. Only an empty root that cannot be removed is a failure.
+    if (code === "EACCES" || code === "EPERM" || code === "EBUSY") {
+      const entries = await readdir(dirPath).catch(() => null);
+      if (entries && entries.length > 0) return false;
     }
     throw error;
   }
