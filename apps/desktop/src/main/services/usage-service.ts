@@ -27,8 +27,8 @@ import {
 } from "../usage-cost-report";
 import { AppService } from "./app-service";
 
-const MAX_TOKENIZER_PROMPT_CHARS = 250_000;
-const MAX_TOKENIZER_HISTORY_CHARS = 1_000_000;
+export const MAX_TOKENIZER_PROMPT_CHARS = 250_000;
+export const MAX_TOKENIZER_HISTORY_CHARS = 1_000_000;
 let tokenizerPromise: Promise<(text: string) => number> | null = null;
 
 const loadCountTokens = (): Promise<(text: string) => number> => {
@@ -144,13 +144,17 @@ export class UsageService extends AppService<"settings"> {
   }
 
   async countContextTokens(prompt: string, history: string): Promise<{ prompt: number; history: number } | null> {
+    if (prompt.length > MAX_TOKENIZER_PROMPT_CHARS || history.length > MAX_TOKENIZER_HISTORY_CHARS) {
+      return null;
+    }
+    if (!prompt.trim() && !history.trim()) {
+      return { prompt: 0, history: 0 };
+    }
     try {
       const count = await loadCountTokens();
-      const safePrompt = prompt.length > MAX_TOKENIZER_PROMPT_CHARS ? prompt.slice(0, MAX_TOKENIZER_PROMPT_CHARS) : prompt;
-      const safeHistory = history.length > MAX_TOKENIZER_HISTORY_CHARS ? history.slice(0, MAX_TOKENIZER_HISTORY_CHARS) : history;
       return {
-        prompt: safePrompt.trim() ? count(safePrompt) : 0,
-        history: safeHistory.trim() ? count(safeHistory) : 0,
+        prompt: prompt.trim() ? count(prompt) : 0,
+        history: history.trim() ? count(history) : 0,
       };
     } catch {
       return null;
