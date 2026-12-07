@@ -203,13 +203,19 @@ import { useSkillsSettings } from "./components/app/use-skills-settings";
 import {
   applyLiveChatToSnapshot,
   applyLiveRunEventToDetail,
+  beginLiveRunEventCapture,
+  clearLiveRunEventCapture,
+  endLiveRunEventCapture,
   isTerminalChatEvent,
   isTerminalRunEvent,
   readQueuedFollowUpsFromEvent,
+  recordLiveRunEvent,
+  replayLiveRunEventsSince,
   applyLiveRunToSnapshot,
   mergeOrderedRecords,
   mergeRefreshedHistoryPage,
   runEventNeedsDetailRefresh,
+  type RecordedRunEvents,
 } from "./lib/live-state";
 import { replaceEqualDeep } from "./lib/structural-sharing";
 import { useWelcomeFlow } from "./components/app/use-welcome-flow";
@@ -1008,6 +1014,7 @@ export const App = () => {
   // in flight across an event may carry the older summary. Count events per run
   // and keep the latest summary for loads that started before it.
   const forgeRequestEventsRef = useRef<Record<string, RecordedForgeEvents>>({});
+  const liveRunEventsRef = useRef<Record<string, RecordedRunEvents>>({});
   const keepForgeRequestEventsSince = useCallback((runId: string, countAtStart: number, detail: RunDetail): RunDetail =>
     replayForgeEventsSince(detail, forgeRequestEventsRef.current[runId], countAtStart), []);
 
@@ -1031,10 +1038,16 @@ export const App = () => {
       });
 
       const forgeEventCount = forgeRequestEventsRef.current[runId]?.count ?? 0;
+      const liveEventRevision = beginLiveRunEventCapture(liveRunEventsRef.current, runId);
       const isRunStillOpen = () => selectedRunIdRef.current === runId || runIdIsOpenInPanes(openRunPanesRef.current, runId);
       let fast: RunDetail;
       try {
-        fast = keepForgeRequestEventsSince(runId, forgeEventCount, await buildwarden.getRunDetail(runId));
+        fast = replayLiveRunEventsSince(
+          keepForgeRequestEventsSince(runId, forgeEventCount, await buildwarden.getRunDetail(runId)),
+          liveRunEventsRef.current,
+          runId,
+          liveEventRevision,
+        );
       } catch (caught) {
         if (runDetailLoadTokenRef.current[runId] === loadToken && isRunStillOpen()) {
           setRunDetailLoadErrors((current) => ({ ...current, [runId]: formatAppErrorMessage(caught, "Could not load this run.") }));
@@ -1047,6 +1060,8 @@ export const App = () => {
           }
         }
         throw caught;
+      } finally {
+        endLiveRunEventCapture(liveRunEventsRef.current, runId);
       }
       if (runDetailLoadTokenRef.current[runId] !== loadToken || !isRunStillOpen()) {
         return;
@@ -1197,9 +1212,15 @@ export const App = () => {
       }
 
       const forgeEventCount = forgeRequestEventsRef.current[eventRunId]?.count ?? 0;
+      const liveEventRevision = beginLiveRunEventCapture(liveRunEventsRef.current, eventRunId);
       let fast: RunDetail;
       try {
-        fast = keepForgeRequestEventsSince(eventRunId, forgeEventCount, await buildwarden.getRunDetail(eventRunId));
+        fast = replayLiveRunEventsSince(
+          keepForgeRequestEventsSince(eventRunId, forgeEventCount, await buildwarden.getRunDetail(eventRunId)),
+          liveRunEventsRef.current,
+          eventRunId,
+          liveEventRevision,
+        );
       } catch (caught) {
         if (
           summaryGeneration !== undefined
@@ -1212,6 +1233,8 @@ export const App = () => {
           }));
         }
         throw caught;
+      } finally {
+        endLiveRunEventCapture(liveRunEventsRef.current, eventRunId);
       }
       if (runDetailLoadTokenRef.current[eventRunId] !== detailLoadToken) return;
       const stillOpen =
@@ -1323,6 +1346,7 @@ export const App = () => {
       delete diffLoadGenerationRef.current[runId];
       delete runDetailLoadTokenRef.current[runId];
       delete forgeRequestEventsRef.current[runId];
+      delete liveRunEventsRef.current[runId];
       delete runForgeViewRefreshedAtRef.current[runId];
       runSidePanelMemoryRef.current.delete(runId);
       clearDiffRefreshTimer(runId);
@@ -1432,6 +1456,7 @@ export const App = () => {
         diffLoadGenerationRef.current[event.runId] = (diffLoadGenerationRef.current[event.runId] ?? 0) + 1;
         // Invalidate older requests even when a closed run will not be reloaded.
         runDetailLoadTokenRef.current[event.runId] = (runDetailLoadTokenRef.current[event.runId] ?? 0) + 1;
+        clearLiveRunEventCapture(liveRunEventsRef.current, event.runId);
         recentRunDetailsRef.current.delete(event.runId);
         scheduleSnapshotRefresh();
         if (selectedRunIdRef.current === event.runId || runIdIsOpenInPanes(openRunPanesRef.current, event.runId)) {
@@ -1482,6 +1507,7 @@ export const App = () => {
         scheduleSnapshotRefresh();
       }
       if (event.step || event.run || readQueuedFollowUpsFromEvent(event)) {
+        recordLiveRunEvent(liveRunEventsRef.current, event);
         mergeRunDetailForRun(event.runId, (detail) => applyLiveRunEventToDetail(detail, event));
       }
       // Queue events carry the whole queue; the merge above already applied it.

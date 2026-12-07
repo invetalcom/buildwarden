@@ -1,15 +1,21 @@
-import type { AppSnapshot, ChatDetail, ChatEvent, ChatRecord, RunDetail, RunEvent, RunRecord } from "@buildwarden/shared";
+import type { AppSnapshot, ChatDetail, ChatEvent, ChatRecord, RunDetail, RunEvent, RunRecord, RunStepRecord } from "@buildwarden/shared";
 import { describe, expect, it } from "vitest";
 import {
   applyLiveChatEventToDetail,
   applyLiveChatToSnapshot,
   applyLiveRunEventToDetail,
   applyLiveRunToSnapshot,
+  beginLiveRunEventCapture,
   chatEventNeedsDetailRefresh,
+  clearLiveRunEventCapture,
+  endLiveRunEventCapture,
   isTerminalChatEvent,
   mergeOrderedRecords,
   mergeRefreshedHistoryPage,
+  recordLiveRunEvent,
+  replayLiveRunEventsSince,
   runEventNeedsDetailRefresh,
+  type RecordedRunEvents,
 } from "./live-state";
 
 const run = {
@@ -91,6 +97,44 @@ describe("live remote state", () => {
       { steps: [step("n3"), step("n4")], historyPage: freshPage },
     );
     expect(rewritten).toEqual({ steps: [step("n3"), step("n4")], historyPage: freshPage });
+  });
+
+  it("replays live run events received while getRunDetail is in flight without keeping stale buffers", () => {
+    const store: Record<string, RecordedRunEvents> = {};
+    const step1: RunStepRecord = {
+      id: "step-1", runId: run.id, eventType: "output", title: "Agent output", content: "first",
+      metadataJson: "{}", createdAt: "2026-08-28T10:00:01.000Z",
+    };
+    const step2: RunStepRecord = {
+      id: "step-2", runId: run.id, eventType: "output", title: "Agent output", content: "second",
+      metadataJson: "{}", createdAt: "2026-08-28T10:00:02.000Z",
+    };
+    const completePage = { beforeCursor: null, hasMore: false, snapshotRevision: "complete" };
+
+    // Events arriving when no load is active are not buffered.
+    recordLiveRunEvent(store, {
+      runId: run.id, type: "output", title: "Agent output", content: "ignored",
+      createdAt: step1.createdAt, step: step1,
+    });
+    expect(store[run.id]).toBeUndefined();
+
+    const startRevision = beginLiveRunEventCapture(store, run.id);
+    // A new step arrives while getRunDetail is in flight.
+    recordLiveRunEvent(store, {
+      runId: run.id, type: "output", title: "Agent output", content: step2.content,
+      createdAt: step2.createdAt, step: step2,
+    });
+    // The older getRunDetail response returns complete history without step2.
+    const olderResponse = { run, steps: [step1], notes: [], diff: "", historyPage: completePage } as RunDetail;
+    const replayed = replayLiveRunEventsSince(olderResponse, store, run.id, startRevision);
+    const merged = mergeRefreshedHistoryPage({ steps: [step1, step2], historyPage: completePage }, replayed);
+    expect(merged.steps.map((entry) => entry.id)).toEqual(["step-1", "step-2"]);
+
+    // Clearing (e.g. on rewind) drops buffered events, and ending all captures empties the buffer.
+    clearLiveRunEventCapture(store, run.id);
+    expect(store[run.id]?.events).toEqual([]);
+    endLiveRunEventCapture(store, run.id);
+    expect(store[run.id]?.activeLoads).toBe(0);
   });
 
   it("patches every derived run list from one authoritative row", () => {

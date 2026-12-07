@@ -72,6 +72,60 @@ export const mergeRefreshedHistoryPage = <RecordType extends { id: string }>(
   };
 };
 
+export interface RecordedRunEvents {
+  revision: number;
+  activeLoads: number;
+  events: Array<{ revision: number; event: RunEvent }>;
+}
+
+/** Starts capturing live run events while a `getRunDetail` request is in flight. */
+export const beginLiveRunEventCapture = (store: Record<string, RecordedRunEvents>, runId: string): number => {
+  const entry = store[runId] ?? { revision: 0, activeLoads: 0, events: [] };
+  entry.activeLoads += 1;
+  store[runId] = entry;
+  return entry.revision;
+};
+
+/** Buffers a live run event only while at least one detail load is in flight for that run. */
+export const recordLiveRunEvent = (store: Record<string, RecordedRunEvents>, event: RunEvent): void => {
+  const entry = store[event.runId];
+  if (!entry || entry.activeLoads <= 0) return;
+  entry.revision += 1;
+  entry.events.push({ revision: entry.revision, event });
+};
+
+/** Replays live run events observed after a detail request started onto its response. */
+export const replayLiveRunEventsSince = (
+  detail: RunDetail,
+  store: Record<string, RecordedRunEvents>,
+  runId: string,
+  revisionAtStart: number,
+): RunDetail => {
+  const entry = store[runId];
+  if (!entry || entry.events.length === 0) return detail;
+  return entry.events
+    .filter(({ revision }) => revision > revisionAtStart)
+    .reduce((current, { event }) => applyLiveRunEventToDetail(current, event), detail);
+};
+
+/** Releases one in-flight detail capture and drops buffered events once no loads remain. */
+export const endLiveRunEventCapture = (store: Record<string, RecordedRunEvents>, runId: string): void => {
+  const entry = store[runId];
+  if (!entry) return;
+  entry.activeLoads = Math.max(0, entry.activeLoads - 1);
+  if (entry.activeLoads === 0) {
+    entry.events = [];
+  }
+};
+
+/** Clears buffered events (for example after a rewind) without disturbing active load counts. */
+export const clearLiveRunEventCapture = (store: Record<string, RecordedRunEvents>, runId: string): void => {
+  const entry = store[runId];
+  if (!entry) return;
+  entry.revision += 1;
+  entry.events = [];
+};
+
 const activeOrchestrationStatuses = new Set(["active", "waiting", "paused", "attention"]);
 
 const isActiveRun = (run: RunListItem): boolean =>
