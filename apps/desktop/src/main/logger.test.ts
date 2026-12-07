@@ -1,5 +1,5 @@
 import { EventEmitter } from "node:events";
-import { appendFileSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { appendFileSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -129,6 +129,56 @@ describe("logger console output", () => {
         "Application logger initialized.",
         "in-flight-line",
       ]);
+    } finally {
+      vi.doUnmock("node:fs/promises");
+    }
+  });
+
+  it("defers log rotation while an async append is in flight and keeps post-rotation size accounting exact", async () => {
+    const pendingWrites: Array<() => void> = [];
+    const appendFileMock = vi.fn((filePath: string, payload: string) => new Promise<void>((resolve) => {
+      pendingWrites.push(() => {
+        appendFileSync(filePath, payload, "utf8");
+        resolve();
+      });
+    }));
+    vi.doMock("node:fs/promises", () => ({ appendFile: appendFileMock }));
+    try {
+      const mainLogPath = join(logDir, "main.log");
+      // Position main.log just below the 20 MiB rotation threshold without allocating 20 MiB in memory.
+      writeFileSync(mainLogPath, "");
+      truncateSync(mainLogPath, 20 * 1024 * 1024 - 16);
+
+      const logger = await import("./logger");
+      logger.watchConsoleStreams([new EventEmitter()]);
+      vi.spyOn(console, "info").mockImplementation(() => undefined);
+      vi.spyOn(console, "error").mockImplementation(() => undefined);
+      logger.initializeAppLogger(logDir);
+      logger.logInfo("in-flight-near-threshold");
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(appendFileMock).toHaveBeenCalledTimes(1);
+
+      // Synchronous errors push main.log past the 20 MiB threshold while the async append is still open.
+      logger.logError("crosses-threshold");
+      logger.logError("while-in-flight");
+      const rotatedWhileOpen = readdirSync(logDir).filter((name) => /^main-\d{8}-\d{6}-\d{3}\.log$/.test(name));
+      expect(rotatedWhileOpen).toHaveLength(0);
+
+      // Once the in-flight append completes, rotation runs cleanly with all pre-rotation lines in the rotated file.
+      const flushPromise = logger.flushAppLogger();
+      pendingWrites.shift()!();
+      await flushPromise;
+
+      const rotatedAfterCompletion = readdirSync(logDir).filter((name) => /^main-\d{8}-\d{6}-\d{3}\.log$/.test(name));
+      expect(rotatedAfterCompletion).toHaveLength(1);
+
+      // Writing after rotation starts a fresh main.log whose size reflects only the post-rotation entry.
+      logger.logError("after-rotation");
+      const freshContent = readFileSync(mainLogPath, "utf8");
+      const freshLines = freshContent.trim().split("\n").map((line) => (JSON.parse(line) as { message: string }).message);
+      expect(freshLines).toEqual(["after-rotation"]);
+      expect(statSync(mainLogPath).size).toBe(Buffer.byteLength(freshContent, "utf8"));
+      expect(readdirSync(logDir).filter((name) => /^main-\d{8}-\d{6}-\d{3}\.log$/.test(name))).toHaveLength(1);
     } finally {
       vi.doUnmock("node:fs/promises");
     }

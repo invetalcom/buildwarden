@@ -12,6 +12,7 @@ const MAX_ROTATED_LOG_FILES = 10;
 let currentLogDirPath: string | null = null;
 let currentLogFilePath: string | null = null;
 let currentLogFileBytes = 0;
+let logFileGeneration = 0;
 let pendingLogChunks: string[] = [];
 let inFlightLogWrite: Promise<void> | null = null;
 let logDrainScheduled = false;
@@ -69,7 +70,7 @@ const buildRotationTimestamp = (date: Date) => {
 };
 
 const rotateLogFileIfNeeded = () => {
-  if (!currentLogDirPath || !currentLogFilePath || currentLogFileBytes < MAX_LOG_FILE_BYTES) {
+  if (!currentLogDirPath || !currentLogFilePath || inFlightLogWrite || currentLogFileBytes < MAX_LOG_FILE_BYTES) {
     return;
   }
 
@@ -79,11 +80,13 @@ const rotateLogFileIfNeeded = () => {
   } catch (error) {
     if (errorCode(error) === "ENOENT") {
       currentLogFileBytes = 0;
+      logFileGeneration += 1;
       return;
     }
     throw error;
   }
   currentLogFileBytes = 0;
+  logFileGeneration += 1;
 
   const rotatedFiles = readdirSync(currentLogDirPath)
     .filter((name) => /^main-\d{8}-\d{6}-\d{3}\.log$/.test(name))
@@ -177,12 +180,21 @@ const drainPendingLogChunks = (): void => {
     return;
   }
   const targetPath = currentLogFilePath;
+  const writeGeneration = logFileGeneration;
   const payload = pendingLogChunks.join("");
   pendingLogChunks = [];
   const writePromise = appendFile(targetPath, payload, "utf8")
     .then(() => {
       if (currentLogFilePath === targetPath) {
-        currentLogFileBytes += Buffer.byteLength(payload, "utf8");
+        if (logFileGeneration === writeGeneration) {
+          currentLogFileBytes += Buffer.byteLength(payload, "utf8");
+        } else {
+          try {
+            currentLogFileBytes = statSync(currentLogFilePath).size;
+          } catch {
+            currentLogFileBytes = 0;
+          }
+        }
       }
     })
     .catch((error) => {
@@ -192,7 +204,15 @@ const drainPendingLogChunks = (): void => {
       if (inFlightLogWrite === writePromise) {
         inFlightLogWrite = null;
       }
-      if (pendingLogChunks.length > 0) drainPendingLogChunks();
+      if (pendingLogChunks.length > 0) {
+        drainPendingLogChunks();
+      } else if (currentLogFilePath && currentLogFileBytes >= MAX_LOG_FILE_BYTES) {
+        try {
+          rotateLogFileIfNeeded();
+        } catch (error) {
+          writeToConsole("error", "Failed to rotate log file", { error: normalizeError(error) });
+        }
+      }
     });
   inFlightLogWrite = writePromise;
 };
@@ -235,6 +255,7 @@ export const initializeAppLogger = (logDirPath: string) => {
   mkdirSync(logDirPath, { recursive: true });
   currentLogDirPath = logDirPath;
   currentLogFilePath = join(logDirPath, "main.log");
+  logFileGeneration += 1;
   try {
     currentLogFileBytes = statSync(currentLogFilePath).size;
   } catch {
