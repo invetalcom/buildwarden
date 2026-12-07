@@ -22,8 +22,9 @@ export const useChatDetail = (client: BuildWardenClient, chatId: string | null):
   const detailRef = useLatestRef<ChatDetail | null>(detail);
   const [loading, setLoading] = useState(Boolean(chatId));
   const [historyLoading, setHistoryLoading] = useState(false);
-  const [errorState, setErrorState] = useState<{ source: "detail" | "history"; message: string } | null>(null);
-  const error = errorState?.message ?? null;
+  const [detailError, setDetailError] = useState<string | null>(null);
+  const [historyError, setHistoryError] = useState<string | null>(null);
+  const error = detailError ?? historyError;
   const timerRef = useRef<number | null>(null);
   const activeLoadRequestRef = useRef<number | null>(null);
   const liveEventRevisionRef = useRef(0);
@@ -43,7 +44,8 @@ export const useChatDetail = (client: BuildWardenClient, chatId: string | null):
       recentLiveEventsRef.current = [];
       activeLoadRequestRef.current = null;
       setDetail(null);
-      setErrorState(null);
+      setDetailError(null);
+      setHistoryError(null);
       setLoading(false);
       return;
     }
@@ -61,10 +63,11 @@ export const useChatDetail = (client: BuildWardenClient, chatId: string | null):
         const mergedHistory = mergeRefreshedHistoryPage(current, merged);
         return { ...merged, steps: mergedHistory.steps, historyPage: mergedHistory.historyPage };
       });
-      setErrorState(null);
+      setDetailError(null);
+      setHistoryError(null);
     } catch (caught) {
       if (requestRef.current !== requestId) return;
-      setErrorState({ source: "detail", message: errorMessage(caught, "Could not load this chat.") });
+      setDetailError(errorMessage(caught, "Could not load this chat."));
     } finally {
       if (activeLoadRequestRef.current === requestId) activeLoadRequestRef.current = null;
       if (requestRef.current === requestId) setLoading(false);
@@ -101,9 +104,9 @@ export const useChatDetail = (client: BuildWardenClient, chatId: string | null):
       setDetail((detail) => detail?.chat.id === chatId && detail.historyPage?.beforeCursor === request.beforeCursor
         ? { ...detail, steps: mergeOrderedRecords(result.steps, detail.steps), historyPage: result.page }
         : detail);
-      setErrorState((previous) => (previous?.source === "history" ? null : previous));
+      setHistoryError(null);
     } catch (caught) {
-      if (current()) setErrorState({ source: "history", message: errorMessage(caught, "Could not load earlier turns.") });
+      if (current()) setHistoryError(errorMessage(caught, "Could not load earlier turns."));
     } finally {
       if (current()) setHistoryLoading(false);
     }

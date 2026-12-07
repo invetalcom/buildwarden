@@ -243,6 +243,7 @@ describe("useRunDetail", () => {
         historyCall += 1;
         if (historyCall === 1) throw new Error("earlier history failed");
         if (historyCall === 2) return { stale: false, steps: [{ ...step("step-mid", "mid"), createdAt: "2026-10-18T10:00:02.000Z" }], page: page2 };
+        if (historyCall === 3) throw new Error("second history failed");
         return { stale: false, steps: [{ ...step("step-old", "old"), createdAt: "2026-10-18T10:00:01.000Z" }], page: { ...page2, hasMore: false } };
       }),
       refreshRunForgeRequest: vi.fn(() => new Promise<void>(() => undefined)),
@@ -267,9 +268,12 @@ describe("useRunDetail", () => {
     await act(async () => { await store.loadEarlierHistory(); });
     expect(container.textContent).toBe("step-mid,step-new|");
 
-    // A full detail reload failure is NOT cleared by a succeeding earlier-history request.
+    // A full detail reload failure is NOT replaced by a history failure nor cleared when a history retry succeeds.
     failDetail = true;
     await act(async () => { await store.reload(); });
+    expect(container.textContent).toBe("step-mid,step-new|detail refresh failed");
+
+    await act(async () => { await store.loadEarlierHistory(); });
     expect(container.textContent).toBe("step-mid,step-new|detail refresh failed");
 
     await act(async () => { await store.loadEarlierHistory(); });
