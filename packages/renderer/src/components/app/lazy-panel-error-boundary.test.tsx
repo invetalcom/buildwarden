@@ -86,4 +86,34 @@ describe("LazyPanelErrorBoundary", () => {
       consoleError.mockRestore();
     }
   });
+
+  it("lets the user close an overlay whose own close control failed to load", async () => {
+    (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const Palette = lazy(() => Promise.reject(new Error("Failed to fetch dynamically imported module")));
+    const Host = () => {
+      const [open, setOpen] = useState(true);
+      return open ? (
+        <LazyPanelErrorBoundary floating label="command palette" onDismiss={() => setOpen(false)}>
+          <Suspense fallback={null}><Palette /></Suspense>
+        </LazyPanelErrorBoundary>
+      ) : <span>Closed</span>;
+    };
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    try {
+      await act(async () => root.render(<Host />));
+      await vi.waitFor(() => expect(container.querySelector('[role="alert"]')).not.toBeNull());
+      expect(container.textContent).toContain("Reload BuildWarden");
+      const close = [...container.querySelectorAll("button")].find((button) => button.textContent === "Close");
+      await act(async () => close!.click());
+      expect(container.querySelector('[role="alert"]')).toBeNull();
+      expect(container.textContent).toBe("Closed");
+    } finally {
+      await act(async () => root.unmount());
+      container.remove();
+      consoleError.mockRestore();
+    }
+  });
 });

@@ -5993,6 +5993,8 @@ export interface DesktopApi {
   getVisualReplyFrame(runId: string, stepId: string): Promise<VisualReplyFrame>;
   /** Full text of a run or chat step received as a preview (`contentOmittedChars`); null when it no longer exists. */
   getStepContent(kind: "run" | "chat", stepId: string): Promise<string | null>;
+  /** Exact BPE token counts for the context window badge popover, backed by the host's single tokenizer. */
+  countContextTokens(prompt: string, history: string): Promise<{ prompt: number; history: number } | null>;
   /** AI help for one issue: thread summary, triage suggestions, or a comment draft. Never posts anything. */
   assistProjectForgeIssue(projectId: string, input: AssistProjectForgeIssueInput): Promise<ProjectForgeIssueAssistResult>;
   followUpRun(runId: string, prompt: string, options?: RunFollowUpOptions): Promise<RunRecord>;
@@ -6544,6 +6546,7 @@ export type RemoteOperationMap = {
   getAttachmentBlob: DesktopApi["getAttachmentBlob"];
   getVisualReplyFrame: DesktopApi["getVisualReplyFrame"];
   getStepContent: DesktopApi["getStepContent"];
+  countContextTokens: DesktopApi["countContextTokens"];
   getRunForgeRequestDetails: DesktopApi["getRunForgeRequestDetails"];
   refreshRunForgeRequest: DesktopApi["refreshRunForgeRequest"];
   getRunForgeRequestDiff: DesktopApi["getRunForgeRequestDiff"];
@@ -6929,6 +6932,7 @@ export const IPC_CHANNELS = {
   getAttachmentBlob: "buildwarden:get-attachment-blob",
   getVisualReplyFrame: "buildwarden:get-visual-reply-frame",
   getStepContent: "buildwarden:get-step-content",
+  countContextTokens: "buildwarden:count-context-tokens",
   createProjectForgeIssue: "buildwarden:create-project-forge-issue",
   updateProjectForgeIssue: "buildwarden:update-project-forge-issue",
   commentProjectForgeIssue: "buildwarden:comment-project-forge-issue",

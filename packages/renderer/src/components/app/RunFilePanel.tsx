@@ -6,7 +6,7 @@ import { useBuildWardenClient } from "../../lib/buildwarden-client";
 import { Button } from "../ui/button";
 import { TabList, TabPanel } from "../ui/tabs";
 import { RunDiffLoadError } from "./RunDiffLoadError";
-import { diffFileMatchesPath, parseGitDiffFiles } from "./git-diff-utils";
+import { diffTextHasFilePath } from "./git-diff-detect";
 import { writeClipboardText } from "../../lib/clipboard";
 
 const CodeMirrorFileViewer = lazy(async () => {
@@ -42,7 +42,7 @@ export const filePathMatches = (left: string, right: string) => {
 // eslint-disable-next-line react-refresh/only-export-components
 export const loadedDiffHasFile = (diffText: string, targetPath: string): boolean => {
   try {
-    return parseGitDiffFiles(diffText).some((file) => diffFileMatchesPath(file, targetPath));
+    return diffTextHasFilePath(diffText, targetPath);
   } catch {
     return false;
   }

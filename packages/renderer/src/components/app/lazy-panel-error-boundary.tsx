@@ -13,6 +13,8 @@ export interface LazyPanelErrorBoundaryProps {
   fallback?: ReactNode;
   floating?: boolean;
   label: string;
+  /** Offers a Close action next to Reload, for an overlay whose own close control did not load. */
+  onDismiss?: () => void;
   /** Clears a caught error when the caller navigates without remounting healthy subtrees. */
   resetKey?: string;
 }
@@ -41,10 +43,17 @@ export class LazyPanelErrorBoundary extends Component<LazyPanelErrorBoundaryProp
           : "flex h-full min-h-24 flex-col items-center justify-center gap-2 px-4 text-center text-xs text-[var(--ec-muted)]"}
       >
         <span>The {this.props.label} could not be loaded.</span>
-        <Button type="button" variant="outline" size="sm" className="h-7 gap-1.5" onClick={() => window.location.reload()}>
-          <RotateCcw className="h-3.5 w-3.5" aria-hidden />
-          Reload BuildWarden
-        </Button>
+        <div className="flex items-center gap-1.5">
+          {this.props.onDismiss ? (
+            <Button type="button" variant="ghost" size="sm" className="h-7" onClick={this.props.onDismiss}>
+              Close
+            </Button>
+          ) : null}
+          <Button type="button" variant="outline" size="sm" className="h-7 gap-1.5" onClick={() => window.location.reload()}>
+            <RotateCcw className="h-3.5 w-3.5" aria-hidden />
+            Reload BuildWarden
+          </Button>
+        </div>
       </div>
     );
   }

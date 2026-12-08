@@ -93,13 +93,38 @@ const handleRunDetailShortcut = (keyStr: string, deps: AppShortcutHandlerDeps): 
   return false;
 };
 
+const isElementTarget = (target: EventTarget | null): target is Element =>
+  typeof Element !== "undefined" && target instanceof Element;
+
+const isTerminalTarget = (target: EventTarget | null): boolean =>
+  isElementTarget(target) && Boolean(target.closest(".xterm"));
+
+const isEditableTarget = (target: EventTarget | null): boolean => {
+  if (!isElementTarget(target)) return false;
+  const tag = target.tagName;
+  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
+  if ((target as HTMLElement).isContentEditable) return true;
+  return Boolean(target.closest('[contenteditable="true"], [contenteditable=""]'));
+};
+
+const hasOpenModalDialog = (): boolean =>
+  typeof document !== "undefined" && Boolean(document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]'));
+
+const hasOpenPopoverMenu = (): boolean =>
+  typeof document !== "undefined" && Boolean(document.querySelector('[role="menu"], [role="listbox"]'));
+
 /**
- * Global keydown handler for app-level shortcuts. Ordering matters: the
- * command palette shortcut always wins, open overlays swallow everything
- * else, and run-scoped shortcuts only apply while a run is selected.
+ * Global keydown handler for app-level shortcuts. Ordering matters: handled
+ * events, embedded terminals, and open modal dialogs are left alone; the
+ * command palette shortcut otherwise wins; editable controls keep their keys
+ * and popovers keep Escape; run-scoped shortcuts only apply while a run is selected.
  */
 export const createAppKeyboardShortcutHandler = (deps: AppShortcutHandlerDeps) => (e: KeyboardEvent): void => {
-  if (deps.welcomeOpen) {
+  if (deps.welcomeOpen || e.defaultPrevented) {
+    return;
+  }
+
+  if (isTerminalTarget(e.target) || hasOpenModalDialog()) {
     return;
   }
 
@@ -111,7 +136,11 @@ export const createAppKeyboardShortcutHandler = (deps: AppShortcutHandlerDeps) =
     return;
   }
 
-  if (deps.commandPaletteOpen) {
+  if (deps.commandPaletteOpen || isEditableTarget(e.target)) {
+    return;
+  }
+
+  if (keyStr === "escape" && hasOpenPopoverMenu()) {
     return;
   }
 

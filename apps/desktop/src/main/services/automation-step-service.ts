@@ -3,6 +3,7 @@ import {
   AUTOMATION_STEP_LABELS,
   automationCheckInstruction,
   automationStepValueLabel,
+  COUNCIL_ACTIVE_STATUSES,
   isCouncilRoundActive,
   parseAutomationCheckAnswer,
   type AutomationStepDefinition,
@@ -163,8 +164,8 @@ export class AutomationStepService extends AppService<
   /** A run that is busy, or whose council review is still working, must not be touched yet. */
   private isRunBusy(run: RunRecord): boolean {
     if (ACTIVE_RUN_STATUSES.has(run.status)) return true;
-    const latest = this.db.listCouncilRounds(run.id).at(-1);
-    return Boolean(latest && isCouncilRoundActive(latest));
+    // The status column, so a round whose stored JSON is damaged still holds the run.
+    return this.db.hasCouncilRoundWithStatuses(run.id, COUNCIL_ACTIVE_STATUSES);
   }
 
   private effortOptions(automation: ProjectAutomationRecord): Pick<RunFollowUpOptions, "reasoningEffort" | "anthropicEffort" | "executionOptions"> {

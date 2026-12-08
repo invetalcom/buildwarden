@@ -58,7 +58,7 @@ export const REMOTE_READ_METHODS = new Set<RemoteApiMethod>([
   "getOrchestrationTaskDetail", "getOrchestrationAdoptionPreview", "getRunDeletionImpact", "getModelDeletionImpact",
   "getRunWorktreeDiff", "getRunWorktreeDiffSummary", "getRunWorkspaceFile", "getProjectLoopUiReviewImage",
   "getProjectLoopDetail", "getProjectLoopAvailability", "getProjectTask", "getProjectAutomation", "getRunChat",
-  "getChatDetail", "getEarlierChatHistory", "getAttachmentBlob", "getVisualReplyFrame", "getStepContent", "listChatsWithSteps", "getBookmarksWithSteps", "getChatBookmarksWithSteps", "getRunPublishOptions",
+  "getChatDetail", "getEarlierChatHistory", "getAttachmentBlob", "getVisualReplyFrame", "getStepContent", "countContextTokens", "listChatsWithSteps", "getBookmarksWithSteps", "getChatBookmarksWithSteps", "getRunPublishOptions",
   "listChats", "searchChats", "listBookmarkEntries", "getBookmarkWithSteps", "searchBookmarks",
   "getProjectBranchOverview", "getProjectBranchDeleteImpact", "getProjectForgeAuthStatus",
   "getProjectForgePrMonitorSettings", "listProjectForgeRequests", "getProjectForgeRequestDetails",

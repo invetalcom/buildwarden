@@ -302,6 +302,123 @@ const TimelineItemView = ({ item, context }: Readonly<{ item: TimelineRenderItem
   return <div key={item.key} ref={endRef} className={endClassName} aria-hidden="true" />;
 };
 
+const areStableRenderContextFieldsEqual = (prev: TimelineRenderContext, next: TimelineRenderContext): boolean =>
+  prev.run.id === next.run.id
+  && prev.run.status === next.run.status
+  && prev.run.mode === next.run.mode
+  && prev.run.orchestrationStatus === next.run.orchestrationStatus
+  && prev.runDurationLabel === next.runDurationLabel
+  && prev.rowTime === next.rowTime
+  && prev.readOnly === next.readOnly
+  && prev.restorablePromptStepId === next.restorablePromptStepId
+  && prev.onUndoRunToLastPrompt === next.onUndoRunToLastPrompt
+  && prev.copyStepContent === next.copyStepContent
+  && prev.busy === next.busy
+  && prev.isRunActive === next.isRunActive
+  && prev.compactContent === next.compactContent
+  && prev.onOpenWorkspaceFile === next.onOpenWorkspaceFile
+  && prev.onPreparePlanContinuation === next.onPreparePlanContinuation
+  && prev.onCiteResponse === next.onCiteResponse
+  && prev.onForkFromStep === next.onForkFromStep
+  && prev.onSubmitUserInputAnswers === next.onSubmitUserInputAnswers
+  && prev.toggleReasoningStep === next.toggleReasoningStep
+  && prev.density === next.density
+  && prev.onCancelRunShell === next.onCancelRunShell
+  && prev.onSubmitPlanFeedback === next.onSubmitPlanFeedback
+  && prev.toolCallCollapseThreshold === next.toolCallCollapseThreshold
+  && prev.onToggleToolBatch === next.onToggleToolBatch
+  && prev.endRef === next.endRef
+  && prev.endClassName === next.endClassName;
+
+const areSubagentInfoEqual = (
+  prev: Extract<ActivityEntry, { kind: "subagent" }>["info"],
+  next: Extract<ActivityEntry, { kind: "subagent" }>["info"],
+): boolean =>
+  prev === next
+  || (prev.id === next.id
+    && prev.status === next.status
+    && prev.name === next.name
+    && prev.description === next.description
+    && prev.prompt === next.prompt
+    && prev.summary === next.summary
+    && prev.activity === next.activity
+    && prev.lastToolName === next.lastToolName
+    && prev.model === next.model
+    && prev.isBackground === next.isBackground
+    && prev.startedAtMs === next.startedAtMs
+    && prev.endedAtMs === next.endedAtMs
+    && prev.usage?.durationMs === next.usage?.durationMs
+    && prev.usage?.totalTokens === next.usage?.totalTokens
+    && prev.usage?.toolUses === next.usage?.toolUses);
+
+const areActivityEntriesEqualForRender = (
+  prev: ActivityEntry,
+  next: ActivityEntry,
+  prevContext: TimelineRenderContext,
+  nextContext: TimelineRenderContext,
+): boolean => {
+  if (prev.kind !== next.kind) return false;
+  if (prev.kind === "single" && next.kind === "single") {
+    return prev.step === next.step
+      && prevContext.finalAnswerEntries.has(prev) === nextContext.finalAnswerEntries.has(next)
+      && (prevContext.activeCopiedStepId === prev.step.id) === (nextContext.activeCopiedStepId === next.step.id)
+      && Boolean(prevContext.activeReasoningStepIds[prev.step.id]) === Boolean(nextContext.activeReasoningStepIds[next.step.id]);
+  }
+  if (prev.kind === "single-group" && next.kind === "single-group") {
+    if (prev.groupKey !== next.groupKey || prev.items.length !== next.items.length) return false;
+    if (prevContext.finalAnswerEntries.has(prev) !== nextContext.finalAnswerEntries.has(next)) return false;
+    const prevCopyId = `sg-${prev.items[0]!.step.id}-${prev.groupKey}-${prev.items.length}`;
+    const nextCopyId = `sg-${next.items[0]!.step.id}-${next.groupKey}-${next.items.length}`;
+    if ((prevContext.activeCopiedStepId === prevCopyId) !== (nextContext.activeCopiedStepId === nextCopyId)) return false;
+    return prev.items.every((item, index) => {
+      const nextItem = next.items[index]!;
+      return item.step === nextItem.step
+        && (prevContext.activeCopiedStepId === item.step.id) === (nextContext.activeCopiedStepId === nextItem.step.id)
+        && Boolean(prevContext.activeReasoningStepIds[item.step.id]) === Boolean(nextContext.activeReasoningStepIds[nextItem.step.id]);
+    });
+  }
+  if (prev.kind === "tool-batch" && next.kind === "tool-batch") {
+    if (prev.items.length !== next.items.length) return false;
+    const prevBatchId = getToolBatchStableId(prev);
+    const nextBatchId = getToolBatchStableId(next);
+    if (prevBatchId !== nextBatchId) return false;
+    if (Boolean(prevContext.expandedToolBatchIds[prevBatchId]) !== Boolean(nextContext.expandedToolBatchIds[nextBatchId])) return false;
+    return prev.items.every((item, index) => {
+      const nextItem = next.items[index]!;
+      return item.callStep === nextItem.callStep && item.resultStep === nextItem.resultStep;
+    });
+  }
+  if (prev.kind === "diff-batch" && next.kind === "diff-batch") {
+    if (prev.items.length !== next.items.length) return false;
+    return prev.items.every((item, index) => item.step === next.items[index]!.step);
+  }
+  if (prev.kind === "subagent" && next.kind === "subagent") {
+    const prevNonce = prevContext.activeSubagentFocus?.subagentId === prev.info.id ? prevContext.activeSubagentFocus.nonce : 0;
+    const nextNonce = nextContext.activeSubagentFocus?.subagentId === next.info.id ? nextContext.activeSubagentFocus.nonce : 0;
+    return prev.step === next.step
+      && areSubagentInfoEqual(prev.info, next.info)
+      && prev.entries.length === next.entries.length
+      && prevNonce === nextNonce
+      && prev.entries.every((child, index) => areActivityEntriesEqualForRender(child, next.entries[index]!, prevContext, nextContext));
+  }
+  return false;
+};
+
+const areTimelineRowPropsEqual = (
+  prev: Readonly<{ item: TimelineRenderItem; context: TimelineRenderContext }>,
+  next: Readonly<{ item: TimelineRenderItem; context: TimelineRenderContext }>,
+): boolean => {
+  if (prev.item.kind !== next.item.kind || prev.item.key !== next.item.key) return false;
+  if (!areStableRenderContextFieldsEqual(prev.context, next.context)) return false;
+  if (prev.item.kind === "entry" && next.item.kind === "entry") {
+    return areActivityEntriesEqualForRender(prev.item.entry, next.item.entry, prev.context, next.context);
+  }
+  if (prev.item.kind === "plan-decision" && next.item.kind === "plan-decision") {
+    return prev.item.planText === next.item.planText;
+  }
+  return true;
+};
+
 const TimelineItemRow = memo(function TimelineItemRow({
   item,
   context,
@@ -310,7 +427,7 @@ const TimelineItemRow = memo(function TimelineItemRow({
   context: TimelineRenderContext;
 }>) {
   return <TimelineItemView item={item} context={context} />;
-});
+}, areTimelineRowPropsEqual);
 
 type TimelineScrollOptions = {
   timelineItems: TimelineRenderItem[];

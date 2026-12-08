@@ -29,13 +29,7 @@ export type {
   TimelineRenderItem,
 } from "./run-activity-types";
 
-const safeParseMetadata = (value: string) => {
-  try {
-    return JSON.parse(value) as Record<string, unknown>;
-  } catch {
-    return {};
-  }
-};
+import { parseStepMetadataJson as safeParseMetadata } from "../../lib/parse-step-metadata";
 
 const isUserInputQuestion = (value: unknown): value is RunUserInputQuestion => {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {

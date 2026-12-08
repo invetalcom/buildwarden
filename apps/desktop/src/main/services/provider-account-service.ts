@@ -184,9 +184,9 @@ export class ProviderAccountService extends AppService<
   async addProviderAccount(input: ProviderAccountInput): Promise<ProviderAccountRecord> {
     (await this.services.providerRuntime.getProviderAdapter(input.providerType)).validateConfiguration(input);
     if (input.providerType === "codex-cli") {
-      (await loadCodexProvider()).assertCodexCliAvailable(input.config);
+      await (await loadCodexProvider()).assertCodexCliAvailable(input.config);
     } else if (input.providerType === "claude-code") {
-      (await loadClaudeProvider()).assertClaudeCodeAvailable(input.config);
+      await (await loadClaudeProvider()).assertClaudeCodeAvailable(input.config);
     } else if (input.providerType === "cursor-agent") {
       await (await loadCursorProvider()).assertCursorAgentAvailable(input.config);
     }

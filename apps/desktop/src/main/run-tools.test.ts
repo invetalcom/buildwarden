@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { afterEach, describe, expect, it } from "vitest";
 import { buildInitialRepoContext } from "./initial-repo-context";
-import { authorizeShellCommand, createRunToolContext, findDisallowedShellOperator } from "./run-tools";
+import { authorizeShellCommand, createRunToolContext, findDisallowedShellOperator, hasDisallowedRgPreFlag } from "./run-tools";
 import { GitService } from "@buildwarden/git-service";
 import { compileShellAllowlistRegExes } from "./shell-allowlist";
 
@@ -810,6 +810,11 @@ describe("run tool context", () => {
     expect(findDisallowedShellOperator("cat foo\\; calc", "win32")).not.toBeNull();
     // PowerShell backtick escape inside double quotes is also blocked.
     expect(findDisallowedShellOperator('cat "`" ; calc"', "win32")).not.toBeNull();
+    // PowerShell treats Unicode curly quotes interchangeably with ASCII quotes.
+    expect(findDisallowedShellOperator('ls "a\u201d; calc \u201cb"', "win32")).not.toBeNull();
+    expect(findDisallowedShellOperator("ls 'a\u2019; calc \u2018b'", "win32")).not.toBeNull();
+    expect(findDisallowedShellOperator("ls \u201cfoo\u201d; calc", "win32")).not.toBeNull();
+    expect(findDisallowedShellOperator('rg "don\u2019t" src', "win32")).toBeNull();
     // On POSIX, escaped double-quote leaving a dangling quote is also rejected.
     expect(findDisallowedShellOperator('cat "foo\\" ; id', "linux")).not.toBeNull();
     // PowerShell grouping expressions, array subexpressions, and script blocks are blocked on win32.
@@ -862,6 +867,15 @@ describe("run tool context", () => {
       ).rejects.toThrow("Command was denied by the user");
       expect(asked, command).toBe(true);
     }
+
+    // PowerShell curly quotes must be tokenized like ASCII quotes on win32 so --pre cannot be smuggled.
+    expect(hasDisallowedRgPreFlag("rg \u201c--pre=calc\u201d \u201ca|b\u201d src", "win32")).toBe(true);
+    expect(hasDisallowedRgPreFlag("rg \u2018--pre\u2019 calc src", "win32")).toBe(true);
+    expect(hasDisallowedRgPreFlag("rg --p\u2018r\u2019e=calc src", "win32")).toBe(true);
+    expect(hasDisallowedRgPreFlag("rg \u201c$PRE\u201d src", "win32")).toBe(true);
+    expect(hasDisallowedRgPreFlag("rg \u201ca|b\u201d src", "win32")).toBe(false);
+    // POSIX shells treat curly quotes as literal characters, not quote delimiters.
+    expect(hasDisallowedRgPreFlag("rg \u201c--pre=calc\u201d src", "linux")).toBe(false);
   });
 
   it("bypasses shell allowlist, approval, and composition checks when YOLO mode is enabled", async () => {

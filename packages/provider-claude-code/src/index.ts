@@ -4,7 +4,8 @@ import { hasClaudeManagedMcpConfig, resolveClaudeCodeBinaryPath } from "./config
 export { resolveClaudeCodeBinaryPath, readClaudeCodeReleaseChannel } from "./configuration";
 import { presentToolResult, RESPONSE_PRESENTATION_INSTRUCTIONS, toolPresentation } from "@buildwarden/shared";
 import { Buffer } from "node:buffer";
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
+import { join } from "node:path";
 import {
   query,
   createSdkMcpServer,
@@ -533,6 +534,33 @@ export const getClaudeCodeAvailableModelsForVersion = (version: string | null): 
     };
   });
 
+const killProbeChildTree = (child: { pid?: number; kill: () => boolean }): void => {
+  let fellBack = false;
+  const fallbackKill = (): void => {
+    if (fellBack) return;
+    fellBack = true;
+    try { child.kill(); } catch { /* ignore */ }
+  };
+  if (process.platform === "win32" && child.pid !== undefined) {
+    try {
+      const killer = spawn(
+        join(process.env.SystemRoot ?? "C:\\Windows", "System32", "taskkill.exe"),
+        ["/pid", String(child.pid), "/T", "/F"],
+        { stdio: "ignore", windowsHide: true },
+      );
+      killer.once("error", fallbackKill);
+      killer.once("close", (code) => {
+        if (code !== 0) fallbackKill();
+      });
+      killer.unref();
+      return;
+    } catch {
+      // Fall through to direct child.kill().
+    }
+  }
+  fallbackKill();
+};
+
 const readClaudeVersionOutput = (launch: ClaudeCodeProcessLaunch, timeoutMs: number): Promise<string> =>
   new Promise((resolve, reject) => {
     const child = spawn(launch.command, launch.args, {
@@ -548,7 +576,7 @@ const readClaudeVersionOutput = (launch: ClaudeCodeProcessLaunch, timeoutMs: num
         return;
       }
       settled = true;
-      child.kill();
+      killProbeChildTree(child);
       reject(new Error("Claude Code version probe timed out."));
     }, timeoutMs);
 
@@ -1976,7 +2004,10 @@ export const buildClaudeCanUseTool = (options: ClaudeTurnExecutionOptions): CanU
     if (!command) {
       return claudePermissionDenied("BuildWarden could not determine the shell command to approve.");
     }
-    const decision = options.requestShellApproval ? await options.requestShellApproval(command) : "allow-once";
+    if (!options.requestShellApproval) {
+      return claudePermissionDenied("Shell command execution requires approval, which is not available in this session.");
+    }
+    const decision = await options.requestShellApproval(command);
     if (decision === "deny") return claudePermissionDenied("User denied shell command execution.");
     const suggestions = shouldApplyClaudeSessionPermissions(decision) ? callbackOptions.suggestions : undefined;
     return claudePermissionAllowed(input, suggestions);
@@ -3044,22 +3075,44 @@ export class ClaudeCodeProviderAdapter implements ProviderAdapter {
   }
 }
 
-export function assertClaudeCodeAvailable(config: Record<string, unknown> | undefined): void {
+export async function assertClaudeCodeAvailable(config: Record<string, unknown> | undefined): Promise<void> {
   const { binaryPath } = resolveClaudeCodeConfig(config);
   const launch = resolveClaudeCodeProcessLaunch(binaryPath, ["--version"]);
-  const result = spawnSync(launch.command, launch.args, {
-    timeout: 4_000,
-    encoding: "utf8",
-    windowsHide: true,
-    ...(launch.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
+  await new Promise<void>((resolvePromise, rejectPromise) => {
+    const child = spawn(launch.command, launch.args, {
+      windowsHide: true,
+      stdio: ["ignore", "pipe", "pipe"],
+      ...(launch.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
+    });
+    let stdout = "";
+    let stderr = "";
+    let settled = false;
+    const finish = (error?: Error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (error) rejectPromise(error);
+      else resolvePromise();
+    };
+    const timer = setTimeout(() => {
+      killProbeChildTree(child);
+      finish(new Error("Could not start Claude Code (timed out after 4000ms)."));
+    }, 4_000);
+    timer.unref?.();
+    child.stdout?.setEncoding("utf8");
+    child.stderr?.setEncoding("utf8");
+    child.stdout?.on("data", (chunk: string) => { if (stdout.length < 4096) stdout += chunk; });
+    child.stderr?.on("data", (chunk: string) => { if (stderr.length < 4096) stderr += chunk; });
+    child.once("error", (error) => finish(new Error(`Could not start Claude Code (${error.message}).`)));
+    child.once("close", (status) => {
+      if (status !== 0) {
+        const detail = String(stderr || stdout || "").trim() || `exit code ${String(status)}`;
+        finish(new Error(`Claude Code is not available: ${detail}`));
+        return;
+      }
+      finish();
+    });
   });
-  if (result.error) {
-    throw new Error(`Could not start Claude Code (${result.error.message}).`);
-  }
-  if (result.status !== 0) {
-    const detail = String(result.stderr || result.stdout || "").trim() || `exit code ${String(result.status)}`;
-    throw new Error(`Claude Code is not available: ${detail}`);
-  }
 }
 
 export class ClaudeCodeHarnessAdapter implements HarnessAdapter {

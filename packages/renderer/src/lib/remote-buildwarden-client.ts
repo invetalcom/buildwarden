@@ -628,6 +628,10 @@ export const createRemoteBuildWardenClient = (options: RemoteBuildWardenClientOp
         ? (await invoke("listChatsWithSteps", [])).filter((detail) => chatDetailMatchesSearch(detail, query)).map((detail) => detail.chat.id)
         : [],
     ),
+    countContextTokens: (prompt, history) => withOlderHostFallback(
+      () => invoke("countContextTokens", [prompt, history]),
+      async () => null,
+    ),
     // The host answers with a path on itself; the frame must load it from the host, not this page's origin.
     getVisualReplyFrame: async (runId, stepId) => {
       const frame = await invoke("getVisualReplyFrame", [runId, stepId]);

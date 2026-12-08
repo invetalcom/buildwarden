@@ -2,7 +2,6 @@ import { RunRewindControls } from "./RunRewindControls";
 import type { RunRewindInput, RunRewindResult } from "@buildwarden/shared";
 import { useLatestRef } from "../../lib/use-latest-ref";
 import { CouncilDockButton } from "./CouncilDockButton";
-import { CouncilPanel } from "./CouncilPanel";
 import { attachCouncilFindings, councilFindingsAttachmentInfo } from "../../lib/council-findings-attachment";
 import { hasCouncilSurface, useCouncilPanelRequest } from "./use-council";
 import { RunWorkspaceSetupCard } from "./RunWorkspaceSetupCard";
@@ -76,15 +75,12 @@ import { selectedResponseCitation, type ResponseCitation } from "../../lib/respo
 import { FollowUpQueuePanel } from "./FollowUpQueuePanel";
 import { describeFollowUpQueueNotice } from "./follow-up-queue-notice";
 import { useFollowUpDeliveryPreference } from "../../lib/follow-up-delivery-settings";
-import { RunChatPanel } from "./RunChatPanel";
-import { RunEmbeddedBrowser } from "./RunEmbeddedBrowser";
 import { RunBrowserPreviewTile } from "./RunBrowserPreviewTile";
 import { BrowserElementAttachmentPreview } from "./BrowserElementAttachmentPreview";
 import { RunActivityTimeline } from "./RunActivityTimeline";
 import { withRunFailureStep } from "./run-failure-step";
 import { loadedDiffHasChanges } from "./run-change-actions";
 import { RunNotesPanel } from "./RunNoteCard";
-import { RunProcessesPanel } from "./RunProcessesPanel";
 import { type DiffReviewPanelState } from "./diff-review-panel";
 import { summarizeDiffStats } from "./git-diff-detect";
 import { cn } from "../../lib/cn";
@@ -101,15 +97,28 @@ import { Button } from "../ui/button";
 import { AnchorDropdownPortal } from "../ui/dropdown-portal";
 import { Card } from "../ui/card";
 import { nextTabForKey } from "../ui/tab-keys";
-import { OrchestrationAgentsPanel } from "./OrchestrationAgentsPanel";
 import { shouldAutoOpenAgentsPanel } from "./run-workspace-layout";
 import { buildRunReasoningInput } from "./app-model";
-import { RunForgeRequestPanel } from "./RunForgeRequestPanel";
 import { RunPrWatchControl } from "./RunPrWatchControl";
 import { writeClipboardText } from "../../lib/clipboard";
 import { LazyPanelErrorBoundary } from "./lazy-panel-error-boundary";
+import { parseStepMetadataJson as safeParseMetadata } from "../../lib/parse-step-metadata";
 
+const CouncilPanel = lazy(() => import("./CouncilPanel").then((module) => ({ default: module.CouncilPanel })));
+const OrchestrationAgentsPanel = lazy(() =>
+  import("./OrchestrationAgentsPanel").then((module) => ({ default: module.OrchestrationAgentsPanel })),
+);
+const RunChatPanel = lazy(() => import("./RunChatPanel").then((module) => ({ default: module.RunChatPanel })));
+const RunEmbeddedBrowser = lazy(() =>
+  import("./RunEmbeddedBrowser").then((module) => ({ default: module.RunEmbeddedBrowser })),
+);
 const RunFilePanel = lazy(() => import("./RunFilePanel").then((module) => ({ default: module.RunFilePanel })));
+const RunForgeRequestPanel = lazy(() =>
+  import("./RunForgeRequestPanel").then((module) => ({ default: module.RunForgeRequestPanel })),
+);
+const RunProcessesPanel = lazy(() =>
+  import("./RunProcessesPanel").then((module) => ({ default: module.RunProcessesPanel })),
+);
 const RunTerminalWorkspace = lazy(() =>
   import("./RunTerminalWorkspace").then((module) => ({ default: module.RunTerminalWorkspace })),
 );
@@ -147,14 +156,6 @@ type RunDetailModelOption = {
   providerType: import("@buildwarden/shared").ProviderType;
   providerFamily: import("@buildwarden/shared").UnifiedProviderFamily | null;
   executionProfile?: ModelExecutionProfile;
-};
-
-const safeParseMetadata = (value: string) => {
-  try {
-    return JSON.parse(value) as Record<string, unknown>;
-  } catch {
-    return {};
-  }
 };
 
 const formatRunDuration = (startedAt: string | null, finishedAt: string | null) => {
@@ -1795,31 +1796,39 @@ export const RunDetailPage = ({
               ) : null}
 
               {validationPanelVisible && activeSecondaryTab === "validation" ? (
-                <CouncilPanel
-                  key={runDetail.run.id}
-                  run={runDetail.run}
-                  initialRounds={runDetail.councilRounds}
-                  available={councilAvailable}
-                  readOnly={readOnly}
-                  onOpenFile={openRunFileReference}
-                  askDisabled={busy || rewinding || Boolean(runDetail.pendingRewind) || draft.blocked || draft.submitting || (isRunActive && !followUpsQueue)}
-                  onAskFindings={(round, selectedIds) => {
-                    if (busy || rewinding || runDetail.pendingRewind || draft.blocked || draft.submitting || (isRunActive && !followUpsQueue)) return;
-                    setFollowUpFiles(attachCouncilFindings(followUpFiles, round, selectedIds, browserElementReservedFileSlots(browserElementCaptures)));
-                    followUpInputRef.current?.focus();
-                  }}
-                />
+                <LazyPanelErrorBoundary label="validation">
+                  <Suspense fallback={<LazyPanelFallback label="Loading validation..." />}>
+                    <CouncilPanel
+                      key={runDetail.run.id}
+                      run={runDetail.run}
+                      initialRounds={runDetail.councilRounds}
+                      available={councilAvailable}
+                      readOnly={readOnly}
+                      onOpenFile={openRunFileReference}
+                      askDisabled={busy || rewinding || Boolean(runDetail.pendingRewind) || draft.blocked || draft.submitting || (isRunActive && !followUpsQueue)}
+                      onAskFindings={(round, selectedIds) => {
+                        if (busy || rewinding || runDetail.pendingRewind || draft.blocked || draft.submitting || (isRunActive && !followUpsQueue)) return;
+                        setFollowUpFiles(attachCouncilFindings(followUpFiles, round, selectedIds, browserElementReservedFileSlots(browserElementCaptures)));
+                        followUpInputRef.current?.focus();
+                      }}
+                    />
+                  </Suspense>
+                </LazyPanelErrorBoundary>
               ) : null}
 
               {/* Durable cross-provider agents panel */}
               {agentsPanelVisible && activeSecondaryTab === "agents" ? (
-                <OrchestrationAgentsPanel
-                  coordinatorRunId={runDetail.run.id}
-                  initialDetail={runDetail.orchestration}
-                  modelLabels={new Map(modelOptions.map((option) => [option.id, option.label]))}
-                  onOpenChildRun={onOpenChildRun}
-                  onReviewChildRun={onReviewChildRun}
-                />
+                <LazyPanelErrorBoundary label="agents">
+                  <Suspense fallback={<LazyPanelFallback label="Loading agents..." />}>
+                    <OrchestrationAgentsPanel
+                      coordinatorRunId={runDetail.run.id}
+                      initialDetail={runDetail.orchestration}
+                      modelLabels={new Map(modelOptions.map((option) => [option.id, option.label]))}
+                      onOpenChildRun={onOpenChildRun}
+                      onReviewChildRun={onReviewChildRun}
+                    />
+                  </Suspense>
+                </LazyPanelErrorBoundary>
               ) : null}
 
               {/* Git Diff panel */}
@@ -1906,34 +1915,46 @@ export const RunDetailPage = ({
 
               {/* Browser panel */}
               {showBrowser && activeSecondaryTab === "browser" ? (
-                <RunEmbeddedBrowser
-                  className="h-full min-h-0"
-                  runId={runDetail.run.id}
-                  uiActive={showBrowser && activeSecondaryTab === "browser"}
-                  session={browserSession}
-                  nextAnnotationNumber={browserElementCaptures.reduce((maximum, capture) => Math.max(maximum, capture.annotationNumber), 0) + 1}
-                  onSessionChange={onBrowserSessionChange}
-                  onElementSelected={handleBrowserElementSelected}
-                />
+                <LazyPanelErrorBoundary label="browser">
+                  <Suspense fallback={<LazyPanelFallback label="Loading browser..." />}>
+                    <RunEmbeddedBrowser
+                      className="h-full min-h-0"
+                      runId={runDetail.run.id}
+                      uiActive={showBrowser && activeSecondaryTab === "browser"}
+                      session={browserSession}
+                      nextAnnotationNumber={browserElementCaptures.reduce((maximum, capture) => Math.max(maximum, capture.annotationNumber), 0) + 1}
+                      onSessionChange={onBrowserSessionChange}
+                      onElementSelected={handleBrowserElementSelected}
+                    />
+                  </Suspense>
+                </LazyPanelErrorBoundary>
               ) : null}
 
               {/* Run-linked pull request / merge request inspector. */}
               {pullRequestPanelVisible && forgeSummary && activeSecondaryTab === "pull-request" ? (
-                <RunForgeRequestPanel
-                  run={runDetail.run}
-                  initialSummary={forgeSummary}
-                  onSummaryChange={setForgeSummary}
-                  onAgentPrompt={submitForgeAgentPrompt}
-                />
+                <LazyPanelErrorBoundary label="pull request">
+                  <Suspense fallback={<LazyPanelFallback label="Loading pull request..." />}>
+                    <RunForgeRequestPanel
+                      run={runDetail.run}
+                      initialSummary={forgeSummary}
+                      onSummaryChange={setForgeSummary}
+                      onAgentPrompt={submitForgeAgentPrompt}
+                    />
+                  </Suspense>
+                </LazyPanelErrorBoundary>
               ) : null}
 
               {/* Notes panel */}
               {showProcesses && activeSecondaryTab === "processes" ? (
-                <RunProcessesPanel
-                  runId={runDetail.run.id}
-                  // Ports open in the run browser when this client may drive it; otherwise they stay labels.
-                  onOpenUrl={buildwarden.capabilities.browserControl ? onOpenBrowserUrl : undefined}
-                />
+                <LazyPanelErrorBoundary label="processes">
+                  <Suspense fallback={<LazyPanelFallback label="Loading processes..." />}>
+                    <RunProcessesPanel
+                      runId={runDetail.run.id}
+                      // Ports open in the run browser when this client may drive it; otherwise they stay labels.
+                      onOpenUrl={buildwarden.capabilities.browserControl ? onOpenBrowserUrl : undefined}
+                    />
+                  </Suspense>
+                </LazyPanelErrorBoundary>
               ) : null}
 
               {showNotes && activeSecondaryTab === "notes" ? notesPanelContent : null}
@@ -1941,13 +1962,17 @@ export const RunDetailPage = ({
               {/* Run chat panel; stays mounted while enabled so the transcript survives tab switches. */}
               {showChat ? (
                 <div className={cn("h-full min-h-0 flex-col overflow-hidden", activeSecondaryTab === "chat" ? "flex" : "hidden")}>
-                  <RunChatPanel
-                    projectId={runDetail.run.projectId}
-                    runId={runDetail.run.id}
-                    defaultModelId={selectedModelId || runDetail.run.modelId}
-                    modelOptions={modelOptions}
-                    keyboardShortcuts={keyboardShortcuts}
-                  />
+                  <LazyPanelErrorBoundary label="chat">
+                    <Suspense fallback={<LazyPanelFallback label="Loading chat..." />}>
+                      <RunChatPanel
+                        projectId={runDetail.run.projectId}
+                        runId={runDetail.run.id}
+                        defaultModelId={selectedModelId || runDetail.run.modelId}
+                        modelOptions={modelOptions}
+                        keyboardShortcuts={keyboardShortcuts}
+                      />
+                    </Suspense>
+                  </LazyPanelErrorBoundary>
                 </div>
               ) : null}
 

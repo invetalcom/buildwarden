@@ -3,13 +3,20 @@ import type { HarnessToolContext } from "@buildwarden/shared";
 
 const mocks = vi.hoisted(() => ({
   on: vi.fn<(event: string, callback: (message: Record<string, unknown>) => void) => void>(),
-  postMessage: vi.fn(), run: vi.fn(),
+  postMessage: vi.fn(),
+  run: vi.fn(),
+  createHarnessAdapter: vi.fn(),
 }));
 vi.mock("node:worker_threads", () => ({
   parentPort: { on: mocks.on, postMessage: mocks.postMessage },
   workerData: { request: { runId: "chat-1", providerType: "codex-cli", worktreePath: ".", themeToolsEnabled: true } },
 }));
-vi.mock("./harness-adapters", () => ({ createHarnessAdapter: () => ({ run: mocks.run }) }));
+vi.mock("./harness-adapters", () => ({
+  createHarnessAdapter: (...args: unknown[]) => {
+    mocks.createHarnessAdapter(...args);
+    return { run: mocks.run };
+  },
+}));
 vi.mock("./logger", () => ({ logInfo: vi.fn(), logError: vi.fn() }));
 afterEach(() => { vi.resetModules(); vi.clearAllMocks(); });
 
@@ -59,5 +66,18 @@ describe("chat worker questions", () => {
     listener({ type: "cancel" });
     await vi.waitFor(() => expect(mocks.postMessage).toHaveBeenCalledWith({ type: "error", error: "Chat cancelled." }));
     expect(mocks.postMessage.mock.calls.some(([message]) => message.type === "done")).toBe(false);
+  });
+  it("allows only allowlisted shell commands in chat approval checks", async () => {
+    mocks.run.mockResolvedValue({ summary: "ok", responseId: null, usage: { inputTokens: 0, outputTokens: 0 } });
+    await import("./chat-worker");
+    await vi.waitFor(() => expect(mocks.createHarnessAdapter).toHaveBeenCalled());
+    const options = mocks.createHarnessAdapter.mock.calls[0]?.[1] as {
+      requestShellApproval?: (command: string, opts?: { approvalKey?: string }) => Promise<string>;
+    };
+    expect(options.requestShellApproval).toBeTypeOf("function");
+    await expect(options.requestShellApproval!("git status --short")).resolves.toBe("allow-once");
+    await expect(options.requestShellApproval!("rm -rf .")).resolves.toBe("deny");
+    await expect(options.requestShellApproval!("git status && rm -rf .")).resolves.toBe("deny");
+    await expect(options.requestShellApproval!("anything", { approvalKey: "acp:agent:edit:file" })).resolves.toBe("deny");
   });
 });

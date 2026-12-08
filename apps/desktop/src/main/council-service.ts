@@ -38,6 +38,7 @@ export interface CouncilStore {
   getCouncilRound(roundId: string): CouncilRound;
   listCouncilRounds(runId: string): CouncilRound[];
   listCouncilRoundsWithStatuses(statuses: readonly CouncilRound["status"][]): CouncilRound[];
+  hasCouncilRoundWithStatuses(runId: string, statuses: readonly CouncilRound["status"][]): boolean;
 }
 
 export interface CouncilChildResult {
@@ -159,7 +160,7 @@ export class CouncilService {
   private assertRunEligible(run: RunRecord): void {
     if (!STARTABLE_RUN_KINDS.has(run.kind)) throw new Error("This kind of run cannot be validated.");
     if (this.host.isRunBusy(run.id) || !canReviewRunChanges(run)) throw new Error("Wait for the run to finish before validating it.");
-    if (this.store.listCouncilRounds(run.id).some(isCouncilRoundActive)) throw new Error("This run is already being validated.");
+    if (this.store.hasCouncilRoundWithStatuses(run.id, COUNCIL_ACTIVE_STATUSES)) throw new Error("This run is already being validated.");
   }
 
   start(runId: string, trigger: CouncilTrigger = "manual"): Promise<CouncilRound> {
@@ -215,8 +216,8 @@ export class CouncilService {
       const run = this.host.getRun(runId);
       if (run.mode === "ask" || !ELIGIBLE_RUN_KINDS.has(run.kind)) return;
       if (run.status !== "completed" || this.host.isRunBusy(run.id)) return;
+      if (this.store.hasCouncilRoundWithStatuses(run.id, COUNCIL_ACTIVE_STATUSES)) return;
       const rounds = this.store.listCouncilRounds(run.id);
-      if (rounds.some(isCouncilRoundActive)) return;
       const subject = await this.host.captureSubject(run).catch(() => null);
       if (!subject || (run.mode === "code" && subject.kind !== "code")) return;
       // A turn that changed nothing has already been reviewed.

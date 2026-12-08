@@ -73,6 +73,8 @@ export interface OwnedProcessRegistryOptions {
   cpuCount: number;
   now?: () => number;
   pollIntervalMs?: number;
+  /** Cadence for listening-port probes when no UI client is actively inspecting processes. */
+  unobservedPortsPollIntervalMs?: number;
   gracefulStopMs?: number;
   pathExists?: (path: string) => boolean;
   log?: (message: string, error: unknown) => void;
@@ -184,16 +186,24 @@ export class OwnedProcessRegistry {
   private timerDueAt = 0;
   private polling: Promise<boolean> | null = null;
   private disposed = false;
+  private portsObservedUntilMs = 0;
+  private lastPortsPollAtMs = Number.NEGATIVE_INFINITY;
   private readonly now: () => number;
   private readonly pollIntervalMs: number;
+  private readonly unobservedPortsPollIntervalMs: number;
   private readonly gracefulStopMs: number;
   private readonly pathExists: (path: string) => boolean;
 
   constructor(private readonly options: OwnedProcessRegistryOptions) {
     this.now = options.now ?? Date.now;
     this.pollIntervalMs = options.pollIntervalMs ?? 3_000;
+    this.unobservedPortsPollIntervalMs = options.unobservedPortsPollIntervalMs ?? 15_000;
     this.gracefulStopMs = options.gracefulStopMs ?? 4_000;
     this.pathExists = options.pathExists ?? existsSync;
+  }
+
+  private markPortsObserved(): void {
+    this.portsObservedUntilMs = Math.max(this.portsObservedUntilMs, this.now() + 30_000);
   }
 
   /** Records a process a run or chat worker just spawned; it is matched on the next snapshot. */
@@ -205,6 +215,11 @@ export class OwnedProcessRegistry {
   }
 
   getSnapshot(owner: OwnedProcessOwner): OwnedProcessesSnapshot {
+    this.markPortsObserved();
+    return this.buildSnapshot(owner);
+  }
+
+  private buildSnapshot(owner: OwnedProcessOwner): OwnedProcessesSnapshot {
     const key = ownedProcessOwnerKey(owner);
     const processes = [...this.tracked.values()]
       .filter((tracked) => tracked.ownerKey === key)
@@ -231,6 +246,7 @@ export class OwnedProcessRegistry {
   }
 
   getOutput(owner: OwnedProcessOwner, processId: string, cursor?: OwnedProcessOutputCursor): OwnedProcessOutput {
+    this.markPortsObserved();
     const tracked = this.find(owner, processId);
     const output = tracked.output;
     if (!output) return { processId, text: "", truncated: false };
@@ -247,6 +263,7 @@ export class OwnedProcessRegistry {
   }
 
   async manage(input: ManageOwnedProcessesInput): Promise<OwnedProcessesSnapshot> {
+    this.markPortsObserved();
     const { owner } = input;
     const key = ownedProcessOwnerKey(owner);
     if (input.action === "clear-exited") {
@@ -377,11 +394,16 @@ export class OwnedProcessRegistry {
   private poll(): Promise<boolean> {
     if (this.disposed) return Promise.resolve(false);
     if (this.polling) return this.polling;
+    const nowMs = this.now();
+    const includePorts = this.pending.length > 0
+      || nowMs <= this.portsObservedUntilMs
+      || nowMs - this.lastPortsPollAtMs >= this.unobservedPortsPollIntervalMs;
     this.polling = (async () => {
       try {
         this.reader ??= this.options.createReader();
-        const snapshot = await this.reader.snapshot({ ports: true });
+        const snapshot = await this.reader.snapshot({ ports: includePorts });
         if (this.disposed) return false;
+        if (includePorts) this.lastPortsPollAtMs = this.now();
         this.applySnapshot(snapshot);
         return true;
       } catch (error) {
@@ -858,7 +880,7 @@ export class OwnedProcessRegistry {
   }
 
   private emit(key: string, owner: OwnedProcessOwner): void {
-    const snapshot = this.getSnapshot(owner);
+    const snapshot = this.buildSnapshot(owner);
     const signature = JSON.stringify(snapshot.processes);
     if (this.lastEmitted.get(key) === signature) return;
     this.lastEmitted.set(key, signature);

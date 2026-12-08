@@ -326,10 +326,11 @@ export class PosixProcessTableReader implements ProcessTableReader {
   async snapshot(options: { ports: boolean }): Promise<ProcessTableSnapshot> {
     const takenAtMs = Date.now();
     // The C locale keeps lstart in the format the parser expects.
-    const table = await run("env", ["LC_ALL=C", "ps", "-A", "-o", "pid=,ppid=,rss=,lstart=,pcpu=,args="]);
+    const [table, ports] = await Promise.all([
+      run("env", ["LC_ALL=C", "ps", "-A", "-o", "pid=,ppid=,rss=,lstart=,pcpu=,args="]),
+      options.ports ? this.readPorts() : Promise.resolve(null),
+    ]);
     const processes = parsePosixProcessTable(table);
-    let ports: Map<number, number[]> | null = null;
-    if (options.ports) ports = await this.readPorts();
     // lstart has one-second resolution, which matters only next to times measured elsewhere.
     return { takenAtMs, processes, ports, startTimeToleranceMs: 2_500, identityToleranceMs: 0 };
   }

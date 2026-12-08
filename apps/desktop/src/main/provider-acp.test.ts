@@ -8,7 +8,9 @@ import {
   generateUtilityTextWithAcp,
   parseAcpCommandLine,
   parseAcpEnvironment,
+  readBoundedWorkspaceTextFile,
   resolveWorkspacePath,
+  resolveWorkspaceWritePath,
 } from "@buildwarden/provider-acp";
 import type { HarnessRunChunk, RunExecutionRequest } from "@buildwarden/shared";
 
@@ -278,6 +280,21 @@ describe("ACP command configuration", () => {
     await expect(resolveWorkspacePath(join(root, "alias"), "note.txt")).resolves.toBe(join(realpathSync(workspace), "note.txt"));
     symlinkSync(workspace, join(workspace, "inside"), "junction");
     await expect(resolveWorkspacePath(workspace, "inside/note.txt")).resolves.toBe(join(realpathSync(workspace), "note.txt"));
+  });
+
+  it("blocks ACP writes to .git internals and bounds file reads before decoding", async () => {
+    const { workspace } = setup();
+    await expect(resolveWorkspaceWritePath(workspace, ".git/config")).rejects.toThrow(".git internals");
+    await expect(resolveWorkspaceWritePath(workspace, ".GIT/hooks/pre-commit")).rejects.toThrow(".git internals");
+    await expect(resolveWorkspaceWritePath(workspace, ".git./hooks/pre-commit")).rejects.toThrow(".git internals");
+    await expect(resolveWorkspaceWritePath(workspace, ".git /config")).rejects.toThrow(".git internals");
+    await expect(resolveWorkspaceWritePath(workspace, "sub/.git./config")).rejects.toThrow(".git internals");
+    await expect(resolveWorkspaceWritePath(workspace, ".")).rejects.toThrow(".git internals");
+    await expect(resolveWorkspaceWritePath(workspace, "src/app.ts")).resolves.toBe(join(realpathSync(workspace), "src/app.ts"));
+
+    const largePath = join(workspace, "large.txt");
+    writeFileSync(largePath, "a".repeat(20_000));
+    await expect(readBoundedWorkspaceTextFile(largePath, 100, 128)).resolves.toBe("a".repeat(100));
   });
 });
 

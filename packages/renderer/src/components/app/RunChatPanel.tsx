@@ -28,13 +28,7 @@ import { useComposerDraft } from "../../lib/use-composer-draft";
 import { useResponseCitation } from "../../lib/use-response-citation";
 import { ComposerDraftStatus } from "./ComposerDraftStatus";
 
-const safeParseMetadata = (value: string) => {
-  try {
-    return JSON.parse(value) as Record<string, unknown>;
-  } catch {
-    return {};
-  }
-};
+import { parseStepMetadataJson as safeParseMetadata } from "../../lib/parse-step-metadata";
 
 interface RunChatPanelModelOption {
   id: string;

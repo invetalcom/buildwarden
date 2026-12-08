@@ -2,6 +2,7 @@ import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { AnchorDropdownPortal } from "./anchor-dropdown-portal";
 import { estimateContextWindow, formatCompactTokens, hasReportedContextUsage } from "../../lib/context-window-estimate";
 import { requestExactContextWindowTokenCounts } from "../../lib/context-window-tokenizer-client";
+import { useOptionalBuildWardenClient } from "../../lib/buildwarden-client";
 import type { ContextWindowTextTokenCounts } from "../../lib/context-window-estimate";
 import type { RunTokenUsage } from "@buildwarden/shared";
 
@@ -35,6 +36,7 @@ export const ContextWindowBadge = ({
   tokenUsage,
   variant = "ring",
 }: ContextWindowBadgeProps) => {
+  const buildwarden = useOptionalBuildWardenClient();
   const [open, setOpen] = useState(false);
   const anchorRef = useRef<HTMLDivElement>(null);
   const [exactTextTokenCounts, setExactTextTokenCounts] = useState<ContextWindowTextTokenCounts | null>(null);
@@ -48,13 +50,13 @@ export const ContextWindowBadge = ({
   useEffect(() => {
     let cancelled = false;
     setExactTextTokenCounts(null);
-    // Usage the provider reports replaces the estimate, so the tokenizer (a 2 MB worker) is not
-    // loaded for it.
+    // Usage the provider reports replaces the estimate, so exact token counting is skipped.
     if (!open || hasReportedUsage) {
       return;
     }
+    const countTokens = buildwarden?.countContextTokens;
     const timer = window.setTimeout(() => {
-      void requestExactContextWindowTokenCounts(deferredPrompt, deferredHistoryText).then((counts) => {
+      void requestExactContextWindowTokenCounts(deferredPrompt, deferredHistoryText, countTokens).then((counts) => {
         if (!cancelled && counts) {
           setExactTextTokenCounts(counts);
         }
@@ -65,7 +67,7 @@ export const ContextWindowBadge = ({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [deferredHistoryText, deferredPrompt, hasReportedUsage, open]);
+  }, [buildwarden, deferredHistoryText, deferredPrompt, hasReportedUsage, open]);
 
   const reportedUsed = tokenUsage?.usedTokens ?? tokenUsage?.lastUsedTokens;
   const reportedMax = tokenUsage?.maxTokens;

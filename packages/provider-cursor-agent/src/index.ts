@@ -2,7 +2,7 @@ import { sessionInstructionPrompt } from "@buildwarden/agent-runtime";
 import { getCursorAgentBinaryPath, getDefaultCursorAgentBinaryPath } from "./configuration";
 export { getCursorAgentBinaryPath, getDefaultCursorAgentBinaryPath, getCursorAgentBinaryPathCandidates } from "./configuration";
 import { markAgentProcess, presentToolResult, RESPONSE_PRESENTATION_INSTRUCTIONS, toolPresentation } from "@buildwarden/shared";
-import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import {
   listProcesses,
   preflightRequiredMcpServers,
@@ -528,30 +528,63 @@ export const resolveCursorAgentProcessLaunch = (binaryPath: string, args: string
 };
 
 type CursorKillableProcess = Pick<ChildProcessWithoutNullStreams, "pid" | "kill">;
-type CursorWindowsProcessTreeKiller = (pid: number) => boolean;
+const spawnCursorTaskkill = (pid: number) => spawn(
+  join(process.env.SystemRoot ?? "C:\\Windows", "System32", "taskkill.exe"),
+  ["/pid", String(pid), "/T", "/F"],
+  { stdio: "ignore", windowsHide: true },
+);
 
-const killCursorWindowsProcessTree: CursorWindowsProcessTreeKiller = (pid) => {
-  const result = spawnSync(
-    "C:\\Windows\\System32\\taskkill.exe",
-    ["/pid", String(pid), "/T", "/F"],
-    { stdio: "ignore", windowsHide: true },
-  );
-  return !result.error && result.status === 0;
+/**
+ * Ends a Windows process tree and resolves with whether taskkill succeeded. Asynchronous, because
+ * model discovery shuts agents down on the Electron main process. No timeout: a shutdown counts as
+ * complete once this settles, and nothing else can find the descendants a stopped taskkill missed.
+ */
+const killCursorWindowsProcessTree = (pid: number): Promise<boolean> => new Promise((resolve) => {
+  try {
+    const killer = spawnCursorTaskkill(pid);
+    killer.once("error", () => resolve(false));
+    killer.once("close", (code) => resolve(code === 0));
+  } catch {
+    resolve(false);
+  }
+});
+
+type CursorProbeKiller = {
+  once(event: "error", listener: (error: Error) => void): unknown;
+  once(event: "close", listener: (code: number | null) => void): unknown;
+  unref(): void;
 };
 
-export const terminateCursorProcessTree = (
+/**
+ * Ends a timed-out probe and its children without blocking: probes run on the Electron main
+ * process, where the synchronous taskkill would stall every window and request. A taskkill that
+ * cannot start or fails falls back to ending the direct child.
+ */
+export const terminateCursorProbeTree = (
   child: CursorKillableProcess,
   platform: NodeJS.Platform = process.platform,
-  killWindowsTree: CursorWindowsProcessTreeKiller = killCursorWindowsProcessTree,
+  spawnKiller: (pid: number) => CursorProbeKiller = spawnCursorTaskkill,
 ): void => {
-  if (platform === "win32" && child.pid !== undefined) {
-    try {
-      if (killWindowsTree(child.pid)) return;
-    } catch {
-      // Fall back to the ordinary child-process termination path.
-    }
+  let fellBack = false;
+  const fallback = () => {
+    if (fellBack) return;
+    fellBack = true;
+    try { child.kill(); } catch { /* the probe already exited */ }
+  };
+  if (platform !== "win32" || child.pid === undefined) {
+    fallback();
+    return;
   }
-  child.kill();
+  try {
+    const killer = spawnKiller(child.pid);
+    killer.once("error", fallback);
+    killer.once("close", (code: number | null) => {
+      if (code !== 0) fallback();
+    });
+    killer.unref();
+  } catch {
+    fallback();
+  }
 };
 
 /**
@@ -563,9 +596,14 @@ export const endCursorProcessTree = async (
   child: CursorKillableProcess,
   platform: NodeJS.Platform = process.platform,
   terminatePosixTree: (pid: number) => Promise<boolean> = (pid) => terminatePosixProcessTree(pid),
+  killWindowsTree: (pid: number) => Promise<boolean> = killCursorWindowsProcessTree,
 ): Promise<void> => {
-  if (platform === "win32" || child.pid === undefined) {
-    terminateCursorProcessTree(child, platform);
+  if (child.pid === undefined) {
+    child.kill();
+    return;
+  }
+  if (platform === "win32") {
+    if (!await killWindowsTree(child.pid).catch(() => false)) child.kill();
     return;
   }
   // The tree helper has already sent SIGTERM and waited. It stops short of SIGKILL for a PID whose
@@ -1657,6 +1695,9 @@ class CursorAcpJsonRpcConnection {
     child.stderr.on("data", (chunk: Buffer) => {
       const message = chunk.toString("utf8");
       this.stderr += message;
+      if (this.stderr.length > 16_384) {
+        this.stderr = this.stderr.slice(-16_384);
+      }
       this.devLogger?.log("cursor.stderr", { message });
     });
     child.on("error", (error) => {
@@ -2735,7 +2776,7 @@ const runCursorAbout = async (binaryPath: string, args: string[]): Promise<Curso
     };
 
     const timeout = setTimeout(() => {
-      child?.kill();
+      if (child) terminateCursorProbeTree(child);
       finish({
         status: null,
         stdout,

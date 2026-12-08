@@ -9,6 +9,7 @@ import {
   type UsageCostReport,
   type UsageCostReportInput,
 } from "@buildwarden/shared";
+import { countContextTokensInWorker } from "../context-tokenizer-worker-client";
 import { CursorAccountUsage } from "../cursor-account-usage";
 import { sessionUsageRoots } from "../local-session-usage";
 import { ModelPriceList } from "../model-price-list";
@@ -26,6 +27,9 @@ import {
   usageReportWindow,
 } from "../usage-cost-report";
 import { AppService } from "./app-service";
+
+export const MAX_TOKENIZER_PROMPT_CHARS = 250_000;
+export const MAX_TOKENIZER_HISTORY_CHARS = 1_000_000;
 
 /** Reports usage costs and subscription limits. */
 export class UsageService extends AppService<"settings"> {
@@ -127,5 +131,15 @@ export class UsageService extends AppService<"settings"> {
     });
     const histories = sessions.histories.filter((history) => history.status !== "unavailable" || providers.some((provider) => provider.providerType === history.providerType));
     return { ...report, ...(cursor ? { accounts: [cursor.status] } : {}), histories };
+  }
+
+  async countContextTokens(prompt: string, history: string): Promise<{ prompt: number; history: number } | null> {
+    if (prompt.length > MAX_TOKENIZER_PROMPT_CHARS || history.length > MAX_TOKENIZER_HISTORY_CHARS) {
+      return null;
+    }
+    if (!prompt.trim() && !history.trim()) {
+      return { prompt: 0, history: 0 };
+    }
+    return countContextTokensInWorker(prompt, history);
   }
 }

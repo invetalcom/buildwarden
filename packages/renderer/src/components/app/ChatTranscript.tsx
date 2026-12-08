@@ -10,6 +10,7 @@ import { ChatWorkingIndicator } from "../ui/chat-working-indicator";
 import { isVisibleChatStep } from "../../lib/chat-transcript";
 import { ChatTranscriptEntryView } from "./chat-transcript-entry";
 import { writeClipboardText } from "../../lib/clipboard";
+import { parseStepMetadataJson as safeParseMetadata } from "../../lib/parse-step-metadata";
 
 export type ChatTranscriptItem = {
   id: string;
@@ -18,14 +19,6 @@ export type ChatTranscriptItem = {
   content: string;
   metadataJson: string;
   createdAt: string;
-};
-
-const safeParseMetadata = (value: string) => {
-  try {
-    return JSON.parse(value) as Record<string, unknown>;
-  } catch {
-    return {};
-  }
 };
 
 type ChatTranscriptEntry = { item: ChatTranscriptItem; metadata: Record<string, unknown> };

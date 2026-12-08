@@ -3,7 +3,7 @@ export { resolveCodexCliExecutable, resolveCodexProcessLaunch } from "./configur
 import { presentToolResult, toolPresentation } from "@buildwarden/shared";
 import { RESPONSE_PRESENTATION_INSTRUCTIONS, SteerOutcomeUnknownError } from "@buildwarden/shared";
 import { Buffer } from "node:buffer";
-import { type ChildProcessWithoutNullStreams, spawnSync } from "node:child_process";
+import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
 import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { resolveTextGenerationProcessLaunch, runTextGenerationProcess, type AgentShutdownScope } from "@buildwarden/agent-runtime";
@@ -2665,26 +2665,48 @@ export class CodexCliProviderAdapter implements ProviderAdapter {
   }
 }
 
-export function assertCodexCliAvailable(config: Record<string, unknown> | undefined): void {
+export async function assertCodexCliAvailable(config: Record<string, unknown> | undefined): Promise<void> {
   const { binaryPath, homePath } = resolveCodexCliConfig(config);
   const launch = resolveCodexProcessLaunch(binaryPath, ["--version"]);
-  const result = spawnSync(launch.command, launch.args, {
-    env: {
-      ...process.env,
-      ...(homePath ? { CODEX_HOME: homePath } : {}),
-    },
-    windowsVerbatimArguments: launch.windowsVerbatimArguments,
-    windowsHide: true,
-    timeout: 4_000,
-    encoding: "utf8",
+  await new Promise<void>((resolvePromise, rejectPromise) => {
+    const child = spawn(launch.command, launch.args, {
+      env: {
+        ...process.env,
+        ...(homePath ? { CODEX_HOME: homePath } : {}),
+      },
+      windowsVerbatimArguments: launch.windowsVerbatimArguments,
+      windowsHide: true,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let stdout = "";
+    let stderr = "";
+    let settled = false;
+    const finish = (error?: Error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (error) rejectPromise(error);
+      else resolvePromise();
+    };
+    const timer = setTimeout(() => {
+      try { child.kill(); } catch { /* ignore */ }
+      finish(new Error("Could not start Codex CLI (timed out after 4000ms)."));
+    }, 4_000);
+    timer.unref?.();
+    child.stdout?.setEncoding("utf8");
+    child.stderr?.setEncoding("utf8");
+    child.stdout?.on("data", (chunk: string) => { if (stdout.length < 4096) stdout += chunk; });
+    child.stderr?.on("data", (chunk: string) => { if (stderr.length < 4096) stderr += chunk; });
+    child.once("error", (error) => finish(new Error(`Could not start Codex CLI (${error.message}).`)));
+    child.once("close", (status) => {
+      if (status !== 0) {
+        const detail = String(stderr || stdout || "").trim() || `exit code ${String(status)}`;
+        finish(new Error(`Codex CLI is not available: ${detail}`));
+        return;
+      }
+      finish();
+    });
   });
-  if (result.error) {
-    throw new Error(`Could not start Codex CLI (${result.error.message}).`);
-  }
-  if (result.status !== 0) {
-    const detail = String(result.stderr || result.stdout || "").trim() || `exit code ${String(result.status)}`;
-    throw new Error(`Codex CLI is not available: ${detail}`);
-  }
 }
 
 export const needsCodexToolMigration = (signature: string, priorSignature: unknown, hadTools: boolean, hasSkills: boolean): boolean =>

@@ -138,7 +138,8 @@ const ChatBookmarkDetailPage = lazy(() => import("./components/app/ChatBookmarkD
 // load on first navigation and stay cached afterwards.
 const ChatDetailPage = lazy(() => import("./components/app/ChatDetailPage").then((m) => ({ default: m.ChatDetailPage })));
 const ChatPage = lazy(() => import("./components/app/ChatPage").then((m) => ({ default: m.ChatPage })));
-import { CommandPalette, type CommandPaletteItem } from "./components/app/CommandPalette";
+import { type CommandPaletteItem } from "./components/app/CommandPalette";
+const CommandPalette = lazy(() => import("./components/app/CommandPalette").then((m) => ({ default: m.CommandPalette })));
 import { LandingPage, type HomeTab } from "./components/app/LandingPage";
 import { RecentRunDetailCache } from "./components/app/recent-run-details";
 import { pickRandomLandingJoke } from "./components/app/landing-page-jokes";
@@ -298,6 +299,8 @@ const SNAPSHOT_REFRESH_DELAY_MS = 300;
 const USAGE_SNAPSHOT_REFRESH_DELAY_MS = 5_000;
 /** For a remote host too old to announce Project Lab changes. */
 const LAB_THREAD_FALLBACK_POLL_MS = 10_000;
+/** Longer than a double-click, so its second click cannot reach the next confirmation. */
+const QUEUED_CONFIRMATION_DELAY_MS = 400;
 
 const addProjectForgeRequestToast = (
   current: ProjectForgeRequestToast[],
@@ -475,6 +478,7 @@ export const App = () => {
   const publishMenuAnchorRef = useRef<HTMLDivElement>(null);
   const runPanelsMenuAnchorRef = useRef<HTMLDivElement>(null);
   const confirmDialogResolverRef = useRef<((value: boolean) => void) | null>(null);
+  const confirmDialogQueueRef = useRef<Array<{ input: ConfirmDialogState; resolve: (value: boolean) => void }>>([]);
   const [runBrowserSessions, setRunBrowserSessions] = useState<Record<string, RunBrowserSessionState>>({});
   const [runTerminalOpenLinksInApp, setRunTerminalOpenLinksInApp] = useState<Record<string, boolean>>({});
   const {
@@ -1137,7 +1141,7 @@ export const App = () => {
     }
     mergeRunDetailForRun(runId, (previous) => ({
       ...previous,
-      steps: mergeOrderedRecords(result.steps, previous.steps),
+      steps: mergeOrderedRecords(previous.steps, result.steps),
       historyPage: result.page,
     }));
   }, [buildwarden, loadRunDetailForRun, mergeRunDetailForRun, runDetailsByIdRef]);
@@ -2269,6 +2273,10 @@ export const App = () => {
 
   const requestConfirmation = useCallback((input: ConfirmDialogState) => {
     return new Promise<boolean>((resolve) => {
+      if (confirmDialogResolverRef.current) {
+        confirmDialogQueueRef.current.push({ input, resolve });
+        return;
+      }
       confirmDialogResolverRef.current = resolve;
       setConfirmDialog(input);
     });
@@ -2276,8 +2284,21 @@ export const App = () => {
 
   const resolveConfirmation = useCallback((confirmed: boolean) => {
     const resolve = confirmDialogResolverRef.current;
-    confirmDialogResolverRef.current = null;
-    setConfirmDialog(null);
+    const next = confirmDialogQueueRef.current.shift() ?? null;
+    if (next) {
+      confirmDialogResolverRef.current = next.resolve;
+      // Close first and show the next prompt as a new dialog after a pause. Swapped in place, the
+      // focused Confirm button stayed mounted, so the second click of a double-click or a held
+      // Enter confirmed the queued request before its prompt was read. The new dialog focuses
+      // Cancel, like every confirmation.
+      setConfirmDialog(null);
+      window.setTimeout(() => {
+        if (confirmDialogResolverRef.current === next.resolve) setConfirmDialog(next.input);
+      }, QUEUED_CONFIRMATION_DELAY_MS);
+    } else {
+      confirmDialogResolverRef.current = null;
+      setConfirmDialog(null);
+    }
     resolve?.(confirmed);
   }, []);
 
@@ -5502,11 +5523,19 @@ export const App = () => {
       ) : null}
 
       <div data-ui="app-body" className="flex min-h-0 flex-1 text-[var(--ec-text)]">
-        <CommandPalette
-          open={commandPaletteOpen}
-          items={commandPaletteItems}
-          onClose={() => setCommandPaletteOpen(false)}
-        />
+        {commandPaletteOpen ? (
+          // A failed chunk load stays in the overlay instead of replacing the whole app.
+          // Close stands in for the palette's own Escape handling, which did not load.
+          <LazyPanelErrorBoundary floating label="command palette" onDismiss={() => setCommandPaletteOpen(false)}>
+            <Suspense fallback={null}>
+              <CommandPalette
+                open
+                items={commandPaletteItems}
+                onClose={() => setCommandPaletteOpen(false)}
+              />
+            </Suspense>
+          </LazyPanelErrorBoundary>
+        ) : null}
         <Sidebar
         projects={snapshot.projects}
         providerAccounts={snapshot.providerAccounts}

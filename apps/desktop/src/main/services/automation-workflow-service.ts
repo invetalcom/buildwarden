@@ -62,7 +62,7 @@ export class AutomationWorkflowService extends AppService<"activeWorkers" | "aut
 
   /** Workflow runs of an automation that are still going. Paused ones wait for a person and do not count. */
   hasActiveWorkflowRun(automationId: string): boolean {
-    return this.db.listAutomationWorkflowRuns({ automationId, statuses: ACTIVE_AUTOMATION_WORKFLOW_STATUSES, limit: 1 }).length > 0;
+    return this.db.hasAutomationWorkflowRunWithStatuses(automationId, ACTIVE_AUTOMATION_WORKFLOW_STATUSES);
   }
 
   /** True when a workflow started or used this run, so its end belongs to that workflow. */

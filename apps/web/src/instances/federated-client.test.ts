@@ -417,4 +417,13 @@ describe("integrated multi-instance workspace", () => {
     expect((b as unknown as Record<string, ReturnType<typeof vi.fn>>).getAttachmentBlob).toHaveBeenCalledWith(rawBlobId);
     expect(blob).toEqual({ blobId: scopedId("b", rawBlobId), dataBase64: "iVBORw0KGgo=" });
   });
+
+  it("treats countContextTokens as read-only without refreshing the host snapshot", async () => {
+    const { a, manager, client } = setup();
+    (a as unknown as Record<string, unknown>).countContextTokens = vi.fn(async () => ({ prompt: 5, history: 12 }));
+
+    const counts = await client.countContextTokens("hello", "world");
+    expect(counts).toEqual({ prompt: 5, history: 12 });
+    expect(manager.refresh).not.toHaveBeenCalled();
+  });
 });

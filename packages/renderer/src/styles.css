@@ -982,7 +982,7 @@ select option {
   color: var(--ec-secondary) !important;
 }
 
-.cm-editor :where(.tok-string, .tok-literal, .tok-inserted, .tok-url, .tok-link) {
+.cm-editor :where(.tok-string, .tok-string2, .tok-literal, .tok-inserted, .tok-url, .tok-link) {
   color: var(--ec-success) !important;
 }
 

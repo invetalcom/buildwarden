@@ -208,7 +208,7 @@ export const SidebarRunSections = ({ projects, organization = EMPTY_RUN_ORGANIZA
           projectId && "bg-[var(--ec-control)] text-[var(--ec-text)]")}
         optionClassName="px-2 py-1.5 text-xs" maxMenuHeightPx={280}
         searchable={projects.length > 8} searchPlaceholder="Find project…" searchAriaLabel="Find project"
-        options={[{ value: "", label: "All projects" }, ...projects.map((entry) => ({ value: entry.project.id, label: `${entry.project.name}${instances ? ` ? ${instances.instances.find((host) => host.id === parseScopedId(entry.project.id)?.instanceId)?.label ?? "Unknown instance"}` : ""}` }))]} />
+        options={[{ value: "", label: "All projects" }, ...projects.map((entry) => ({ value: entry.project.id, label: `${entry.project.name}${instances ? ` · ${instances.instances.find((host) => host.id === parseScopedId(entry.project.id)?.instanceId)?.label ?? "Unknown instance"}` : ""}` }))]} />
       <SidebarRunViewFilter value={preferences.view} counts={counts} includeOlderRuns={preferences.includeOlderRuns}
         onIncludeOlderRunsChange={(includeOlderRuns) => updatePreferences({ includeOlderRuns })}
         onChange={(view) => updatePreferences({ view })} />

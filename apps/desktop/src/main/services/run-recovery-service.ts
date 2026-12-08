@@ -1,6 +1,6 @@
 import { dirname, join } from "node:path";
 import type { Worker } from "node:worker_threads";
-import type { ProviderAccountRecord, RunRecord, RunRewindArchive, RunRewindInput, RunRewindResult } from "@buildwarden/shared";
+import { COUNCIL_ACTIVE_STATUSES, type ProviderAccountRecord, type RunRecord, type RunRewindArchive, type RunRewindInput, type RunRewindResult } from "@buildwarden/shared";
 import { executeRunRewind } from "../run-rewind-service";
 import { canonicalWorkspacePath, workspacePathsOverlap } from "../workspace-restore-safety";
 import { AppService } from "./app-service";
@@ -232,7 +232,8 @@ export class RunRecoveryService extends AppService<
       if (run.kind !== "standard" || this.db.getOrchestrationByCoordinatorRunId(run.id)) {
         throw new Error("Rewind is available for independent runs. Runs that delegated tasks, and the delegated runs, must stay aligned with their tasks.");
       }
-      if (this.db.listCouncilRounds(run.id).some((round) => ["reviewing", "assessing", "applying"].includes(round.status))) {
+      // The status column, so a round whose stored JSON is damaged still blocks the rewind.
+      if (this.db.hasCouncilRoundWithStatuses(run.id, COUNCIL_ACTIVE_STATUSES)) {
         throw new Error("Wait for validation and applying findings to finish before rewinding.");
       }
       if (this.db.listQueuedFollowUps("run", run.id).length) throw new Error("Remove queued follow-ups before rewinding.");
@@ -255,9 +256,9 @@ export class RunRecoveryService extends AppService<
   }
 
   async undoRunToLastPrompt(runId: string): Promise<void> {
-    const latest = this.db.listRunTurnRestorePoints(runId).at(-1);
-    if (latest) {
-      await this.rewindRun({ runId, restorePointId: latest.id, mode: "conversation-and-files" });
+    const latestId = this.db.getLatestRunTurnRestorePointId(runId);
+    if (latestId) {
+      await this.rewindRun({ runId, restorePointId: latestId, mode: "conversation-and-files" });
       return;
     }
     const initialRun = this.db.getRun(runId);

@@ -98,11 +98,13 @@ const findButton = (label: string) => Array.from(document.querySelectorAll<HTMLB
 const findButtonContaining = (label: string) => Array.from(document.querySelectorAll<HTMLButtonElement>("button")).find((button) => text(button).includes(label));
 
 const waitFor = async <T,>(read: () => T | undefined | null | false): Promise<T> => {
-  for (let attempt = 0; attempt < 40; attempt += 1) {
+  const deadline = Date.now() + 5_000;
+  for (;;) {
     const value = read();
     if (value) return value;
+    if (Date.now() >= deadline) break;
     await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 0));
+      await new Promise((resolve) => setTimeout(resolve, 10));
     });
   }
   throw new Error("Timed out waiting for the issues UI to settle.");

@@ -56,21 +56,12 @@ const parseGitDiffLinePath = (line: string): string => {
 
 const HUNK_HEADER_RE = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/;
 
-/**
- * Lightweight unified-diff stat parser with zero `@pierre/diffs` dependency so Run, Chat, and
- * Project pages do not pull the full diff renderer chunk just to count changed lines or files.
- */
-export const summarizeDiffStats = (
+const parseDiffStatEntries = (
   diffText: string,
-): {
-  totalFiles: number;
-  totalAdditions: number;
-  totalDeletions: number;
-  files: GitDiffFileStat[];
-} => {
+): Array<{ path: string; prevPath: string; additions: number; deletions: number }> => {
   const trimmed = diffText.trim();
   if (!trimmed || !looksLikeGitDiff(trimmed)) {
-    return { totalFiles: 0, totalAdditions: 0, totalDeletions: 0, files: [] };
+    return [];
   }
 
   const files: Array<{ path: string; prevPath: string; additions: number; deletions: number }> = [];
@@ -155,6 +146,22 @@ export const summarizeDiffStats = (
     }
   }
 
+  return files;
+};
+
+/**
+ * Lightweight unified-diff stat parser with zero `@pierre/diffs` dependency so Run, Chat, and
+ * Project pages do not pull the full diff renderer chunk just to count changed lines or files.
+ */
+export const summarizeDiffStats = (
+  diffText: string,
+): {
+  totalFiles: number;
+  totalAdditions: number;
+  totalDeletions: number;
+  files: GitDiffFileStat[];
+} => {
+  const files = parseDiffStatEntries(diffText);
   const stats: GitDiffFileStat[] = files.map((file) => ({
     path: file.path || file.prevPath || "Unknown file",
     additions: file.additions,
@@ -181,4 +188,16 @@ export const countChangedFilesInDiff = (diffText: string): number => {
   }
   const matches = trimmed.match(/^diff --git /gm);
   return matches?.length ?? 0;
+};
+
+/** Checks whether a unified diff touches `targetPath` (or its rename source) without loading `@pierre/diffs`. */
+export const diffTextHasFilePath = (diffText: string, targetPath: string | null | undefined): boolean => {
+  const target = targetPath ? normalizeDiffPathSegment(targetPath) : "";
+  if (!target || !diffText.trim()) return false;
+  const matches = (candidate: string | undefined): boolean => {
+    if (!candidate) return false;
+    const path = normalizeDiffPathSegment(candidate);
+    return path === target || path.endsWith(`/${target}`) || target.endsWith(`/${path}`);
+  };
+  return parseDiffStatEntries(diffText).some((file) => matches(file.path) || matches(file.prevPath));
 };

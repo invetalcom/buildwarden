@@ -237,6 +237,8 @@ export class RemoteAuthService {
   private readonly lastSessionAudit = new Map<string, { atMs: number; remoteAddress: string | null }>();
   private readonly lastSessionTouchMs = new Map<string, number>();
   private readonly failedAuthenticationAudits = new Map<string, { atMs: number; suppressed: number }>();
+  /** Bounded in-memory cache of active sessions, evicted immediately on revocation. */
+  private readonly sessionCache = new Map<string, RemoteAccessSessionRecord>();
 
   constructor(private readonly options: RemoteAuthServiceOptions) {
     if (options.credentialKey.byteLength < 32) {
@@ -312,6 +314,7 @@ export class RemoteAuthService {
       ...(options.audience ? { audience: options.audience } : {}),
     };
     this.options.store.createRemoteAccessSession(sessionRecord);
+    this.cacheSession(token, sessionRecord);
     this.audit("pairing-consumed", "success", {
       sessionId: sessionRecord.id,
       pairingGrantId: grant.id,
@@ -328,11 +331,20 @@ export class RemoteAuthService {
     if (!token) {
       return null;
     }
-    const session = this.options.store.getRemoteAccessSessionByTokenHash(this.hashCredential("session", token));
+    let session = this.sessionCache.get(token) ?? null;
+    if (!session) {
+      session = this.options.store.getRemoteAccessSessionByTokenHash(this.hashCredential("session", token));
+      if (session && !session.revokedAt) {
+        this.cacheSession(token, session);
+      }
+    }
     const authenticatedAt = this.now();
     this.maybePrune(authenticatedAt);
     if (!session || session.revokedAt || session.expiresAt <= authenticatedAt.toISOString() ||
         (options.clientOrigin !== undefined && session.clientOrigin !== options.clientOrigin)) {
+      if (session && (session.revokedAt || session.expiresAt <= authenticatedAt.toISOString())) {
+        this.sessionCache.delete(token);
+      }
       if (options.audit !== false) {
         this.auditFailedAuthentication(remoteAddress, authenticatedAt.getTime());
       }
@@ -393,10 +405,23 @@ export class RemoteAuthService {
     return this.options.store.listRemoteAccessSessions();
   }
 
+  private cacheSession(token: string, session: RemoteAccessSessionRecord): void {
+    this.sessionCache.delete(token);
+    this.sessionCache.set(token, session);
+    while (this.sessionCache.size > 128) {
+      const oldest = this.sessionCache.keys().next();
+      if (oldest.done) break;
+      this.sessionCache.delete(oldest.value);
+    }
+  }
+
   revokeSession(sessionId: string, remoteAddress: string | null = null): boolean {
     const revokedAt = this.now();
     this.maybePrune(revokedAt);
     const revoked = this.options.store.revokeRemoteAccessSession(sessionId, revokedAt.toISOString());
+    for (const [token, cached] of this.sessionCache) {
+      if (cached.id === sessionId) this.sessionCache.delete(token);
+    }
     this.lastSessionAudit.delete(sessionId);
     this.lastSessionTouchMs.delete(sessionId);
     if (revoked) {

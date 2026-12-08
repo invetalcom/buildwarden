@@ -42,7 +42,7 @@ import {
   Settings,
 } from "lucide-react";
 import { Spinner } from "../ui/motion";
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import type { CSSProperties, MouseEvent as ReactMouseEvent, ReactNode, RefObject } from "react";
 import { cn } from "../../lib/cn";
 import { formatAppErrorMessage } from "../../lib/app-error-message";
@@ -58,7 +58,7 @@ import { ForgeRequestActionBar } from "./ForgeRequestActionBar";
 import { ForgeChecksView } from "./ForgeChecksView";
 import type { ForgeRequestActionTarget } from "./forge-request-actions";
 import { AnchorDropdownPortal } from "./anchor-dropdown-portal";
-import { CodeMapView } from "./CodeMapView";
+const CodeMapView = lazy(() => import("./CodeMapView").then((module) => ({ default: module.CodeMapView })));
 import type {
   DiffLineCommentTarget,
   DiffPreviewFileSummary,
@@ -2592,16 +2592,25 @@ export const ProjectPrMrTab = ({
           <ManualDiffMessages visible={showManualControls} message={postMessage} error={postError} />
           <DiffReviewState visible={hasReviewState} state={reviewPanel} busy={reviewBusy} hasDiff={hasDiff} onRun={() => void runPrMrReview()} />
           {diffMapView ? (
-            <CodeMapView
-              className="flex-1"
-              load={loadProjectCodeMap}
-              diffText={diffText}
-              note="The map shows your local checkout of this project, which may be on a different branch than the request. Files that exist only in the request are placed by their changed lines. Import links cover JavaScript and TypeScript."
-              onSelectChange={(path) => {
-                setActiveDiffFilePath(path);
-                setDiffMapView(false);
-              }}
-            />
+            <Suspense
+              fallback={
+                <div className="flex min-h-0 flex-1 items-center justify-center gap-2 text-xs text-[var(--ec-muted)]" role="status">
+                  <Spinner className="h-4 w-4 text-[var(--ec-accent)]" aria-hidden />
+                  Loading code map...
+                </div>
+              }
+            >
+              <CodeMapView
+                className="flex-1"
+                load={loadProjectCodeMap}
+                diffText={diffText}
+                note="The map shows your local checkout of this project, which may be on a different branch than the request. Files that exist only in the request are placed by their changed lines. Import links cover JavaScript and TypeScript."
+                onSelectChange={(path) => {
+                  setActiveDiffFilePath(path);
+                  setDiffMapView(false);
+                }}
+              />
+            </Suspense>
           ) : (
           <div
             className={cn("grid min-h-0 flex-1 gap-2 overflow-hidden", fileNavigatorGridClass)}

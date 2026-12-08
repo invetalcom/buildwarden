@@ -19,6 +19,7 @@ import {
   type UnifiedProviderFamily,
 } from "@buildwarden/shared";
 import { DEFAULT_RUN_WORKSPACE_LAYOUT_PREFERENCE } from "./run-workspace-layout";
+import { parseStepMetadataJson as safeParseMetadata } from "../../lib/parse-step-metadata";
 
 export const EMPTY_SNAPSHOT: AppSnapshot = {
   projects: [],
@@ -73,14 +74,6 @@ export const DEFAULT_RUN_BROWSER_SESSION: RunBrowserSessionState = {
   history: ["about:blank"],
   historyIndex: 0,
   reloadKey: 0,
-};
-
-const safeParseMetadata = (value: string) => {
-  try {
-    return JSON.parse(value) as Record<string, unknown>;
-  } catch {
-    return {};
-  }
 };
 
 export const readRunTokenUsage = (usage: unknown): Partial<RunTokenUsage> | null => {

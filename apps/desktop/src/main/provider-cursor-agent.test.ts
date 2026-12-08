@@ -1,3 +1,4 @@
+import { EventEmitter } from "node:events";
 import { sessionInstructionPrompt } from "@buildwarden/agent-runtime";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
@@ -40,7 +41,7 @@ import {
   startCursorOrchestrationMcp,
   CursorShutdownCoordinator,
   endCursorProcessTree,
-  terminateCursorProcessTree,
+  terminateCursorProbeTree,
   type CursorStoredToolCall,
 } from "@buildwarden/provider-cursor-agent";
 
@@ -444,20 +445,39 @@ describe("CursorAgentProviderAdapter", () => {
     expect(bridgeFirst.registerCursorTool("cursor-2")).toBeUndefined();
   });
 
-  it("terminates the complete Cursor process tree on Windows", () => {
+  it("terminates the complete Cursor process tree on Windows and waits for it", async () => {
     const kill = vi.fn(() => true);
-    const killWindowsTree = vi.fn(() => true);
+    const killWindowsTree = vi.fn(async () => true);
 
-    terminateCursorProcessTree({ pid: 1234, kill }, "win32", killWindowsTree);
+    await endCursorProcessTree({ pid: 1234, kill }, "win32", undefined, killWindowsTree);
 
     expect(killWindowsTree).toHaveBeenCalledWith(1234);
     expect(kill).not.toHaveBeenCalled();
   });
 
-  it("falls back to ordinary Cursor process termination when tree cleanup fails", () => {
+  it("ends a timed-out probe tree without blocking and falls back when taskkill fails", () => {
+    const fakeKiller = () => {
+      const emitter = new EventEmitter() as EventEmitter & { unref: () => void };
+      emitter.unref = vi.fn();
+      return emitter;
+    };
+    const kill = vi.fn(() => true);
+    const succeeded = fakeKiller();
+    terminateCursorProbeTree({ pid: 1234, kill }, "win32", () => succeeded);
+    succeeded.emit("close", 0);
+    expect(kill).not.toHaveBeenCalled();
+
+    const failed = fakeKiller();
+    terminateCursorProbeTree({ pid: 1234, kill }, "win32", () => failed);
+    failed.emit("error", new Error("spawn taskkill.exe ENOENT"));
+    failed.emit("close", 1);
+    expect(kill).toHaveBeenCalledOnce();
+  });
+
+  it("falls back to ordinary Cursor process termination when tree cleanup fails", async () => {
     const kill = vi.fn(() => true);
 
-    terminateCursorProcessTree({ pid: 1234, kill }, "win32", () => false);
+    await endCursorProcessTree({ pid: 1234, kill }, "win32", undefined, async () => false);
 
     expect(kill).toHaveBeenCalledOnce();
   });

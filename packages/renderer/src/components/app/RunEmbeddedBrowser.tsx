@@ -127,9 +127,10 @@ export const RunEmbeddedBrowser = ({
     const target = focusBeforeInspectRef.current;
     focusBeforeInspectRef.current = null;
     if (!target?.isConnected) return;
-    requestAnimationFrame(() => {
+    const focusFrame = requestAnimationFrame(() => {
       if (target.isConnected) target.focus({ preventScroll: true });
     });
+    return () => cancelAnimationFrame(focusFrame);
   }, [browserState.inspecting]);
 
   useEffect(() => {
@@ -194,9 +195,12 @@ export const RunEmbeddedBrowser = ({
   useEffect(() => {
     if (!desktopSurface) return;
     let frame = 0;
+    let disposed = false;
+    let lastSurfaceKey: string | null = null;
     const syncSurface = () => {
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
+        if (disposed) return;
         const element = surfaceRef.current;
         const bounds = element ? getNativeSurfaceBounds(element) : null;
         const visible = Boolean(uiActive && ready && bounds && !isNativeSurfaceOccluded());
@@ -212,7 +216,14 @@ export const RunEmbeddedBrowser = ({
             }).catch(() => undefined);
           }
         }
+        const surfaceKey = `${String(nextBounds.x)},${String(nextBounds.y)},${String(nextBounds.width)},${String(nextBounds.height)},${visible ? "1" : "0"}`;
+        if (surfaceKey === lastSurfaceKey) return;
+        lastSurfaceKey = surfaceKey;
         void buildwarden.setRunBrowserDesktopSurface({ runId, bounds: nextBounds, visible }).catch((surfaceError: unknown) => {
+          if (lastSurfaceKey === surfaceKey) {
+            lastSurfaceKey = null;
+          }
+          if (disposed) return;
           setError(surfaceError instanceof Error ? surfaceError.message : "Could not position the browser surface.");
         });
       });
@@ -225,6 +236,7 @@ export const RunEmbeddedBrowser = ({
     window.visualViewport?.addEventListener("scroll", syncSurface);
     syncSurface();
     return () => {
+      disposed = true;
       cancelAnimationFrame(frame);
       observer?.disconnect();
       unsubscribeOcclusion();

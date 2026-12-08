@@ -176,6 +176,7 @@ describe("remote operation registry", () => {
       | "getChatDetail"
       | "getAttachmentBlob"
       | "getStepContent"
+      | "countContextTokens"
       | "getEarlierChatHistory"
       | "listChats"
       | "listChatsWithSteps"

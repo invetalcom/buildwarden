@@ -229,12 +229,20 @@ export class HostTerminalService implements HostTerminal {
   }
 
   write(input: RunTerminalWriteInput): void {
-    this.sessions.get(input.sessionId)?.proc.write(input.data);
+    try {
+      this.sessions.get(input.sessionId)?.proc.write(input.data);
+    } catch {
+      // ConPTY can throw synchronously if the shell exited just before this IPC arrived.
+    }
   }
 
   resize(input: RunTerminalResizeInput): void {
     if (input.cols > 0 && input.rows > 0) {
-      this.sessions.get(input.sessionId)?.proc.resize(input.cols, input.rows);
+      try {
+        this.sessions.get(input.sessionId)?.proc.resize(input.cols, input.rows);
+      } catch {
+        // Ignore resize races against an already-exited PTY.
+      }
     }
   }
 
