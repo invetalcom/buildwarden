@@ -19,7 +19,7 @@ import { cn } from "../../lib/cn";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { AnchorDropdownPortal } from "./anchor-dropdown-portal";
-import { RunForgeRequestBadge } from "./RunForgeRequestPanel";
+import { RunForgeRequestBadge } from "./RunForgeRequestBadge";
 import { runForgeReadinessColor } from "./run-forge-ui";
 import { formatRunRelativeTime } from "./run-summary-format";
 import { describeLinkSource, describeWakeBudget, describeWakeResult, prWatchButtonLabel, resolveManualRequestUrl } from "./pr-watch-ui";
