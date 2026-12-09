@@ -1,7 +1,7 @@
 import { sessionInstructionPrompt } from "@buildwarden/agent-runtime";
 import { getCursorAgentBinaryPath, getDefaultCursorAgentBinaryPath } from "./configuration";
 export { getCursorAgentBinaryPath, getDefaultCursorAgentBinaryPath, getCursorAgentBinaryPathCandidates } from "./configuration";
-import { markAgentProcess, presentToolResult, RESPONSE_PRESENTATION_INSTRUCTIONS, toolPresentation } from "@buildwarden/shared";
+import { markAgentProcess, presentToolResult, requestOneTimeApproval, RESPONSE_PRESENTATION_INSTRUCTIONS, toolPresentation } from "@buildwarden/shared";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import {
   listProcesses,
@@ -136,6 +136,7 @@ type CursorRuntimeOptions = {
   nativeCommand?: boolean;
   modelId: string;
   mode: RunMode;
+  isChat?: boolean;
   yoloMode?: boolean;
   modelConfig?: Record<string, unknown>;
   providerOptions?: ProviderExecutionOptions;
@@ -2624,6 +2625,7 @@ class CursorAcpRuntime {
 
   private async handlePermissionRequest(params: unknown): Promise<Record<string, unknown>> {
     const { allowOnce, allowAlways, reject } = selectCursorPermissionOptions(params);
+    if (this.options.signal.aborted) return permissionResponse(reject);
     const permissionTool = getPermissionTool(params);
     const previousTool = permissionTool ? this.toolStates.get(permissionTool.id) : undefined;
     const tool = mergeCursorPermissionToolState(previousTool, params);
@@ -2661,6 +2663,7 @@ class CursorAcpRuntime {
         return permissionResponse(reject);
       }
       const decision = await this.options.requestShellApproval(command);
+      if (this.options.signal.aborted) return permissionResponse(reject);
       if (decision === "allow-always" || decision === "allow-for-run") {
         return permissionResponse(allowAlways);
       }
@@ -2668,6 +2671,13 @@ class CursorAcpRuntime {
         return permissionResponse(allowOnce);
       }
       return permissionResponse(reject);
+    }
+    if (this.options.isChat && allowOnce && allowOnce !== reject) {
+      const approved = await requestOneTimeApproval(this.options.requestUserInput, {
+        title: "Cursor tool approval", details: JSON.stringify(params),
+        metadata: { provider: "cursor-agent", rawRequestParams: params },
+      }, this.options.signal);
+      return permissionResponse(approved ? allowOnce : reject);
     }
     return permissionResponse(this.options.mode === "code" ? allowOnce : reject);
   }
@@ -2965,6 +2975,7 @@ const cursorRuntimeFromRunInput = (
     nativeCommand: input.nativeCommand,
     modelId: input.modelId,
     mode: input.mode,
+    isChat: input.isChat,
     yoloMode: input.yoloMode,
     modelConfig: input.modelConfig,
     providerOptions: input.providerOptions,

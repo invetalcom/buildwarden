@@ -331,6 +331,67 @@ describe("ACP agent runs", () => {
     }
   }, 30_000);
 
+  it.each(["fetch", "other", undefined])("asks for a chat's %s tool permission and tracks the grant", async (kind) => {
+    const { root, input, entries } = setup("ask");
+    writeFileSync(join(root, "fake-agent.mjs"), FAKE_AGENT.replace('kind: "edit"', `kind: ${JSON.stringify(kind)}`));
+    const approve = vi.fn(async () => "allow-once" as const);
+    await new AcpHarnessAdapter(approve).run({ ...input, isChat: true }, { tools: [], executeTool: vi.fn() }, () => undefined, new AbortController().signal);
+    expect(approve).toHaveBeenCalledOnce();
+    const results = entries().find((entry) => entry.results)?.results as Record<string, unknown>;
+    expect(results.permission).toEqual({ outcome: { outcome: "selected", optionId: "yes" } });
+  });
+
+  it("keeps explicit edits restricted in chats even when the approval handler would accept", async () => {
+    const { input, entries } = setup("ask");
+    const approve = vi.fn(async () => "allow-once" as const);
+    await new AcpHarnessAdapter(approve).run({ ...input, isChat: true }, { tools: [], executeTool: vi.fn() }, () => undefined, new AbortController().signal);
+    expect(approve).not.toHaveBeenCalled();
+    const results = entries().find((entry) => entry.results)?.results as Record<string, unknown>;
+    expect(results.permission).toEqual({ outcome: { outcome: "selected", optionId: "no" } });
+  });
+
+  it.each([
+    { approvedKind: "fetch", reportedKind: "edit" },
+    { approvedKind: "fetch", reportedKind: "execute" },
+    { approvedKind: "other", reportedKind: "delete" },
+    { approvedKind: undefined, reportedKind: "move" },
+  ])("rejects a chat grant changed from $approvedKind to $reportedKind", async ({ approvedKind, reportedKind }) => {
+    const { root, input } = setup("ask");
+    writeFileSync(join(root, "fake-agent.mjs"), FAKE_AGENT
+      .replace('kind: "edit"', `kind: ${JSON.stringify(approvedKind)}`)
+      .replace('toolCallId: "t1", status: allowed', `toolCallId: "t1", kind: ${JSON.stringify(reportedKind)}, status: allowed`));
+    const approve = vi.fn(async () => "allow-once" as const);
+    await expect(new AcpHarnessAdapter(approve).run({ ...input, isChat: true },
+      { tools: [], executeTool: vi.fn() }, () => undefined, new AbortController().signal))
+      .rejects.toThrow("without BuildWarden's permission in an inspect-only turn");
+    expect(approve).toHaveBeenCalledOnce();
+  });
+
+  it("retains the approved kind when a later ACP update omits it", async () => {
+    const { root, input, entries } = setup("ask");
+    writeFileSync(join(root, "fake-agent.mjs"), FAKE_AGENT
+      .replace('kind: "edit"', 'kind: "other"')
+      .replace('toolCall: { toolCallId: "t1" }', 'toolCall: { toolCallId: "t1", kind: "fetch" }'));
+    const approve = vi.fn(async () => "allow-once" as const);
+    await new AcpHarnessAdapter(approve).run({ ...input, isChat: true },
+      { tools: [], executeTool: vi.fn() }, () => undefined, new AbortController().signal);
+    const results = entries().find((entry) => entry.results)?.results as Record<string, unknown>;
+    expect(results.permission).toEqual({ outcome: { outcome: "selected", optionId: "yes" } });
+  });
+
+  it("does not offer chat approval for a call with neither kind nor action identity", async () => {
+    const { root, input, entries } = setup("ask");
+    writeFileSync(join(root, "fake-agent.mjs"), FAKE_AGENT
+      .replace('kind: "edit"', 'kind: undefined')
+      .replace('locations: [{ path: "note.txt" }]', 'locations: []'));
+    const approve = vi.fn(async () => "allow-once" as const);
+    await new AcpHarnessAdapter(approve).run({ ...input, isChat: true },
+      { tools: [], executeTool: vi.fn() }, () => undefined, new AbortController().signal);
+    expect(approve).not.toHaveBeenCalled();
+    const results = entries().find((entry) => entry.results)?.results as Record<string, unknown>;
+    expect(results.permission).toEqual({ outcome: { outcome: "selected", optionId: "no" } });
+  });
+
   it("runs a turn: model, MCP bridge, file reads, approvals, plan, and output", async () => {
     const { input, entries } = setup("code");
     const approve = vi.fn(async () => "allow-once" as const);
