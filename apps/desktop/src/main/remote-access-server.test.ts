@@ -39,6 +39,7 @@ import {
 } from "@buildwarden/shared";
 import { afterEach, describe, expect, expectTypeOf, it, vi } from "vitest";
 import { markDatabaseAsEarlierBuild } from "./__fixtures__/legacy-database";
+import { registerUserInputRemoteOperations } from "./user-input-remote";
 
 const emptySnapshot = {
   projects: [],
@@ -446,6 +447,27 @@ describe("remote operation registry", () => {
     expect(failed).toMatchObject({ ok: false, error: { code: "operation-failed", message: "The operation failed." } });
     expect(JSON.stringify(failed)).not.toContain("sensitive internal detail");
     expect(onOperationError).toHaveBeenCalledOnce();
+  });
+
+  it("requires chat and approval scopes before forwarding or replaying chat answers", async () => {
+    const registry = new RemoteOperationRegistry(undefined, await createDatabase());
+    const controller = { respondToRunUserInput: vi.fn(async () => undefined), respondToChatUserInput: vi.fn(async () => undefined) };
+    registerUserInputRemoteOperations(registry, controller);
+    const request = {
+      protocolVersion: REMOTE_ACCESS_PROTOCOL_VERSION, requestId: "chat-answer", idempotencyKey: "answer-1",
+      method: "respondToChatUserInput", args: ["chat-1", "request-1", { approval: "Allow once" }],
+    };
+    for (const scopes of [["state:read", "chat:operate"], ["state:read", "approval:respond"]] as const) {
+      await expect(registry.dispatch(request, scopes, "session-1")).resolves.toMatchObject({ ok: false, error: { code: "forbidden" } });
+    }
+    expect(controller.respondToChatUserInput).not.toHaveBeenCalled();
+    await expect(registry.dispatch(request, ["chat:operate", "approval:respond"], "session-1")).resolves.toMatchObject({ ok: true });
+    expect(controller.respondToChatUserInput).toHaveBeenCalledExactlyOnceWith("chat-1", "request-1", { approval: "Allow once" });
+    await expect(registry.dispatch(request, ["chat:operate"], "session-1")).resolves.toMatchObject({ ok: false, error: { code: "forbidden" } });
+    expect(controller.respondToChatUserInput).toHaveBeenCalledOnce();
+    // Gate every answer, including older prompts with no approval metadata, as runs do.
+    await expect(registry.dispatch({ ...request, idempotencyKey: "answer-2", args: ["chat-1", "question-2", { goal: "Web" }] },
+      ["chat:operate"], "session-1")).resolves.toMatchObject({ ok: false, error: { code: "forbidden" } });
   });
 
   it("requires every composite scope for adoption and active-team refresh mutations", async () => {

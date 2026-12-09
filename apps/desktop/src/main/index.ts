@@ -1,6 +1,7 @@
 import { isAttachmentBlobId, isAutomationScheduleKind, isSkillImportInput, isSkillSelection } from "@buildwarden/shared";
 import { configureMcpStdioRelay } from "@buildwarden/agent-runtime";
 import { OutsideAgentMcp } from "./outside-agent-mcp";
+import { registerUserInputRemoteOperations } from "./user-input-remote";
 import { startAttachmentStorageMaintenance } from "./attachment-storage-maintenance";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -866,10 +867,6 @@ const bootstrap = async (): Promise<void> => {
     return (args.length === 3 || args.length === 4) && typeof args[0] === "string" &&
       typeof args[1] === "string" && typeof args[2] === "string" && decisions.has(args[2]) && optionalRemoteRecord(args[3]);
   });
-  const validateUserInput = defineRemoteArgsValidator<"respondToRunUserInput">((args) =>
-    args.length === 3 && typeof args[0] === "string" && typeof args[1] === "string" && isRemoteRecord(args[2]) &&
-    Object.values(args[2]).every((answer) => typeof answer === "string" ||
-      (Array.isArray(answer) && answer.every((item) => typeof item === "string"))));
   const validateChatInput = defineRemoteArgsValidator<"createChat">(
     (args) => args.length === 1 && hasRemoteStringFields(args[0], ["providerAccountId", "modelId", "prompt"]),
   );
@@ -1413,15 +1410,8 @@ const bootstrap = async (): Promise<void> => {
     "approval:respond",
     true,
   );
-  remoteOperations.register(
-    "respondToRunUserInput",
-    (runId, requestId, answers) => controller.respondToRunUserInput(runId, requestId, answers),
-    validateUserInput,
-    "approval:respond",
-    true,
-  );
+  registerUserInputRemoteOperations(remoteOperations, controller);
   remoteOperations.register("createChat", (input) => controller.createChat(input), validateChatInput, "chat:operate", true);
-  remoteOperations.register("respondToChatUserInput", (chatId, requestId, answers) => controller.respondToChatUserInput(chatId, requestId, answers), validateUserInput, "chat:operate", true);
   remoteOperations.register("createRunChat", (runId, input) => controller.createRunChat(runId, input), validateRunChatInput, "chat:operate", true);
   remoteOperations.register("followUpChat", (chatId, prompt, options) => controller.followUpChat(chatId, prompt, options), validateFollowUpChat, "chat:operate", true);
   remoteOperations.register("queueChatFollowUp", (chatId, prompt, options, delivery) =>
