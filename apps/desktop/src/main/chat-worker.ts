@@ -12,7 +12,7 @@ import type {
   RunUserInputRequest,
 } from "@buildwarden/shared";
 import { randomUUID } from "node:crypto";
-import { isSteerOutcomeUnknownError, isThemeToolName } from "@buildwarden/shared";
+import { isSteerOutcomeUnknownError, isThemeToolName, requestOneTimeApproval } from "@buildwarden/shared";
 import { createUserInputToolContext } from "./user-input-tool";
 import { THEME_TOOLS } from "./design-theme-service";
 import { PendingHostToolRequests } from "./pending-host-tool-requests";
@@ -118,14 +118,21 @@ const executeHostTool = async (call: RunToolCall): Promise<RunToolResult> => {
 const hostTools = request.themeToolsEnabled ? THEME_TOOLS : [];
 
 const requestChatShellApproval: ApprovalRequester = async (command, options) => {
-  // Chats have no interactive approval UI: allow only allowlisted shell commands and deny all other approvals.
-  if (options?.approvalKey) return "deny";
-  try {
-    await authorizeShellCommand(command, { shellAllowlistExtra: request.shellAllowlistExtra });
-    return "allow-once";
-  } catch {
-    return "deny";
+  if (controller.signal.aborted) return "deny";
+  // Non-shell tools must never borrow permission from a matching command allowlist.
+  if (!options?.approvalKey) {
+    try {
+      await authorizeShellCommand(command, { shellAllowlistExtra: request.shellAllowlistExtra });
+      return controller.signal.aborted ? "deny" : "allow-once";
+    } catch {
+      // The provider's requested command needs an explicit, one-time decision.
+    }
   }
+  return await requestOneTimeApproval(requestUserInput, {
+    title: options?.approvalKey ? "Tool approval" : "Command approval",
+    details: command,
+    metadata: { provider: request.providerType, command, approvalKey: options?.approvalKey },
+  }, controller.signal) ? "allow-once" : "deny";
 };
 
 const run = async () => {
@@ -135,7 +142,10 @@ const run = async () => {
       providerType: request.providerType,
     });
     const harness = await createHarnessAdapter(request.providerType, {
-      requestShellApproval: requestChatShellApproval,
+      // Codex has a native approval bridge through requestUserInput, including the
+      // command, reason and permission scope. Keep those details instead of routing
+      // its requests through the command-only callback.
+      requestShellApproval: request.providerType === "codex-cli" ? undefined : requestChatShellApproval,
       requestUserInput,
     });
     activeHarness = harness;

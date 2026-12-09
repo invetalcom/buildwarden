@@ -98,12 +98,29 @@ describe("Codex approval requests", () => {
     await vi.waitFor(() => expect(responses).toEqual([{ id: 7, result: { permissions: {}, scope: "turn" } }]));
   });
 
-  it("uses chat's question bridge when no shell approval handler exists", async () => {
-    const requestUserInput = vi.fn(async () => ({ approval: "Allow once" }));
+  it.each([
+    { answer: "Allow once", decision: "accept" },
+    { answer: "Deny", decision: "cancel" },
+  ])("waits for chat approval before responding with $decision to a sandbox retry", async ({ answer, decision }) => {
+    let resolveAnswer!: (answers: RunUserInputAnswers) => void;
+    const requestUserInput = vi.fn<(request: RunUserInputRequest) => Promise<RunUserInputAnswers>>(
+      () => new Promise((resolve) => { resolveAnswer = resolve; }),
+    );
     const { send, responses } = createSession(requestUserInput);
-    send("item/commandExecution/requestApproval", { command: "echo test", cwd: "C:\\repo" });
-    await vi.waitFor(() => expect(responses).toEqual([{ id: 7, result: { decision: "accept" } }]));
-    expect(requestUserInput).toHaveBeenCalledOnce();
+    const reason = "May I resolve the Google reference link so I can match its visual style?";
+    const command = 'curl.exe -I -L --max-time 30 "https://share.google/reference"';
+    send("item/commandExecution/requestApproval", {
+      kind: "command", command, reason, cwd: "C:\\repo",
+      availableDecisions: ["accept", { acceptWithExecpolicyAmendment: { execpolicy_amendment: ["curl.exe", "-I", "-L"] } }, "cancel"],
+    });
+    await vi.waitFor(() => expect(requestUserInput).toHaveBeenCalledOnce());
+    expect(responses).toEqual([]);
+    const question = requestUserInput.mock.calls[0]?.[0]?.questions?.[0];
+    expect(question?.question).toContain(reason);
+    expect(question?.question).toContain("curl.exe");
+    expect(question?.options).toEqual([{ label: "Deny" }, { label: "Allow once" }]);
+    resolveAnswer({ approval: answer });
+    await vi.waitFor(() => expect(responses).toEqual([{ id: 7, result: { decision } }]));
   });
 
   it.each([

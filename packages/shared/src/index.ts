@@ -2033,6 +2033,8 @@ export class SteerOutcomeUnknownError extends Error {
 export const isSteerOutcomeUnknownError = (error: unknown): boolean =>
   typeof error === "object" && error !== null && (error as { outcomeUnknown?: unknown }).outcomeUnknown === true;
 
+export { requestOneTimeApproval } from "./action-approval";
+
 export type ShellApprovalDecision = "allow-once" | "allow-for-run" | "allow-always" | "deny";
 
 /**

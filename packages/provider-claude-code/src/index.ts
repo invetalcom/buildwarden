@@ -2,7 +2,7 @@ import { ClaudeBackgroundWork } from "./background-work";
 export { readClaudeBackgroundAgentTasks } from "./background-work";
 import { hasClaudeManagedMcpConfig, resolveClaudeCodeBinaryPath } from "./configuration";
 export { resolveClaudeCodeBinaryPath, readClaudeCodeReleaseChannel } from "./configuration";
-import { presentToolResult, RESPONSE_PRESENTATION_INSTRUCTIONS, toolPresentation } from "@buildwarden/shared";
+import { presentToolResult, requestOneTimeApproval, RESPONSE_PRESENTATION_INSTRUCTIONS, toolPresentation } from "@buildwarden/shared";
 import { Buffer } from "node:buffer";
 import { spawn } from "node:child_process";
 import { join } from "node:path";
@@ -2008,6 +2008,7 @@ export const buildClaudeCanUseTool = (options: ClaudeTurnExecutionOptions): CanU
       return claudePermissionDenied("Shell command execution requires approval, which is not available in this session.");
     }
     const decision = await options.requestShellApproval(command);
+    if (callbackOptions.signal.aborted || options.signal.aborted) return claudePermissionDenied("Run cancelled.");
     if (decision === "deny") return claudePermissionDenied("User denied shell command execution.");
     const suggestions = shouldApplyClaudeSessionPermissions(decision) ? callbackOptions.suggestions : undefined;
     return claudePermissionAllowed(input, suggestions);
@@ -2017,6 +2018,17 @@ export const buildClaudeCanUseTool = (options: ClaudeTurnExecutionOptions): CanU
     return options.inputMode === "code"
       ? claudePermissionAllowed(input, callbackOptions.suggestions)
       : claudePermissionDenied("BuildWarden only allows file edits in code mode.");
+  }
+
+  if (options.isChat && normalizedToolName !== "enterplanmode") {
+    const approved = await requestOneTimeApproval(options.requestUserInput, {
+      title: "Claude tool approval",
+      details: `${toolName}\n${JSON.stringify(input)}`,
+      metadata: { provider: "claude-code", toolName, callId: callbackOptions.toolUseID, rawToolInput: input },
+    }, callbackOptions.signal);
+    return approved && !options.signal.aborted
+      ? claudePermissionAllowed(input)
+      : claudePermissionDenied("The tool request was not approved.");
   }
 
   return options.inputMode === "code"

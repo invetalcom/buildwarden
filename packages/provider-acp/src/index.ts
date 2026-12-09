@@ -661,9 +661,13 @@ export class AcpHarnessAdapter implements HarnessAdapter {
             if (approvedCommand) approvedCommands.push(approvedCommand);
             return permissionOutcome(allowOnce);
           }
-          return permissionOutcome(pickPermissionOption(params, ["reject_once", "reject_always"]));
+          // Chats can ask about fetches and external tools. Explicit file edits and
+          // mode changes remain restricted; a grant below is tracked by tool-call id.
+          if (!input.isChat || (kind !== "fetch" && kind !== "other" && kind !== undefined)) {
+            return permissionOutcome(pickPermissionOption(params, ["reject_once", "reject_always"]));
+          }
         }
-        const description = describeToolCall(merged);
+        const description = input.isChat ? `${describeToolCall(merged)}\n${JSON.stringify(merged)}` : describeToolCall(merged);
         // BuildWarden remembers run-wide and permanent approvals itself. The agent's own
         // `allow_always` would let it save the choice in its settings, past this run and past
         // BuildWarden's control, so it is never selected. An agent that offers no one-time

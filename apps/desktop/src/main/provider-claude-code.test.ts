@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import type { HarnessToolContext } from "@buildwarden/shared";
+import type { HarnessToolContext, RunUserInputAnswers, RunUserInputRequest } from "@buildwarden/shared";
 import {
   buildClaudeCodeArgs,
   buildClaudeCanUseTool,
@@ -24,6 +24,36 @@ import {
 } from "../../../../packages/provider-claude-code/src";
 
 describe("ClaudeCodeProviderAdapter", () => {
+  it.each(["WebFetch", "WebSearch", "mcp__external__lookup"])("asks before using %s in a chat", async (toolName) => {
+    let answer!: (answers: RunUserInputAnswers) => void;
+    const requestUserInput = vi.fn<(request: RunUserInputRequest) => Promise<RunUserInputAnswers>>(
+      () => new Promise((resolve) => { answer = resolve; }),
+    );
+    const signal = new AbortController().signal;
+    const canUseTool = buildClaudeCanUseTool({
+      runId: "chat", cwd: ".", prompt: "Style", modelId: "sonnet", inputMode: "ask", isChat: true, signal, requestUserInput,
+    });
+    const input = { url: "https://example.com" };
+    const result = canUseTool(toolName, input, { signal, suggestions: [], toolUseID: "tool", requestId: "request" });
+    await vi.waitFor(() => expect(requestUserInput).toHaveBeenCalledOnce());
+    expect(requestUserInput.mock.calls[0]?.[0].questions?.[0].question).toContain("https://example.com");
+    answer({ approval: "Allow once" });
+    await expect(result).resolves.toEqual({ behavior: "allow", updatedInput: input });
+  });
+
+  it.each(["Deny", "cancel"])("does not grant Claude web access after %s", async (answer) => {
+    const controller = new AbortController();
+    const canUseTool = buildClaudeCanUseTool({
+      runId: "chat", cwd: ".", prompt: "Style", modelId: "sonnet", inputMode: "ask", isChat: true, signal: controller.signal,
+      requestUserInput: async () => {
+        if (answer === "cancel") controller.abort();
+        return { approval: answer === "cancel" ? "Allow once" : answer };
+      },
+    });
+    await expect(canUseTool("WebFetch", { url: "https://example.com" }, {
+      signal: controller.signal, suggestions: [], toolUseID: "tool", requestId: "request",
+    })).resolves.toMatchObject({ behavior: "deny" });
+  });
   it("allows only advertised host tools on the owned MCP server in ask mode", async () => {
     const signal = new AbortController().signal;
     const canUseTool = buildClaudeCanUseTool({ runId: "r", cwd: ".", prompt: "inspect", modelId: "sonnet", inputMode: "ask", signal,

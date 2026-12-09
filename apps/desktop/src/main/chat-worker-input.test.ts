@@ -1,15 +1,16 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { HarnessToolContext } from "@buildwarden/shared";
+import type { ApprovalRequester, HarnessToolContext } from "@buildwarden/shared";
 
 const mocks = vi.hoisted(() => ({
   on: vi.fn<(event: string, callback: (message: Record<string, unknown>) => void) => void>(),
   postMessage: vi.fn(),
   run: vi.fn(),
   createHarnessAdapter: vi.fn(),
+  request: { runId: "chat-1", providerType: "codex-cli", worktreePath: ".", themeToolsEnabled: true },
 }));
 vi.mock("node:worker_threads", () => ({
   parentPort: { on: mocks.on, postMessage: mocks.postMessage },
-  workerData: { request: { runId: "chat-1", providerType: "codex-cli", worktreePath: ".", themeToolsEnabled: true } },
+  workerData: { request: mocks.request },
 }));
 vi.mock("./harness-adapters", () => ({
   createHarnessAdapter: (...args: unknown[]) => {
@@ -18,7 +19,7 @@ vi.mock("./harness-adapters", () => ({
   },
 }));
 vi.mock("./logger", () => ({ logInfo: vi.fn(), logError: vi.fn() }));
-afterEach(() => { vi.resetModules(); vi.clearAllMocks(); });
+afterEach(() => { vi.resetModules(); vi.clearAllMocks(); mocks.request.providerType = "codex-cli"; });
 
 const start = async () => {
   mocks.run.mockImplementation(async (_request: unknown, context: HarnessToolContext) => {
@@ -45,6 +46,14 @@ describe("chat worker questions", () => {
       type: "done", result: expect.objectContaining({ summary: JSON.stringify({ answers: { goal: "AI" } }) }),
     })));
   });
+  it("routes Codex approvals through the chat question bridge instead of the allowlist-only callback", async () => {
+    mocks.run.mockResolvedValue({ summary: "ok", responseId: null, usage: { inputTokens: 0, outputTokens: 0 } });
+    await import("./chat-worker");
+    await vi.waitFor(() => expect(mocks.createHarnessAdapter).toHaveBeenCalledWith("codex-cli", {
+      requestShellApproval: undefined,
+      requestUserInput: expect.any(Function),
+    }));
+  });
   it("offers the theme tools and lets the main process run them", async () => {
     mocks.run.mockImplementation(async (_request: unknown, context: HarnessToolContext) => {
       expect(context.tools.map((tool) => tool.name)).toEqual(expect.arrayContaining(["buildwarden_theme_read", "buildwarden_theme_set"]));
@@ -67,7 +76,8 @@ describe("chat worker questions", () => {
     await vi.waitFor(() => expect(mocks.postMessage).toHaveBeenCalledWith({ type: "error", error: "Chat cancelled." }));
     expect(mocks.postMessage.mock.calls.some(([message]) => message.type === "done")).toBe(false);
   });
-  it("allows only allowlisted shell commands in chat approval checks", async () => {
+  it("still runs allowlisted chat commands without prompting", async () => {
+    mocks.request.providerType = "claude-code";
     mocks.run.mockResolvedValue({ summary: "ok", responseId: null, usage: { inputTokens: 0, outputTokens: 0 } });
     await import("./chat-worker");
     await vi.waitFor(() => expect(mocks.createHarnessAdapter).toHaveBeenCalled());
@@ -76,8 +86,44 @@ describe("chat worker questions", () => {
     };
     expect(options.requestShellApproval).toBeTypeOf("function");
     await expect(options.requestShellApproval!("git status --short")).resolves.toBe("allow-once");
-    await expect(options.requestShellApproval!("rm -rf .")).resolves.toBe("deny");
-    await expect(options.requestShellApproval!("git status && rm -rf .")).resolves.toBe("deny");
-    await expect(options.requestShellApproval!("anything", { approvalKey: "acp:agent:edit:file" })).resolves.toBe("deny");
+    expect(mocks.postMessage.mock.calls.some(([message]) => message.type === "user-input-request")).toBe(false);
+  });
+
+  it.each(["claude-code", "cursor-agent", "acp"])("waits for explicit chat command approval for %s", async (provider) => {
+    mocks.request.providerType = provider;
+    mocks.run.mockImplementation(async () => {
+      const options = mocks.createHarnessAdapter.mock.calls[0]?.[1] as { requestShellApproval: ApprovalRequester };
+      const decision = await options.requestShellApproval('curl.exe -I "https://example.com"');
+      return { summary: decision, responseId: null, usage: { inputTokens: 0, outputTokens: 0 } };
+    });
+    await import("./chat-worker");
+    await vi.waitFor(() => expect(mocks.postMessage).toHaveBeenCalledWith(expect.objectContaining({ type: "user-input-request" })));
+    const prompt = mocks.postMessage.mock.calls.find(([message]) => message.type === "user-input-request")?.[0];
+    expect(prompt.questions[0].question).toContain('curl.exe -I "https://example.com"');
+    expect(mocks.postMessage.mock.calls.some(([message]) => message.type === "done")).toBe(false);
+    const listener = mocks.on.mock.calls.find(([event]) => event === "message")?.[1];
+    listener?.({ type: "user-input-response", requestId: prompt.requestId, answers: { approval: "Allow once" } });
+    await vi.waitFor(() => expect(mocks.postMessage).toHaveBeenCalledWith(expect.objectContaining({
+      type: "done", result: expect.objectContaining({ summary: "allow-once" }),
+    })));
+  });
+
+  it.each(["Deny", "yes", "cancel"])("does not approve a tool after %s", async (answer) => {
+    mocks.request.providerType = "acp";
+    mocks.run.mockImplementation(async () => {
+      const options = mocks.createHarnessAdapter.mock.calls[0]?.[1] as { requestShellApproval: ApprovalRequester };
+      // A tool whose description matches a safe command still needs its own approval.
+      const decision = await options.requestShellApproval("git status", { approvalKey: "acp:agent:other:fetch" });
+      return { summary: decision, responseId: null, usage: { inputTokens: 0, outputTokens: 0 } };
+    });
+    await import("./chat-worker");
+    await vi.waitFor(() => expect(mocks.postMessage).toHaveBeenCalledWith(expect.objectContaining({ type: "user-input-request" })));
+    const prompt = mocks.postMessage.mock.calls.find(([message]) => message.type === "user-input-request")?.[0];
+    const listener = mocks.on.mock.calls.find(([event]) => event === "message")?.[1];
+    if (answer === "cancel") listener?.({ type: "cancel" });
+    else listener?.({ type: "user-input-response", requestId: prompt.requestId, answers: { approval: answer } });
+    await vi.waitFor(() => expect(mocks.postMessage).toHaveBeenCalledWith(expect.objectContaining({
+      type: "done", result: expect.objectContaining({ summary: "deny" }),
+    })));
   });
 });
