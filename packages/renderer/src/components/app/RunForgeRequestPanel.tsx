@@ -19,7 +19,6 @@ import {
 } from "lucide-react";
 import { Spinner } from "../ui/motion";
 import { useBuildWardenClient } from "../../lib/buildwarden-client";
-import { cn } from "../../lib/cn";
 import { Button } from "../ui/button";
 import { TabList, TabPanel } from "../ui/tabs";
 import { Textarea } from "../ui/textarea";
@@ -28,7 +27,6 @@ import { ForgeRequestActionBar } from "./ForgeRequestActionBar";
 import { ForgeChecksView } from "./ForgeChecksView";
 import {
   buildRunForgeAgentPrompt,
-  runForgeReadinessColor,
   runForgeReadinessCssColor,
   runForgeReadinessLabel,
   type RunForgeAgentAction,
@@ -41,37 +39,6 @@ type PanelTab = "summary" | "checks" | "feedback" | "changes";
 const formatTimestamp = (value: string | null) => value
   ? formatDate(value, { dateStyle: "medium", timeStyle: "short" })
   : "Unknown";
-
-const RunForgeStatusGlyph = ({ summary, className }: { summary: RunForgeRequestSummary; className?: string }) => (
-  <GitPullRequest
-    className={cn("h-3.5 w-3.5 shrink-0", runForgeReadinessColor[summary.readiness], className)}
-    aria-label={`${summary.provider === "github" ? "Pull request" : "Merge request"} #${String(summary.number)}: ${runForgeReadinessLabel[summary.readiness]}`}
-  />
-);
-
-export const RunForgeRequestBadge = ({
-  summary,
-  onOpen,
-  className,
-}: {
-  summary: RunForgeRequestSummary;
-  onOpen: () => void;
-  className?: string;
-}) => (
-  <button
-    type="button"
-    onClick={onOpen}
-    className={cn("flex h-8 max-w-[19rem] items-center gap-1.5 px-2.5 text-[12px] font-medium text-[var(--ec-text)] outline-none transition hover:bg-[var(--ec-hover)] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--ec-ring)]", className)}
-    title={`${summary.title} · refreshed ${formatTimestamp(summary.lastSyncedAt)}`}
-  >
-    <RunForgeStatusGlyph summary={summary} />
-    <span className="shrink-0">{summary.provider === "github" ? "PR" : "MR"} #{summary.number}</span>
-    <span className="text-[var(--ec-faint)]">·</span>
-    <span className="truncate text-[var(--ec-muted)]">
-      {summary.checks.total > 0 ? `${String(summary.checks.completed)}/${String(summary.checks.total)} complete` : runForgeReadinessLabel[summary.readiness]}
-    </span>
-  </button>
-);
 
 export interface RunForgeRequestPanelProps {
   run: RunListItem;
