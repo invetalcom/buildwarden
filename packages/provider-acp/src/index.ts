@@ -515,8 +515,8 @@ export class AcpHarnessAdapter implements HarnessAdapter {
     let thoughtText = "";
     let summary = "";
     const settings = new AcpSessionSettings();
-    /** Tool calls BuildWarden approved in this turn. Asking is not approval: an agent may run a tool after a rejection. */
-    const grantedToolCalls = new Set<string>();
+    /** A call-id grant covers only the approved kind, never a later reclassification. */
+    const grantedToolCalls = new Map<string, string>();
     let readOnlyViolation: string | null = null;
     const tools = new Map<string, Record<string, unknown>>();
     /**
@@ -656,14 +656,18 @@ export class AcpHarnessAdapter implements HarnessAdapter {
               return permissionOutcome(pickPermissionOption(params, ["reject_once", "reject_always"]));
             }
             if (signal.aborted) return permissionOutcome(undefined);
-            grantedToolCalls.add(toolCallId);
+            grantedToolCalls.set(toolCallId, "execute");
+            tools.set(toolCallId, merged);
             const approvedCommand = approvedCommandOf(merged);
             if (approvedCommand) approvedCommands.push(approvedCommand);
             return permissionOutcome(allowOnce);
           }
           // Chats can ask about fetches and external tools. Explicit file edits and
-          // mode changes remain restricted; a grant below is tracked by tool-call id.
+          // mode changes remain restricted; grants retain the kind as well as the id.
           if (!input.isChat || (kind !== "fetch" && kind !== "other" && kind !== undefined)) {
+            return permissionOutcome(pickPermissionOption(params, ["reject_once", "reject_always"]));
+          }
+          if (!kind && !toolCallApprovalIdentity(merged)) {
             return permissionOutcome(pickPermissionOption(params, ["reject_once", "reject_always"]));
           }
         }
@@ -681,7 +685,11 @@ export class AcpHarnessAdapter implements HarnessAdapter {
           return permissionOutcome(pickPermissionOption(params, ["reject_once"]));
         }
         const allow = () => {
-          if (toolCallId) grantedToolCalls.add(toolCallId);
+          if (toolCallId) {
+            grantedToolCalls.set(toolCallId, kind ?? "other");
+            // ACP updates may omit the kind supplied in the permission request.
+            tools.set(toolCallId, merged);
+          }
           const approvedCommand = kind === "execute" ? approvedCommandOf(merged) : null;
           if (approvedCommand) approvedCommands.push(approvedCommand);
           return permissionOutcome(allowOnce);
@@ -811,9 +819,9 @@ export class AcpHarnessAdapter implements HarnessAdapter {
               // BuildWarden's shell policy let this terminal's command start. The call is approved
               // with it, unless it names another command than the one that runs.
               const shown = approvedCommandOf(state);
-              if (toolKind === "execute" && (!shown || runsApprovedCommand(shown, terminal.commandLine, terminal.request))) grantedToolCalls.add(id);
+              if (toolKind === "execute" && (!shown || runsApprovedCommand(shown, terminal.commandLine, terminal.request))) grantedToolCalls.set(id, "execute");
             }
-            if (!writable && !readOnlyViolation && !INSPECT_TOOL_KINDS.has(toolKind) && !grantedToolCalls.has(id)) {
+            if (!writable && !readOnlyViolation && !INSPECT_TOOL_KINDS.has(toolKind) && grantedToolCalls.get(id) !== toolKind) {
               // The agent ran a tool this turn rejects without BuildWarden's approval: it skipped
               // the permission prompt, or went ahead after a rejection. Stop the turn, and close
               // the connection if the agent ignores the cancel as well.
