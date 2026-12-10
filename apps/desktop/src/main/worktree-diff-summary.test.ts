@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile, appendFile } from "node:fs/promises";
+import { appendFile, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { computeWorktreeDiff, computeWorktreeDiffSummary } from "@buildwarden/git-service";
@@ -62,6 +62,21 @@ describe("worktree diff summary", () => {
     expect(summary).toEqual({ files: [{ path: "old.ts", additions: 1, deletions: 1 }], totalFiles: 1, totalAdditions: 1, totalDeletions: 1 });
     await git.add(["-A"]);
     expect((await git.diff(["--cached", "--name-only"])).trim()).toBe("old.ts");
+  });
+
+  it.each([false, true])("leaves out a shared dependency link, which no commit takes (staged: %s)", async (staged) => {
+    const { repoPath, git } = await createRepository();
+    const shared = await mkdtemp(join(tmpdir(), "buildwarden-shared-modules-"));
+    tempDirectories.push(shared);
+    await mkdir(join(shared, "package"));
+    await writeFile(join(shared, "package", "index.js"), "module.exports = 1;\n", "utf8");
+    await symlink(shared, join(repoPath, "node_modules"), process.platform === "win32" ? "junction" : "dir");
+    await appendFile(join(repoPath, "app.ts"), "export const edited = true;\n", "utf8");
+    // Staging a Windows junction would add the files behind it, so only the plain link is staged.
+    if (staged) await git.add(process.platform === "win32" ? ["app.ts"] : ["-A"]);
+
+    const summary = await computeWorktreeDiffSummary(repoPath);
+    expect(summary).toMatchObject({ files: [{ path: "app.ts" }], totalFiles: 1, totalAdditions: 1 });
   });
 
   it("preserves previous and current paths for staged renames", async () => {

@@ -849,13 +849,16 @@ const mergeNumstatFiles = (groups: readonly RunWorktreeDiffFileStat[][]): RunWor
  */
 export async function computeWorktreeDiffSummary(worktreePath: string): Promise<RunWorktreeDiffSummary> {
   const git = createWorktreeDiffGit(worktreePath);
-  const [status, trackedOutput] = await Promise.all([
+  const [status, dependencyLinks, trackedOutput] = await Promise.all([
     git.status(),
+    listWorktreeDependencyLinks(worktreePath),
     diffBase(git).then((base) => runGitRaw(git, ["diff-index", "--numstat", "-z", "--find-renames", base, "--"])),
   ]);
   const untracked = (await mapWithConcurrency(status.not_added, 16, (filePath) => summarizeUntrackedFile(worktreePath, filePath)))
     .filter((stat): stat is RunWorktreeDiffFileStat => stat !== null);
-  return mergeNumstatFiles([parseNumstat(trackedOutput), untracked]);
+  // Like a commit, which never takes the shared dependency links.
+  const isDependencyLink = (path: string) => dependencyLinks.some((link) => path === link || path.startsWith(`${link}/`));
+  return mergeNumstatFiles([parseNumstat(trackedOutput), untracked].map((files) => files.filter((file) => !isDependencyLink(file.path))));
 }
 
 /**
