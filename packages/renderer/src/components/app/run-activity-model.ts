@@ -1,3 +1,4 @@
+import { parseScopedId } from "../../lib/instance-identity";
 import {
   isTerminalRunSubagentStatus,
   normalizeRunSubagentInfo,
@@ -55,7 +56,9 @@ export const readUserInputAnswers = (metadata: Record<string, unknown>): RunUser
     return null;
   }
   const normalized: RunUserInputAnswers = {};
-  for (const [key, value] of Object.entries(answers as Record<string, unknown>)) {
+  for (const [storedKey, value] of Object.entries(answers as Record<string, unknown>)) {
+    // Older web versions sent the question id with the instance in front.
+    const key = parseScopedId(storedKey)?.id ?? storedKey;
     if (typeof value === "string") {
       normalized[key] = value;
       continue;

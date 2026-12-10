@@ -3,6 +3,8 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import type { RunUserInputAnswers, RunUserInputQuestion } from "@buildwarden/shared";
+import { scopedId } from "../../lib/instance-identity";
+import { readUserInputAnswers } from "./run-activity-model";
 import { RunUserInputRequestCard } from "./RunUserInputRequestCard";
 
 let root: Root | null = null;
@@ -55,6 +57,11 @@ describe("answered questions", () => {
     await toggle();
     expect(chosen()).toEqual(["Two columns", "Blue", "Red"]);
     expect(container.textContent).toContain("Own answer");
+  });
+
+  it("finds the answers an older web version stored under the instance's name", async () => {
+    await render("legacy", [layout], readUserInputAnswers({ userInputAnswers: { [scopedId("cookie:http://host", "layout")]: "Roomy" } }));
+    expect(container.textContent).toContain("You answeredLayoutRoomy");
   });
 
   it("keeps the options of a question that was never answered readable", async () => {

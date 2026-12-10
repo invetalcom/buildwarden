@@ -170,6 +170,15 @@ describe("integrated multi-instance workspace", () => {
     await client.respondToRunUserInput(scopedId("b", "run"), scopedId("b", "request"), { id: text });
     expect(b.respondToRunUserInput).toHaveBeenCalledWith("run", "request", { id: text });
   });
+  it("keeps an agent's questions and their answers under the same ids", async () => {
+    const { client, b } = setup();
+    const metadataJson = JSON.stringify({ userInputRequestId: "request", userInputQuestions: [{ id: "layout" }], userInputAnswers: { layout: "Compact" } });
+    vi.mocked(b.getRunDetail).mockResolvedValueOnce({ steps: [{ id: "step", metadataJson }] } as never);
+    const detail = await client.getRunDetail(scopedId("b", "run"));
+    expect(JSON.parse(detail.steps[0]!.metadataJson)).toMatchObject({
+      userInputRequestId: scopedId("b", "request"), userInputQuestions: [{ id: "layout" }], userInputAnswers: { layout: "Compact" },
+    });
+  });
   it("keeps offline items visible, denies actions, and never falls back to another host", async () => {
     const { client, entries, a, b } = setup(); entries[1].status = "offline";
     expect((await client.getSnapshot()).projects).toHaveLength(2);
