@@ -3336,6 +3336,8 @@ export interface ProjectForgeRequestStatus {
   unresolvedThreadCount: number;
   supportedActions: RunForgeAction[];
   supportedMergeMethods: RunForgeMergeMethod[];
+  /** Whether the host lets the token's owner approve the request. Absent when the host does not say. */
+  viewerCanApprove?: boolean;
   lastSyncedAt: string;
 }
 

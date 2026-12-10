@@ -48,6 +48,7 @@ export const toProjectForgeRequestStatus = (status: ForgeRequestStatusResult): P
   unresolvedThreadCount: status.unresolvedThreadCount,
   supportedActions: status.supportedActions,
   supportedMergeMethods: status.supportedMergeMethods,
+  ...(status.viewerCanApprove === undefined ? {} : { viewerCanApprove: status.viewerCanApprove }),
   lastSyncedAt: new Date().toISOString(),
 });
 

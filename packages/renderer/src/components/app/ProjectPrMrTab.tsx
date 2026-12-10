@@ -1,3 +1,4 @@
+import { useStableCallback } from "../../lib/use-stable-callback";
 import { formatDate } from "../../lib/locale-format";
 import type {
   ProjectForgeActivityItem,
@@ -424,11 +425,13 @@ const ManualReviewPostActions = ({
   postBusy,
   hasResult,
   activeUrl,
+  canApprove,
   onPost,
 }: Readonly<{
   postBusy: boolean;
   hasResult: boolean;
   activeUrl: string;
+  canApprove: boolean;
   onPost: (event: "comment" | "approve") => void;
 }>) => (
   <div className="flex items-center gap-1.5 border-t border-[var(--ec-border)] px-3 py-2.5">
@@ -436,10 +439,12 @@ const ManualReviewPostActions = ({
       {postBusy ? <Spinner className="mr-1 h-3.5 w-3.5" aria-hidden /> : <MessageSquarePlus className="mr-1 h-3.5 w-3.5" aria-hidden />}
       Post AI result
     </Button>
-    <Button type="button" size="sm" variant="ghost" className="h-7 flex-1 border border-[var(--ec-success-ring)] px-2 text-[10px] text-[var(--ec-success)] hover:bg-[var(--ec-success-soft)]" onClick={() => onPost("approve")} disabled={postBusy || !activeUrl.trim()}>
-      <CheckCircle2 className="mr-1 h-3.5 w-3.5" aria-hidden />
-      Approve
-    </Button>
+    {canApprove ? (
+      <Button type="button" size="sm" variant="ghost" className="h-7 flex-1 border border-[var(--ec-success-ring)] px-2 text-[10px] text-[var(--ec-success)] hover:bg-[var(--ec-success-soft)]" onClick={() => onPost("approve")} disabled={postBusy || !activeUrl.trim()}>
+        <CheckCircle2 className="mr-1 h-3.5 w-3.5" aria-hidden />
+        Approve
+      </Button>
+    ) : null}
   </div>
 );
 
@@ -456,6 +461,7 @@ type PrMrReviewMenuProps = Readonly<{
   hasReviewResult: boolean;
   canUseForgeApi: boolean;
   activeUrl: string;
+  canApprove: boolean;
   postBusy: boolean;
   hasOverviewRequest: boolean;
   onOpenChange: (open: boolean) => void;
@@ -480,6 +486,7 @@ const PrMrReviewMenu = ({
   hasReviewResult,
   canUseForgeApi,
   activeUrl,
+  canApprove,
   postBusy,
   hasOverviewRequest,
   onOpenChange,
@@ -512,7 +519,7 @@ const PrMrReviewMenu = ({
           </div>
           <AiReviewModelPicker options={options} modelId={modelId} busy={reviewBusy} hasDiff={hasDiff} hasResult={hasReviewResult} onModelChange={onModelChange} onRunReview={onRunReview} />
           {canUseForgeApi ? <ReviewDraftActions active={reviewModeActive} draftMode={draftMode} draftCount={draftCount} busy={submitBusy} activeUrl={activeUrl} onStart={onStartReview} onCancel={onCancelReview} onSubmit={onSubmitDrafts} /> : null}
-          {!hasOverviewRequest && canUseForgeApi ? <ManualReviewPostActions postBusy={postBusy} hasResult={hasReviewResult} activeUrl={activeUrl} onPost={onPost} /> : null}
+          {!hasOverviewRequest && canUseForgeApi ? <ManualReviewPostActions postBusy={postBusy} hasResult={hasReviewResult} activeUrl={activeUrl} canApprove={canApprove} onPost={onPost} /> : null}
         </div>
       </AnchorDropdownPortal>
     </>
@@ -690,6 +697,7 @@ export const ProjectPrMrTab = ({
   const requestDiffInFlightRef = useRef(new Map<string, Promise<ProjectPrMrDiffResult>>());
   const diffLoadGenerationRef = useRef(0);
   const requestPreloadGenerationRef = useRef(0);
+  const listLoadGenerationRef = useRef(0);
   const activeRequestUrlRef = useRef(initialSession?.selectedRequest?.url ?? initialSession?.prUrl.trim() ?? "");
   const hydratedProjectIdRef = useRef(projectId);
   const [requestListWidth, setRequestListWidth] = useState(readStoredRequestListWidth);
@@ -927,6 +935,7 @@ export const ProjectPrMrTab = ({
     requestDetailsInFlightRef.current.clear();
     requestDiffInFlightRef.current.clear();
     diffLoadGenerationRef.current += 1;
+    listLoadGenerationRef.current += 1;
 
     if (cached) {
       const restoredDiffScope = restoreProjectPrMrDiffScope(cached);
@@ -1015,6 +1024,8 @@ export const ProjectPrMrTab = ({
   const overviewRequest = visibleRequestDetails?.request ?? selectedRequest;
   const canUseForgeApi = forgeAuthStatus?.hasToken === true;
   const visibleRequestStatus = requestStatusSnapshot?.url === activeUrl ? requestStatusSnapshot.status : null;
+  // Waits for the status, so that Approve never shows up on the user's own request and vanishes again.
+  const canApprove = visibleRequestStatus !== null && visibleRequestStatus.state === "open" && visibleRequestStatus.viewerCanApprove !== false;
   const requestActionTarget: ForgeRequestActionTarget | null = overviewRequest && visibleRequestStatus ? {
     provider: overviewRequest.provider,
     number: overviewRequest.number,
@@ -1135,7 +1146,7 @@ export const ProjectPrMrTab = ({
   const shouldShowForgeTokenHint = forgeAuthStatus?.hasToken === false;
   const requestListWasFetched = Boolean(requestProvider || requestRepoLabel);
   const shouldShowRequestLoadHint =
-    canUseForgeApi && requestItems.length === 0 && !overviewRequest && !detailsBusy && !detailsError && !listBusy && !listError;
+    canUseForgeApi && requestItems.length === 0 && !overviewRequest && !detailsBusy && !detailsError && !listError && (listBusy || requestListWasFetched);
   const handleParsedDiffFilesChange = useCallback((files: DiffPreviewFileSummary[]) => {
     setParsedDiffFiles(files);
   }, []);
@@ -1346,34 +1357,48 @@ export const ProjectPrMrTab = ({
     }
   };
 
-  const loadRequests = async () => {
+  /** `keepSelection` refreshes the list around the request that is open, with everything loaded for it. */
+  const loadRequests = async ({ state = requestState, keepSelection = false }: { state?: ProjectForgeRequestState; keepSelection?: boolean } = {}) => {
     if (!canUseForgeApi) {
       setListError("Add a Git hosting access token in Project Settings before fetching PRs/MRs.");
       return;
     }
+    const generation = listLoadGenerationRef.current + 1;
+    listLoadGenerationRef.current = generation;
     setListBusy(true);
     setListError(null);
     setPostMessage(null);
     setPostError(null);
     try {
-      const result = await buildwarden.listProjectForgeRequests(projectId, { state: requestState });
-      clearRequestPreloadCaches();
+      const result = await buildwarden.listProjectForgeRequests(projectId, { state });
+      if (listLoadGenerationRef.current !== generation) return;
+      const openUrl = activeRequestUrlRef.current;
+      const keepOpen = keepSelection && openUrl !== "";
+      if (!keepOpen) clearRequestPreloadCaches();
       setRequestItems(result.items);
       setRequestRepoLabel(result.repoLabel);
       setRequestProvider(result.provider);
-      if (result.items.length > 0) {
-        selectRequest(result.items[0]);
+      if (keepOpen) return;
+      const next = result.items.find((item) => item.url === openUrl) ?? result.items[0];
+      if (next) {
+        selectRequest(next);
       } else {
         setSelectedRequest(null);
         setRequestDetails(null);
         resetLoadedDiff();
       }
     } catch (error) {
-      setListError(formatAppErrorMessage(error, "Could not fetch PRs/MRs from the hosting API."));
+      if (listLoadGenerationRef.current === generation) setListError(formatAppErrorMessage(error, "Could not fetch PRs/MRs from the hosting API."));
     } finally {
-      setListBusy(false);
+      if (listLoadGenerationRef.current === generation) setListBusy(false);
     }
   };
+
+  // The list loads by itself when the page opens, and again when a token was added in the meantime.
+  const loadRequestsOnOpen = useStableCallback(() => void loadRequests({ keepSelection: true }));
+  useEffect(() => {
+    if (canUseForgeApi) loadRequestsOnOpen();
+  }, [canUseForgeApi, loadRequestsOnOpen]);
 
   const loadDiff = async (options: { commitSha?: string | null } = {}) => {
     const targetUrl = activeUrl.trim();
@@ -1927,7 +1952,7 @@ export const ProjectPrMrTab = ({
   };
 
   const prLoadHelp =
-    "Paste a GitHub PR or GitLab MR link, or fetch requests from the hosting API. Files changed loads the diff without running AI review.";
+    "With a Git hosting token the requests load by themselves; without one, paste a GitHub PR or GitLab MR link. Files changed loads the diff without running AI review.";
 
   const conversationKindLabel = (item: ProjectForgeActivityItem) => {
     if (item.kind === "review") return "Review";
@@ -2297,7 +2322,7 @@ export const ProjectPrMrTab = ({
           show commits and remote review threads, and post comments or approvals.
         </p>
         <div className="mt-3 flex flex-wrap justify-center gap-1.5">
-          {["Fetch request list", "Browse commits", "Show review threads", "Post reviews"].map((feature) => (
+          {["List requests", "Browse commits", "Show review threads", "Post reviews"].map((feature) => (
             <span
               key={feature}
               className="rounded-full border border-[var(--ec-border)] bg-[var(--ec-panel-soft)] px-2 py-1 text-[10px] font-medium text-[var(--ec-muted)]"
@@ -2325,10 +2350,10 @@ export const ProjectPrMrTab = ({
       <div className="pointer-events-none absolute inset-0 flex items-center justify-center px-6 pb-28">
         <div className="inline-flex max-w-md items-center gap-3 rounded-md border border-[var(--ec-border)] bg-[var(--ec-panel-soft)] px-4 py-3 text-xs leading-5 text-[var(--ec-muted)] opacity-80 shadow-[var(--ec-panel-shadow)]">
           <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-[var(--ec-control)] text-[var(--ec-faint)]">
-            <ArrowUpRight className="h-5 w-5" aria-hidden />
+            {listBusy ? <Spinner className="h-5 w-5" aria-hidden /> : <GitPullRequest className="h-5 w-5" aria-hidden />}
           </span>
           <p className="min-w-0 font-medium">
-            {requestListWasFetched ? "No requests found. Select another status and fetch again." : "Select a status, then fetch pull requests."}
+            {listBusy ? "Loading requests…" : `No ${requestState === "all" ? "" : `${requestState} `}${requestProvider === "gitlab" ? "merge" : "pull"} requests.`}
           </p>
         </div>
       </div>
@@ -2528,6 +2553,7 @@ export const ProjectPrMrTab = ({
           </Button>
         ) : null}
         <PrMrReviewMenu
+          canApprove={canApprove}
           open={aiReviewMenuOpen}
           anchorRef={aiReviewMenuAnchorRef}
           reviewBusy={reviewBusy}
@@ -2851,17 +2877,19 @@ export const ProjectPrMrTab = ({
             >
               <ExternalLink className="h-3.5 w-3.5" aria-hidden />
             </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              className="h-7 border border-[var(--ec-success-ring)] bg-[var(--ec-success-soft)] px-2 text-[10px] text-[var(--ec-success)] hover:bg-[var(--ec-success-soft)]"
-              onClick={() => void postReview("approve")}
-              disabled={postBusy || requestActionBusy || requestStatusBusy || !activeUrl.trim()}
-            >
-              {postBusy ? <Spinner className="mr-1 h-3.5 w-3.5" aria-hidden /> : <CheckCircle2 className="mr-1 h-3.5 w-3.5" aria-hidden />}
-              Approve
-            </Button>
+            {canApprove ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                className="h-7 border border-[var(--ec-success-ring)] bg-[var(--ec-success-soft)] px-2 text-[10px] text-[var(--ec-success)] hover:bg-[var(--ec-success-soft)]"
+                onClick={() => void postReview("approve")}
+                disabled={postBusy || requestActionBusy || requestStatusBusy || !activeUrl.trim()}
+              >
+                {postBusy ? <Spinner className="mr-1 h-3.5 w-3.5" aria-hidden /> : <CheckCircle2 className="mr-1 h-3.5 w-3.5" aria-hidden />}
+                Approve
+              </Button>
+            ) : null}
             {requestStatusBusy && !requestActionTarget ? (
               <span className="grid h-7 w-7 place-items-center text-[var(--ec-muted)]" title="Loading request actions">
                 <Spinner className="h-3.5 w-3.5" aria-hidden />
@@ -2969,7 +2997,11 @@ export const ProjectPrMrTab = ({
                   <span className="pb-1 text-[9px] font-medium text-[var(--ec-muted)]">State</span>
                   <Select
                     value={requestState}
-                    onValueChange={(value) => setRequestState(value as ProjectForgeRequestState)}
+                    onValueChange={(value) => {
+                      const state = value as ProjectForgeRequestState;
+                      setRequestState(state);
+                      void loadRequests({ state });
+                    }}
                     options={requestStateOptions.map((option) => ({ value: option.id, label: option.label }))}
                     disabled={listBusy}
                     className="w-28"
@@ -2983,8 +3015,8 @@ export const ProjectPrMrTab = ({
                   onClick={() => void loadRequests()}
                   disabled={listBusy}
                 >
-                  {listBusy ? <Spinner className="mr-1 h-3.5 w-3.5" aria-hidden /> : <RefreshCw className="mr-1 h-3.5 w-3.5" aria-hidden />}
-                  Fetch
+                  <Spinner icon={RefreshCw} spinning={listBusy} className="mr-1 h-3.5 w-3.5" aria-hidden />
+                  Refresh
                 </Button>
               </>
             ) : null}
