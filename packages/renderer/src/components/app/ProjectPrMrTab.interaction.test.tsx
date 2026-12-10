@@ -1,5 +1,6 @@
 /** @vitest-environment happy-dom */
 
+import { registerAppDialogHost } from "../../lib/app-dialogs";
 import type {
   DesktopApi,
   ProjectForgeRequestDetailsResult,
@@ -72,6 +73,8 @@ const createApi = (status: ProjectForgeRequestStatus, overrides: Partial<Desktop
     repoLabel: "acme/widgets",
     hasToken: true,
   })),
+  listProjectForgeRequests: vi.fn(async () => ({ provider: "github" as const, webBaseUrl: "https://github.com", repoLabel: "acme/widgets", items: [] })),
+  fetchProjectPrMrDiff: vi.fn(async () => ({ diff: "", provider: "github" as const, number: 17, baseRef: "main" })),
   getProjectForgeRequestDetails: vi.fn(async () => requestDetails()),
   getProjectForgeRequestStatus: vi.fn(async () => status),
   updateProjectForgeRequest: vi.fn(async () => status),
@@ -130,16 +133,38 @@ beforeAll(() => {
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 });
 
+let unregisterDialogs: (() => void) | undefined;
+
 afterEach(async () => {
   for (const mounted of mountedRoots.splice(0)) {
     await act(async () => mounted.root.unmount());
     mounted.container.remove();
   }
   vi.restoreAllMocks();
+  unregisterDialogs?.();
+  unregisterDialogs = undefined;
   vi.unstubAllGlobals();
 });
 
 describe("ProjectPrMrTab request actions", () => {
+  it("lists the open requests by itself and keeps the request it was opened for", async () => {
+    const listProjectForgeRequests = vi.fn(async () => ({
+      provider: "github" as const, webBaseUrl: "https://github.com", repoLabel: "acme/widgets",
+      items: [{ ...requestDetails().request, number: 18, title: "Another request", url: "https://github.com/acme/widgets/pull/18" }],
+    }));
+    const projectId = await renderProjectRequest(createApi(readyStatus(), { listProjectForgeRequests }));
+
+    await waitForValue(() => document.body.textContent?.includes("Another request") || undefined);
+    expect(listProjectForgeRequests).toHaveBeenCalledExactlyOnceWith(projectId, { state: "open" });
+    expect(document.body.textContent).toContain(requestDetails().request.title);
+    expect(getButton("Fetch")).toBeUndefined();
+  });
+
+  it.each([[undefined, true], [true, true], [false, false]] as const)("offers Approve only where the host allows it (%s)", async (viewerCanApprove, offered) => {
+    await renderProjectRequest(createApi(readyStatus(viewerCanApprove === undefined ? {} : { viewerCanApprove })));
+    expect(Boolean(getButton("Approve"))).toBe(offered);
+  });
+
   it("forwards the request URL and expected HEAD, then applies an updated draft state", async () => {
     const updated = readyStatus({
       readiness: "pending",
@@ -163,7 +188,7 @@ describe("ProjectPrMrTab request actions", () => {
   });
 
   it("forwards the selected merge method and expected HEAD, then applies the merged state", async () => {
-    vi.stubGlobal("confirm", vi.fn(() => true));
+    unregisterDialogs = registerAppDialogHost({ confirm: async () => true, showError: () => {} });
     const merged = readyStatus({
       state: "merged",
       readiness: "merged",

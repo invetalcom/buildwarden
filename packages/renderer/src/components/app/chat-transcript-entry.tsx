@@ -1,3 +1,5 @@
+import { APP_LOCALE } from "@buildwarden/shared";
+import { statusLabel } from "./run-display-status";
 import {
   extractAttachmentNamesFromMetadata,
   extractStoredAttachmentsFromMetadata,
@@ -115,7 +117,7 @@ const SubagentEntry = ({ metadata, timestamp, showLoading }: Omit<EntryViewProps
         <div className="flex min-w-0 items-center gap-2">
           {running ? <Spinner className="h-4 w-4 shrink-0 text-[color:var(--ec-info)]" /> : <Bot className="h-4 w-4 shrink-0 text-[color:var(--ec-muted)]" />}
           <p className="truncate text-sm font-medium text-[color:var(--ec-text)]">Subagent{subagent.name ? `: ${subagent.name}` : ""}</p>
-          <span className="chat-panel-kicker">{subagent.status}</span>
+          <span className="chat-panel-kicker">{statusLabel(subagent.status)}</span>
         </div>
         <span className="chat-message-time">{timestamp}</span>
       </div>
@@ -167,14 +169,15 @@ export const ChatTranscriptEntryView = ({ item, metadata, showLoading, copied, o
   onCiteResponse?: (citation: ResponseCitation) => void;
 }) => {
   const client = useBuildWardenClient();
-  const timestamp = new Date(item.createdAt).toLocaleTimeString();
+  const timestamp = new Date(item.createdAt).toLocaleTimeString(APP_LOCALE);
   const questions = readUserInputQuestions(metadata);
   const requestId = metadata.userInputRequestId;
   if (item.eventType === "user-input-requested" && questions.length && typeof requestId === "string") {
     return <RunUserInputRequestCard key={requestId} runId={chatId ?? ""} requestId={requestId}
       title={item.title} content={item.content} timestamp={timestamp} questions={questions}
       answers={readUserInputAnswers(metadata)} resolved={metadata.requestStatus === "resolved"}
-      disabled={!canAnswer || !chatId || metadata.requestStatus !== "opened" || !client.capabilities.chatMutations}
+      closed={!canAnswer || !chatId || metadata.requestStatus !== "opened"}
+      disabled={!client.capabilities.chatMutations}
       onSubmitAnswers={(answers) => client.respondToChatUserInput(chatId!, requestId, answers)} />;
   }
   const props = { item, metadata, timestamp };

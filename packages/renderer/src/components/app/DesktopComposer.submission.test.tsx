@@ -23,7 +23,7 @@ describe.each(["chat", "run-chat"] as const)("%s submission ownership", (kind) =
     const client = { draftScopeId: crypto.randomUUID(), capabilities: { chatMutations: true },
       listChats: async () => [], getRunChat: async () => null, onChatEvent: () => () => {}, createRunChat: send,
     } as unknown as BuildWardenClient;
-    vi.stubGlobal("alert", vi.fn());
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
     const container = document.createElement("div");
     const root = createRoot(container);
     const render = () => root.render(<BuildWardenClientProvider client={client}>
@@ -42,6 +42,6 @@ describe.each(["chat", "run-chat"] as const)("%s submission ownership", (kind) =
       await act(() => { if (success) resolve(); else reject(new Error("Offline")); });
       expect(composer.busy).toBe(false);
       expect(composer.prompt).toBe(success ? "" : "Draft");
-    } finally { await act(() => root.unmount()); vi.unstubAllGlobals(); }
+    } finally { await act(() => root.unmount()); errors.mockRestore(); }
   });
 });

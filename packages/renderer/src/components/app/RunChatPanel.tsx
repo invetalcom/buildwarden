@@ -1,3 +1,4 @@
+import { notifyError } from "../../lib/app-dialogs";
 import { revealRenderedResponse } from "../../lib/response-citation";
 import { useLatestRef } from "../../lib/use-latest-ref";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -249,7 +250,7 @@ export const RunChatPanel = ({ runId, projectId, defaultModelId, modelOptions, k
       draft.clearSubmitted(draft);
       await loadRunChat();
     } catch (e) {
-      window.alert(e instanceof Error ? e.message : "Could not send the message.");
+      notifyError(e instanceof Error ? e.message : "Could not send the message.");
     } finally {
       releaseSubmission();
     }
@@ -262,7 +263,7 @@ export const RunChatPanel = ({ runId, projectId, defaultModelId, modelOptions, k
       .cancelChat(chatId)
       .then(() => loadRunChat())
       .catch((e) => {
-        window.alert(e instanceof Error ? e.message : "Could not cancel the chat.");
+        notifyError(e instanceof Error ? e.message : "Could not cancel the chat.");
       });
   };
 
@@ -310,14 +311,15 @@ export const RunChatPanel = ({ runId, projectId, defaultModelId, modelOptions, k
           projectId={projectId}
           skillSession={detail ? { kind: "chat", id: detail.chat.id } : undefined}
           variant="chat"
+          notice={<ComposerDraftStatus draft={draft} />}
           attachments={
-            <><ComposerDraftStatus draft={draft} /><ChatAttachmentPicker
+            <ChatAttachmentPicker
               onRevealResponse={(stepId) => revealRenderedResponse(transcriptRef.current, stepId)}
               variant="footer"
               files={files}
               onChange={setFiles}
               disabled={sending || (isChatActive && !followUpQueue.queues) || draft.loading || draft.readOnly}
-            /></>
+            />
           }
           prompt={prompt}
           onPromptChange={setPrompt}

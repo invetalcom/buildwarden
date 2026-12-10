@@ -1,3 +1,4 @@
+import { APP_LOCALE } from "@buildwarden/shared";
 import type {
   ProjectActivityInsightData,
   ProjectActivityQueryInput,
@@ -26,8 +27,8 @@ interface ProjectActivityExplorerProps {
 
 type PeriodPreset = "all" | "30" | "90" | "365" | "custom";
 
-const numberFormatter = new Intl.NumberFormat();
-const compactNumberFormatter = new Intl.NumberFormat(undefined, { notation: "compact", maximumFractionDigits: 1 });
+const numberFormatter = new Intl.NumberFormat(APP_LOCALE);
+const compactNumberFormatter = new Intl.NumberFormat(APP_LOCALE, { notation: "compact", maximumFractionDigits: 1 });
 
 const formatNumber = (value: number): string => numberFormatter.format(value);
 const formatCompactNumber = (value: number): string => compactNumberFormatter.format(value);

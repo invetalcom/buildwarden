@@ -1,3 +1,4 @@
+import { APP_LOCALE } from "@buildwarden/shared";
 import { CHAT_ATTACHMENT_LIMITS, isTextLikeFileName, type RunTokenUsage } from "@buildwarden/shared";
 
 const IMAGE_ATTACHMENT_TOKENS = 1_200;
@@ -99,7 +100,7 @@ export const formatCompactTokens = (value: number): string => {
   if (value >= 1_000) {
     return `${(value / 1_000).toFixed(value >= 100_000 ? 0 : 1)}k`;
   }
-  return value.toLocaleString();
+  return value.toLocaleString(APP_LOCALE);
 };
 
 export const estimateContextWindow = ({

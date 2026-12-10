@@ -1,3 +1,4 @@
+import { APP_LOCALE } from "@buildwarden/shared";
 import {
   automationLocalDateTimeToUtc,
   formatAutomationLocalDateTime,
@@ -71,7 +72,7 @@ export const formatTimeUntil = (target: string, now: number): string => {
 /** Short, zone-aware label such as "Thu, 20 Nov, 09:00". */
 export const formatScheduleMoment = (value: string, timeZone: string, options?: { withYear?: boolean }): string => {
   try {
-    return new Date(value).toLocaleString(undefined, {
+    return new Date(value).toLocaleString(APP_LOCALE, {
       timeZone,
       weekday: "short",
       day: "numeric",
@@ -81,7 +82,7 @@ export const formatScheduleMoment = (value: string, timeZone: string, options?: 
       minute: "2-digit",
     });
   } catch {
-    return new Date(value).toLocaleString();
+    return new Date(value).toLocaleString(APP_LOCALE);
   }
 };
 

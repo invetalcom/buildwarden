@@ -1,5 +1,6 @@
 import { looksLikeGitDiff } from "./git-diff-detect";
-import { describeActivityDetail, describeToolTarget, type RunActivityRun, type SingleActivityEntry } from "./run-activity-model";
+import { toolLabel, withoutWorkspaceCd, workspaceRelativePath } from "../../lib/tool-labels";
+import { describeToolTarget, type RunActivityRun, type SingleActivityEntry } from "./run-activity-model";
 const TOOL_BATCH_MERGE_BY_PATH = new Set(["read_file"]);
 const FILE_LINK_TOOL_NAMES = new Set(["read_file", "write_file", "edit_file", "delete_file", "list_files", "search_repo"]);
 
@@ -10,6 +11,8 @@ export const isOpenableToolPath = (toolName: string, path: string | null | undef
 export type ToolBatchSummarizedRow = {
   toolName: string;
   detail: string | null;
+  /** The detail says what was searched for rather than naming a file. */
+  detailIsQuery?: boolean;
   toolCallId?: string | null;
   command?: string | null;
   paths?: string[];
@@ -26,6 +29,9 @@ export type ToolBatchSummarizedRow = {
   omittedOutput?: { stepId: string; omittedChars: number; withFullOutput: (fullContent: string) => string | null };
 };
 
+/** The name a row shows for its tool. */
+export const toolRowLabel = (item: Pick<ToolBatchSummarizedRow, "toolName" | "displayTitle">): string => item.displayTitle ?? toolLabel(item.toolName);
+
 export const canCancelToolBatchShell = (
   item: ToolBatchSummarizedRow,
   run: RunActivityRun,
@@ -41,6 +47,7 @@ export const canCancelToolBatchShell = (
 
 export const summarizeToolBatchItems = (
   items: Extract<SingleActivityEntry, { kind: "tool" }>[],
+  workspaceRoot?: string | null,
 ): ToolBatchSummarizedRow[] =>
   items.reduce<ToolBatchSummarizedRow[]>((rows, item) => {
     const callMetadata = item.callMetadata ?? {};
@@ -49,14 +56,15 @@ export const summarizeToolBatchItems = (
     // after Codex compares the before/after snapshots. Prefer the result name.
     const toolName = String(resultMetadata.toolName ?? callMetadata.toolName ?? "tool");
     const displayTitle = firstMetadataString(resultMetadata.toolDisplayTitle, callMetadata.toolDisplayTitle) ?? undefined;
-    const rawDetail = callMetadata.isMcpTool || resultMetadata.isMcpTool
-      ? describeToolTarget(callMetadata, resultMetadata)
-      : describeActivityDetail(resultMetadata) ?? describeActivityDetail(callMetadata);
+    const search = describeSearch(toolName, callMetadata, resultMetadata, workspaceRoot);
+    const target = describeToolTarget(callMetadata, resultMetadata);
+    const rawDetail = search ?? (target === null ? describeToolInput(item.callStep?.content) : workspaceRelativePath(target, workspaceRoot));
     const detail = rawDetail === displayTitle ? null : rawDetail;
     const failed = resultMetadata.ok === false;
     const shellStreaming = resultMetadata.shellStreaming === true || !item.resultStep;
     const toolCallId = firstMetadataString(resultMetadata.callId, callMetadata.callId);
-    const command = firstMetadataString(resultMetadata.command, callMetadata.command);
+    const rawCommand = firstMetadataString(resultMetadata.command, callMetadata.command);
+    const command = rawCommand === null ? null : withoutWorkspaceCd(rawCommand, workspaceRoot);
     const preview = summarizeToolPreview(toolName, failed, item);
     const resultStep = item.resultStep;
     const omittedOutput = preview && resultStep?.contentOmittedChars
@@ -118,6 +126,7 @@ export const summarizeToolBatchItems = (
       durationMs: typeof resultMetadata.durationMs === "number" ? resultMetadata.durationMs : undefined,
       images: resultMetadata.toolResultImages,
       detail: pathKey ? detail : null,
+      ...(search === null ? {} : { detailIsQuery: true }),
       toolCallId,
       count: 1,
       failed,
@@ -130,6 +139,40 @@ export const summarizeToolBatchItems = (
     });
     return rows;
   }, []);
+
+const SEARCH_TOOL_NAMES = new Set(["search_repo", "list_files"]);
+
+/** What a search looked for, and where. Null for other tools, and for a search that only names a folder. */
+const describeSearch = (
+  toolName: string,
+  callMetadata: Record<string, unknown>,
+  resultMetadata: Record<string, unknown>,
+  workspaceRoot: string | null | undefined,
+): string | null => {
+  if (!SEARCH_TOOL_NAMES.has(toolName)) return null;
+  const query = firstMetadataString(callMetadata.query, resultMetadata.query)?.trim();
+  if (!query) return null;
+  const path = firstMetadataString(callMetadata.path, resultMetadata.path)?.trim();
+  const folder = path ? workspaceRelativePath(path, workspaceRoot) : ".";
+  return folder === "." ? query : `${query} in ${folder}`;
+};
+
+const TOOL_INPUT_DETAIL_KEYS = ["skill", "url", "query", "description", "title", "subject", "name"];
+
+/** What a tool without a known target was asked for, read from the JSON input its call recorded. */
+const describeToolInput = (content: string | undefined): string | null => {
+  if (!content?.trimStart().startsWith("{")) return null;
+  try {
+    const input = JSON.parse(content) as Record<string, unknown>;
+    for (const key of TOOL_INPUT_DETAIL_KEYS) {
+      const value = input[key];
+      if (typeof value === "string" && value.trim()) return value.replace(/\s+/g, " ").trim().slice(0, 200);
+    }
+  } catch {
+    // A shortened input is not JSON; the row goes without a detail.
+  }
+  return null;
+};
 
 export const APPROVAL_DECISION_LABELS: Record<string, string> = {
   deny: "Denied",

@@ -433,6 +433,7 @@ export class AppController
   openPathInFileManager(dirPath: string) { return this.services.system.openPathInFileManager(dirPath); }
   getAppPaths() { return this.services.system.getAppPaths(); }
   pickIdeExecutable() { return this.services.system.pickIdeExecutable(); }
+  getDetectedIdePaths() { return this.services.system.getDetectedIdePaths(); }
   openRunWorktreeInIde(runId: string, ideKind: SupportedIdeKind) { return this.services.system.openRunWorktreeInIde(runId, ideKind); }
   openFolderInIde(folderPath: string, ideKind: SupportedIdeKind) { return this.services.system.openFolderInIde(folderPath, ideKind); }
 

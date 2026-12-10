@@ -63,6 +63,7 @@ export class RunForkService extends AppService<"activeWorkers" | "providerRuntim
     const workspaceSetupProfile = this.services.settings.getWorkspaceSetupProfile(project.id) ?? null;
     const configuredWorktreeRoot = this.db.getSettings()[APP_SETTING_KEYS.worktreeRootOverride]?.trim() || undefined;
     const shareDependencies = workspaceSetupProfile?.dependencies !== "isolated";
+    const label = source.title ?? source.prompt;
     const { kept, nextPrompt, files, workspace, summary } = await this.services.workspaceGuard.serializeProjectBranchMutation(source.projectId, async () => {
       // A follow-up may have started the source run in the meantime, and a rewind may have cleared its summary.
       const current = this.db.getRun(source.id);
@@ -74,11 +75,11 @@ export class RunForkService extends AppService<"activeWorkers" | "providerRuntim
       const files: RunForkFiles = snapshot ? "turn-snapshot" : plan.nextPrompt ? "current-no-snapshot" : "current";
       if (snapshot) {
         const created = await this.gitService.createWorktreeAtSnapshot(
-          project.repoPath, project.name, crypto.randomUUID(), snapshot, configuredWorktreeRoot, shareDependencies,
+          project.repoPath, project.name, crypto.randomUUID(), snapshot, configuredWorktreeRoot, shareDependencies, label,
         );
         return { kept: plan.kept, nextPrompt: plan.nextPrompt, files, summary: current.summary, workspace: { workspaceType: "worktree" as const, workspaceVcs: "git" as const, ...created } };
       }
-      const workspace = await this.services.runLifecycle.prepareContinuationWorkspace(source, project, true, configuredWorktreeRoot, shareDependencies);
+      const workspace = await this.services.runLifecycle.prepareContinuationWorkspace(source, project, true, configuredWorktreeRoot, shareDependencies, label);
       return { kept: plan.kept, nextPrompt: plan.nextPrompt, files, summary: current.summary, workspace };
     });
 

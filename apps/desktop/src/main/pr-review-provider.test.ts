@@ -490,6 +490,7 @@ describe("PR/MR review providers", () => {
               mergeable: "MERGEABLE",
               reviewDecision: "APPROVED",
               headRefOid: "head-sha-123",
+              viewerDidAuthor: true,
               reviewThreads: { nodes: [{ isResolved: false }, { isResolved: true }] },
               commits: {
                 nodes: [{
@@ -539,6 +540,7 @@ describe("PR/MR review providers", () => {
       headSha: "head-sha-123",
       unresolvedThreadCount: 1,
       supportedMergeMethods: ["merge", "squash"],
+      viewerCanApprove: false,
     });
     expect(result.checks).toMatchObject([
       { name: "unit tests", status: "success", durationMs: 120_000 },

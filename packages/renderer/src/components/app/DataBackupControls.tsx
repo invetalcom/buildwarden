@@ -1,3 +1,4 @@
+import { APP_LOCALE } from "@buildwarden/shared";
 import { useState, type FormEvent } from "react";
 import type {
   DataBackupExportResult,
@@ -157,7 +158,7 @@ export const DataBackupControls = ({
             {dialog.mode === "import" ? (
               <div className="mt-3 rounded-md border border-[var(--ec-border)] bg-[var(--ec-panel-soft)] px-3 py-2 text-xs text-[var(--ec-muted)]">
                 <p className="truncate font-medium text-[var(--ec-text)]" title={dialog.selection.filePath}>{dialog.selection.filePath}</p>
-                <p className="mt-1">Created {new Date(dialog.selection.createdAt).toLocaleString()} with BuildWarden {dialog.selection.appVersion}</p>
+                <p className="mt-1">Created {new Date(dialog.selection.createdAt).toLocaleString(APP_LOCALE)} with BuildWarden {dialog.selection.appVersion}</p>
               </div>
             ) : null}
             <form className="mt-4 space-y-3" onSubmit={(event) => void submit(event)}>

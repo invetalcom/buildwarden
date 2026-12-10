@@ -1,3 +1,4 @@
+import { notifyError } from "../../lib/app-dialogs";
 import { RunRewindControls } from "./RunRewindControls";
 import type { RunRewindInput, RunRewindResult } from "@buildwarden/shared";
 import { useLatestRef } from "../../lib/use-latest-ref";
@@ -732,7 +733,7 @@ export const RunDetailPage = ({
 
   const handleBrowserElementSelected = useCallback((capture: RunBrowserElementCapture) => {
     if (draft.loading || draft.readOnly || draft.submitting) {
-      window.alert(draft.readOnly ? "This draft is read-only. Open it in the window that owns it before selecting an element." : draft.submitting ? "Wait for the current submission to finish." : "Wait for draft attachments to finish restoring.");
+      notifyError(draft.readOnly ? "This draft is read-only. Open it in the window that owns it before selecting an element." : draft.submitting ? "Wait for the current submission to finish." : "Wait for draft attachments to finish restoring.");
       void buildwarden.runBrowserAction({
         runId: runDetail.run.id,
         action: "remove-annotation",
@@ -744,7 +745,7 @@ export const RunDetailPage = ({
     if (current.some((item) => item.id === capture.id)) return;
     const captureError = validateBrowserElementCaptureAddition(followUpFiles, current, capture);
     if (captureError) {
-      window.alert(captureError);
+      notifyError(captureError);
       void buildwarden.runBrowserAction({
         runId: runDetail.run.id,
         action: "remove-annotation",
@@ -776,14 +777,14 @@ export const RunDetailPage = ({
       attachments = [...fileAttachments, ...browserAttachments];
       validateChatAttachmentPayloads(attachments);
     } catch (e) {
-      window.alert(e instanceof Error ? e.message : "Could not read attachments.");
+      notifyError(e instanceof Error ? e.message : "Could not read attachments.");
       releaseSubmission();
       return;
     }
     try {
       const selectedModel = modelOptions.find((option) => option.id === selectedModelId);
       if (!selectedModel) {
-        window.alert("Select a configured model.");
+        notifyError("Select a configured model.");
         return;
       }
       const followUpOptions = {
@@ -929,7 +930,7 @@ export const RunDetailPage = ({
         }
         setActiveSecondaryTab("notes");
       } catch (error) {
-        window.alert(error instanceof Error ? error.message : "Could not add the note.");
+        notifyError(error instanceof Error ? error.message : "Could not add the note.");
       }
     },
     [buildwarden, onTogglePanel, runDetail.run.id, showNotes],
@@ -945,7 +946,7 @@ export const RunDetailPage = ({
         setSelectionMenu(null);
         await onCreateProjectTask(runDetail.run.projectId, { title: trimmed, prompt: "Created from run" });
       } catch (error) {
-        window.alert(error instanceof Error ? error.message : "Could not add the task.");
+        notifyError(error instanceof Error ? error.message : "Could not add the task.");
       }
     },
     [onCreateProjectTask, runDetail.run.projectId],
@@ -957,7 +958,7 @@ export const RunDetailPage = ({
       const updated = await buildwarden.updateRunNote(note.id, { status });
       setRunNotes((current) => current.map((entry) => (entry.id === updated.id ? updated : entry)));
     } catch (error) {
-      window.alert(error instanceof Error ? error.message : "Could not update the note.");
+      notifyError(error instanceof Error ? error.message : "Could not update the note.");
     } finally {
       setNoteBusyId(null);
     }
@@ -988,7 +989,7 @@ export const RunDetailPage = ({
       setRunNotes((current) => current.map((entry) => (entry.id === updated.id ? updated : entry)));
       cancelEditingRunNote();
     } catch (error) {
-      window.alert(error instanceof Error ? error.message : "Could not update the note.");
+      notifyError(error instanceof Error ? error.message : "Could not update the note.");
     } finally {
       setNoteBusyId(null);
     }
@@ -1003,7 +1004,7 @@ export const RunDetailPage = ({
         cancelEditingRunNote();
       }
     } catch (error) {
-      window.alert(error instanceof Error ? error.message : "Could not delete the note.");
+      notifyError(error instanceof Error ? error.message : "Could not delete the note.");
     } finally {
       setNoteBusyId(null);
     }
@@ -2090,8 +2091,8 @@ export const RunDetailPage = ({
             commandContext="follow-up"
             skillSession={{ kind: "run", id: runDetail.run.id }}
             projectId={runDetail.run.projectId}
+            notice={<ComposerDraftStatus draft={draft} />}
             attachments={
-              <><ComposerDraftStatus draft={draft} />
               <div className="flex min-w-0 flex-wrap items-center gap-1.5">
                 <ChatAttachmentPicker
                   onRevealResponse={revealResponse}
@@ -2110,7 +2111,6 @@ export const RunDetailPage = ({
                   />
                 ))}
               </div>
-              </>
             }
             prompt={followUpPrompt}
             promptInputRef={followUpInputRef}

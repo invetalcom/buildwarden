@@ -8,11 +8,13 @@ import {
   type DatabaseCompactResult,
   type DatabaseStorageInfo,
   IDE_KIND_LABELS,
+  type IdePathConfig,
   type OpenPathInFileManagerResult,
   parseIdePathConfig,
   type RendererLogPayload,
   type SupportedIdeKind,
 } from "@buildwarden/shared";
+import { detectIdePaths } from "../ide-detection";
 import { AppService } from "./app-service";
 
 const measureDirectoryEntry = async (currentDir: string, entry: Dirent, pendingDirs: string[]): Promise<{ bytes: number; files: number; unreadable: number }> => {
@@ -113,6 +115,10 @@ export class SystemService extends AppService<"activeWorkers"> {
     return this.desktop.pickIdeExecutable();
   }
 
+  getDetectedIdePaths(): Promise<IdePathConfig> {
+    return Promise.resolve(detectIdePaths());
+  }
+
   async openRunWorktreeInIde(runId: string, ideKind: SupportedIdeKind): Promise<void> {
     const run = this.db.getRun(runId);
     const folderPath = run.worktreePath?.trim() ?? "";
@@ -138,9 +144,11 @@ export class SystemService extends AppService<"activeWorkers"> {
     const settings = this.db.getSettings();
     const raw = settings[APP_SETTING_KEYS.idePaths];
     const config = parseIdePathConfig(typeof raw === "string" ? raw : undefined);
-    const exe = config[ideKind]?.trim();
+    const configured = config[ideKind]?.trim();
+    // An update can move an editor to a new folder, such as "IntelliJ IDEA 2026.3".
+    const exe = configured && existsSync(configured) ? configured : detectIdePaths()[ideKind] ?? configured;
     if (!exe) {
-      throw new Error(`${IDE_KIND_LABELS[ideKind]} is not configured. Add its path in Settings > User Settings.`);
+      throw new Error(`${IDE_KIND_LABELS[ideKind]} was not found on this computer. Set its path in Settings > User Settings.`);
     }
 
     await this.desktop.launchIdeWithFolder(exe, trimmedPath);

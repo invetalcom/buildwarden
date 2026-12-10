@@ -21,6 +21,8 @@ export type RunActivityRun = {
   status: RunStatus;
   mode: RunMode;
   orchestrationStatus?: OrchestrationStatus | null;
+  /** Paths inside it are shown relative to it. */
+  worktreePath?: string | null;
 };
 
 export type SingleActivityEntry =

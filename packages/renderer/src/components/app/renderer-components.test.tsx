@@ -1045,7 +1045,7 @@ describe("renderer component states", () => {
     expect(remoteSettingsMarkup).not.toContain("Model set");
     expect(remoteSettingsMarkup).not.toContain("Git hosting");
     expect(remoteSettingsMarkup).not.toContain("Project skills");
-    expect(remoteSettingsMarkup).not.toContain("Delete project");
+    expect(remoteSettingsMarkup).not.toContain("Remove project");
 
     const remoteFolderSettingsMarkup = renderToStaticMarkup(
       <ProjectSettingsPage
@@ -1271,6 +1271,6 @@ describe("renderer component states", () => {
     );
     expect(controlSettingsMarkup).toContain("Project defaults");
     expect(controlSettingsMarkup).toContain("Git hosting");
-    expect(controlSettingsMarkup).toContain("Delete project");
+    expect(controlSettingsMarkup).toContain("Remove project");
   });
 });

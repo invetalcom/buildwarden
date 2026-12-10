@@ -1,3 +1,4 @@
+import { notifyError } from "../../lib/app-dialogs";
 import { ResponseCitationContext } from "../../lib/response-citation-context";
 import { attachmentFileKey } from "../../lib/attachment-file-key";
 import { ResponseCitationAttachment } from "./ResponseCitationAttachment";
@@ -57,7 +58,7 @@ export const ChatAttachmentPicker = ({ files, onChange, disabled, variant = "def
       restorePastedText(value);
       removeAt(index);
     } catch {
-      window.alert(`Could not paste "${file.name}" back into the prompt.`);
+      notifyError(`Could not paste "${file.name}" back into the prompt.`);
     } finally {
       restoringPastedTextFilesRef.current.delete(file);
     }

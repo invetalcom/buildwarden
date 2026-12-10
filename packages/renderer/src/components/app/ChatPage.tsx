@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useComposerDraft } from "../../lib/use-composer-draft";
+import { formatAppErrorMessage } from "../../lib/app-error-message";
 import { ComposerDraftStatus } from "./ComposerDraftStatus";
+import { ComposerErrorNotice } from "./ComposerErrorNotice";
 import {
   appendChatAttachmentFiles,
   type ChatAttachmentPayload,
@@ -148,7 +150,7 @@ export const ChatPage = ({
       draft.clearSubmitted(draft);
       void loadChats();
     } catch (caught) {
-      setSubmissionError(caught instanceof Error ? caught.message : "Could not start chat. Your draft has been kept.");
+      setSubmissionError(formatAppErrorMessage(caught, "Could not start the chat. Your draft has been kept."));
     } finally {
       releaseSubmission();
     }
@@ -159,7 +161,7 @@ export const ChatPage = ({
       <InstanceTargetSelector purpose="New chats on" />
       <CardHeader className="shrink-0 flex-row items-center justify-between gap-3 px-1 py-1">
         <div className="min-w-0">
-          <CardTitle className="mt-0.5 text-xl">Conversation workspace</CardTitle>
+          <CardTitle className="mt-0.5 text-xl">Chats</CardTitle>
           <CardDescription>Ask questions, explore ideas, and work with attached files.</CardDescription>
           {!hasChatModels ? (
             <p className="mt-1 text-xs text-[var(--ec-warning)]">
@@ -172,9 +174,9 @@ export const ChatPage = ({
 
       {!readOnly ? <RunComposer
         variant="chat-launch"
+        notice={<><ComposerDraftStatus draft={draft} /><ComposerErrorNotice message={submissionError} onDismiss={() => setSubmissionError(null)} /></>}
         attachments={
-          <><ComposerDraftStatus draft={draft} />{submissionError ? <p role="alert" className="px-3 text-xs text-[var(--ec-muted)]">{submissionError}</p> : null}
-            <ChatAttachmentPicker variant="footer" files={newChatFiles} onChange={setNewChatFiles} disabled={loading || submitting || draft.loading || draft.readOnly} /></>
+          <ChatAttachmentPicker variant="footer" files={newChatFiles} onChange={setNewChatFiles} disabled={loading || submitting || draft.loading || draft.readOnly} />
         }
         prompt={newChatPrompt}
         onPromptChange={setNewChatPrompt}

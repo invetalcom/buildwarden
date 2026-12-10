@@ -73,17 +73,24 @@ describe("landing page model", () => {
     ]);
   });
 
+  it("takes chart tokens from what the host recorded per day, chats included, with and without a cost report", () => {
+    const recorded = new Map([["2026-10-05", 407_221]]);
+    expect(buildHomeChartDays([run({})], 2, null, recorded, now).map((day) => [day.tokens, day.cost])).toEqual([[0, null], [407_221, null]]);
+    const usage = new Map([["2026-10-05", { costUsd: 1.25, tokens: 4_000 }]]);
+    expect(buildHomeChartDays([run({})], 2, usage, recorded, now).map((day) => [day.tokens, day.cost])).toEqual([[0, 0], [407_221, 1.25]]);
+  });
+
   it("takes chart tokens from the runs while no usage report is given, and leaves cost unknown", () => {
     const days = buildHomeChartDays([
       run({ createdAt: new Date(2026, 9, 4, 9).toISOString(), status: "failed", inputTokens: 90, outputTokens: 10 }),
       run({}),
-    ], 2, null, now);
+    ], 2, null, null, now);
     expect(days.map((day) => [day.runs, day.failedRuns, day.tokens, day.cost])).toEqual([[1, 1, 100, null], [1, 0, 15, null]]);
   });
 
   it("takes chart tokens and cost from the usage report, so both lanes describe the same usage", () => {
     const usage = new Map([["2026-10-05", { costUsd: 1.25, tokens: 4_000 }]]);
-    const days = buildHomeChartDays([run({})], 2, usage, now);
+    const days = buildHomeChartDays([run({})], 2, usage, null, now);
     // A day the report has nothing for counts as zero, not as unknown.
     expect(days.map((day) => [day.runs, day.tokens, day.cost])).toEqual([[0, 0, 0], [1, 4_000, 1.25]]);
   });
@@ -106,7 +113,7 @@ describe("landing page model", () => {
   });
 
   it("keeps small numbers exact and compacts large ones", () => {
-    expect(formatCompactNumber(9_999)).toBe((9_999).toLocaleString());
+    expect(formatCompactNumber(9_999)).toBe("9,999");
     expect(formatCompactNumber(67_382_115)).not.toContain("67,382");
   });
 });

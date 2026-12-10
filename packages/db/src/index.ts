@@ -28,7 +28,7 @@ import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, renameSync, statSync, unlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { DatabaseSync, type SQLInputValue, type StatementSync } from "node:sqlite";
-import { parseTerminalShell, APP_SETTING_KEYS, ATTENTION_KIND_LABELS, parseAttentionInboxSettings, parseUsageCostTrackingEnabledSetting, parseWorkspaceSetupSettings, parseRevisionVerificationPolicy, REMOTE_ACCESS_SCOPES, type AttentionKind } from "@buildwarden/shared";
+import { parseTerminalShell, APP_SETTING_KEYS, ATTENTION_KIND_LABELS, parseAttentionInboxSettings, parseUsageCostTrackingEnabledSetting, parseWorkspaceSetupSettings, parseRevisionVerificationPolicy, REMOTE_ACCESS_SCOPES, TOKEN_USAGE_DAY_WINDOW, type AttentionKind } from "@buildwarden/shared";
 import {
   parseRunWorkspaceLayoutPreference,
   parseRunWorkspaceLayoutsSetting,
@@ -752,6 +752,8 @@ export class BuildWardenDatabase {
 
     const databaseExisted = existsSync(this.filePath);
     mkdirSync(dirname(this.filePath), { recursive: true });
+    // A reset opens an empty file on the same object.
+    this.pastDailyTokenUsage = null;
     this.db = new DatabaseSync(this.filePath);
     try {
       // Match JavaScript's Unicode case folding while filtering history in SQL.
@@ -1068,6 +1070,7 @@ export class BuildWardenDatabase {
     const todayStart = new Date();
     todayStart.setHours(0, 0, 0, 0);
     const settings = this.getSettings();
+    const today = this.getTokenUsageSince(todayStart.toISOString());
     return {
       projects,
       runOrganization: this.getRunOrganization(),
@@ -1082,7 +1085,8 @@ export class BuildWardenDatabase {
       chats: this.listChats(),
       tokenUsage: {
         standaloneChats: this.getStandaloneChatTokenUsage(),
-        today: this.getTokenUsageSince(todayStart.toISOString()),
+        today,
+        days: this.listDailyTokenUsage(todayStart, today.inputTokens + today.outputTokens),
         costTrackingEnabled: parseUsageCostTrackingEnabledSetting(settings[APP_SETTING_KEYS.usageCostTrackingEnabled]),
       },
     };
@@ -3417,6 +3421,27 @@ export class BuildWardenDatabase {
        from token_usage_events where created_at >= ?`,
       [since],
     ) ?? { inputTokens: 0, outputTokens: 0 };
+  }
+
+  /** Past days no longer change, so a snapshot only has to add up today. */
+  private pastDailyTokenUsage: { until: number; days: Array<{ day: string; tokens: number }> } | null = null;
+
+  private listDailyTokenUsage(todayStart: Date, tokensToday: number): Array<{ day: string; tokens: number }> {
+    const until = todayStart.getTime();
+    if (this.pastDailyTokenUsage?.until !== until) {
+      const from = new Date(todayStart.getFullYear(), todayStart.getMonth(), todayStart.getDate() - (TOKEN_USAGE_DAY_WINDOW - 1));
+      this.pastDailyTokenUsage = {
+        until,
+        days: this.all<{ day: string; tokens: number }>(
+          `select date(created_at, 'localtime') as day, sum(input_tokens + output_tokens) as tokens
+           from token_usage_events where created_at >= ? and created_at < ?
+           group by day order by day`,
+          [from.toISOString(), todayStart.toISOString()],
+        ),
+      };
+    }
+    const day = [todayStart.getFullYear(), todayStart.getMonth() + 1, todayStart.getDate()].map((part) => String(part).padStart(2, "0")).join("-");
+    return tokensToday > 0 ? [...this.pastDailyTokenUsage.days, { day, tokens: tokensToday }] : this.pastDailyTokenUsage.days;
   }
 
   /**

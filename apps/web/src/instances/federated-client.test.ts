@@ -103,6 +103,25 @@ describe("integrated multi-instance workspace", () => {
     expect(workspace.snapshot("a").projects[0]).not.toBe(before);
     dispose();
   });
+  it("adds up the token usage of every instance, like the runs it lists", () => {
+    const { workspace, entries } = setup();
+    const usage = (input: number, days?: Array<{ day: string; tokens: number }>) => ({
+      standaloneChats: { inputTokens: input, outputTokens: 1 }, today: { inputTokens: input, outputTokens: 2 }, ...(days ? { days } : {}),
+    });
+    entries[0].snapshot = { ...rawSnapshot(), tokenUsage: { ...usage(0, []), costTrackingEnabled: false } };
+    entries[1].snapshot = { ...rawSnapshot(), tokenUsage: { ...usage(10, [{ day: "2026-12-09", tokens: 5 }, { day: "2026-12-10", tokens: 12 }]), costTrackingEnabled: true } };
+    expect(workspace.snapshot("a").tokenUsage).toEqual({
+      standaloneChats: { inputTokens: 10, outputTokens: 2 }, today: { inputTokens: 10, outputTokens: 4 },
+      days: [{ day: "2026-12-09", tokens: 5 }, { day: "2026-12-10", tokens: 12 }], costTrackingEnabled: false,
+    });
+
+    entries[0].snapshot = { ...rawSnapshot(), tokenUsage: usage(0, [{ day: "2026-12-10", tokens: 3 }, { day: "2026-12-08", tokens: 1 }]) };
+    expect(workspace.snapshot("a").tokenUsage?.days).toEqual([{ day: "2026-12-08", tokens: 1 }, { day: "2026-12-09", tokens: 5 }, { day: "2026-12-10", tokens: 15 }]);
+
+    // An older host sends no daily totals; the rest alone would read as all there is.
+    entries[0].snapshot = { ...rawSnapshot(), tokenUsage: usage(1) };
+    expect(workspace.snapshot("a").tokenUsage).not.toHaveProperty("days");
+  });
   it("only subscribes organization events after a host advertises support", () => {
     const { client, a, b, entries, publish } = setup();
     entries[1].snapshot!.runOrganization = undefined;
@@ -169,6 +188,15 @@ describe("integrated multi-instance workspace", () => {
     expect(b.followUpRun).toHaveBeenCalledWith("run", text, { modelId: "model" });
     await client.respondToRunUserInput(scopedId("b", "run"), scopedId("b", "request"), { id: text });
     expect(b.respondToRunUserInput).toHaveBeenCalledWith("run", "request", { id: text });
+  });
+  it("keeps an agent's questions and their answers under the same ids", async () => {
+    const { client, b } = setup();
+    const metadataJson = JSON.stringify({ userInputRequestId: "request", userInputQuestions: [{ id: "layout" }], userInputAnswers: { layout: "Compact" } });
+    vi.mocked(b.getRunDetail).mockResolvedValueOnce({ steps: [{ id: "step", metadataJson }] } as never);
+    const detail = await client.getRunDetail(scopedId("b", "run"));
+    expect(JSON.parse(detail.steps[0]!.metadataJson)).toMatchObject({
+      userInputRequestId: scopedId("b", "request"), userInputQuestions: [{ id: "layout" }], userInputAnswers: { layout: "Compact" },
+    });
   });
   it("keeps offline items visible, denies actions, and never falls back to another host", async () => {
     const { client, entries, a, b } = setup(); entries[1].status = "offline";

@@ -1,3 +1,5 @@
+import { APP_LOCALE } from "@buildwarden/shared";
+import { confirmAction, notifyError } from "../../lib/app-dialogs";
 import { appendChatAttachmentFiles, CHAT_ATTACHMENT_LIMITS, type ChatAttachmentPayload, type ProjectTaskInput, type ProjectTaskRecord, type ProjectTaskStatus, type ProjectTaskSummary, type ProviderType, type UnifiedProviderFamily, type UpdateProjectTaskInput } from "@buildwarden/shared";
 import { Check, ExternalLink, Eye, GripVertical, ListTodo, Paperclip, Pencil, Play, Plus, RefreshCw, Trash2, X } from "lucide-react";
 import { Spinner } from "../ui/motion";
@@ -147,10 +149,14 @@ interface TaskBoardProps {
   onDrop: (event: DragEvent<HTMLDivElement>, status: ProjectTaskStatus) => void;
 }
 
-const confirmTaskDeletion = (task: ProjectTaskSummary, onDelete: TaskBoardProps["onDelete"]) => {
-  if (window.confirm(`Delete “${task.title}”?`)) {
-    void onDelete(task.id);
-  }
+const confirmTaskDeletion = async (task: ProjectTaskSummary, onDelete: TaskBoardProps["onDelete"]) => {
+  const confirmed = await confirmAction({
+    title: `Delete “${task.title}”?`,
+    message: "The task and its attachments are deleted. Runs started from it stay.",
+    confirmLabel: "Delete task",
+    confirmVariant: "danger",
+  });
+  if (confirmed) await onDelete(task.id);
 };
 
 const handleTaskLaneDragLeave = (
@@ -191,7 +197,7 @@ const ConnectedTaskBoardCard = ({
   const handleOpenRun = () => {
     if (task.runId) onOpenRun(task.runId);
   };
-  return <TaskBoardCard task={task} busy={busy} isTaskBusy={pendingTaskIds.has(task.id)} hasModels={hasModels} canManageTasks={canManageTasks} canStartRuns={canStartRuns} isDragged={draggedTaskId === task.id} onView={() => onView(task.id)} onEdit={() => onEdit(task)} onDelete={() => confirmTaskDeletion(task, onDelete)} onLaunch={() => onLaunch(task)} onOpenRun={handleOpenRun} onDragStart={handleDragStart} onDragEnd={handleDragEnd} />;
+  return <TaskBoardCard task={task} busy={busy} isTaskBusy={pendingTaskIds.has(task.id)} hasModels={hasModels} canManageTasks={canManageTasks} canStartRuns={canStartRuns} isDragged={draggedTaskId === task.id} onView={() => onView(task.id)} onEdit={() => onEdit(task)} onDelete={() => void confirmTaskDeletion(task, onDelete)} onLaunch={() => onLaunch(task)} onOpenRun={handleOpenRun} onDragStart={handleDragStart} onDragEnd={handleDragEnd} />;
 };
 
 const TaskBoardLane = ({
@@ -254,7 +260,7 @@ const TaskViewDialog = ({ task, busy, hasModels, canManageTasks, canStartRuns, o
               <p className="text-[10px] font-medium text-[var(--ec-muted)]">{lane?.label}</p>
             </div>
             <h3 id="view-task-title" className="mt-2 break-words text-lg font-semibold leading-7 text-[var(--ec-text)]">{task.title}</h3>
-            <p className="mt-1 text-[11px] text-[var(--ec-muted)]">Updated {new Date(task.updatedAt).toLocaleString()}</p>
+            <p className="mt-1 text-[11px] text-[var(--ec-muted)]">Updated {new Date(task.updatedAt).toLocaleString(APP_LOCALE)}</p>
           </div>
           <Button type="button" variant="ghost" size="sm" className="h-8 w-8 shrink-0 p-0" title="Close" aria-label="Close task details" onClick={onClose}><X className="h-4 w-4" /></Button>
         </div>
@@ -396,7 +402,7 @@ export const ProjectTasksTab = ({
       setTaskExistingAttachments([]);
       setTaskNewAttachmentFiles([]);
     } catch (error) {
-      window.alert(error instanceof Error ? error.message : "Could not save task attachments.");
+      notifyError(error instanceof Error ? error.message : "Could not save task attachments.");
     } finally {
       setTaskBusy(false);
     }
@@ -420,7 +426,7 @@ export const ProjectTasksTab = ({
       setTaskDetailsById((current) => ({ ...current, [taskId]: detail }));
       return detail;
     } catch (error) {
-      window.alert(error instanceof Error ? error.message : "Could not load task attachments.");
+      notifyError(error instanceof Error ? error.message : "Could not load task attachments.");
       return null;
     } finally {
       setPendingTaskIds((current) => {
@@ -479,7 +485,7 @@ export const ProjectTasksTab = ({
       // App already surfaces the bridge error. Keep the form open for retry and
       // consume the propagated rejection so the click handler stays handled.
       if (taskNewAttachmentFiles.length > 0) {
-        window.alert(error instanceof Error ? error.message : "Could not save task attachments.");
+        notifyError(error instanceof Error ? error.message : "Could not save task attachments.");
       }
     } finally {
       setPendingTaskIds((current) => {
@@ -570,7 +576,7 @@ export const ProjectTasksTab = ({
         modelId,
       }));
     } catch (error) {
-      window.alert(error instanceof Error ? error.message : "Could not generate a prompt.");
+      notifyError(error instanceof Error ? error.message : "Could not generate a prompt.");
     } finally {
       setLaunchGenerateBusy(false);
     }

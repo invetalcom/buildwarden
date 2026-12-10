@@ -274,7 +274,7 @@ export const ProjectSettingsPanel = ({ project }: { project: ProjectSnapshot }) 
             onClick={() => setConfirmDelete(true)}
           >
             <Trash2 className="size-4" />
-            Delete project
+            Remove project
           </Button>
         </div>
       </SettingGroup>
@@ -283,14 +283,14 @@ export const ProjectSettingsPanel = ({ project }: { project: ProjectSnapshot }) 
 
       <ConfirmSheet
         open={confirmDelete}
-        title="Delete project"
-        message={`Remove “${project.project.name}” and its BuildWarden worktrees? Runs and chats for this project are deleted too. The repository itself stays on disk.`}
-        confirmLabel="Delete"
+        title="Remove project"
+        message={`Remove “${project.project.name}” from BuildWarden? Its runs and the worktrees BuildWarden created for them are deleted. Your own folder stays untouched.`}
+        confirmLabel="Remove"
         danger
         busy={action.busy}
         onClose={() => setConfirmDelete(false)}
         onConfirm={() => {
-          void action.ok(() => client.deleteProject(projectId), "Could not delete the project.").then(async (deleted) => {
+          void action.ok(() => client.deleteProject(projectId), "Could not remove the project.").then(async (deleted) => {
             if (!deleted) return;
             setConfirmDelete(false);
             await snapshotStore.refresh();

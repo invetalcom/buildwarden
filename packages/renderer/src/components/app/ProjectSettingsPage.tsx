@@ -1,3 +1,7 @@
+import { APP_LOCALE } from "@buildwarden/shared";
+import { Select } from "../ui/select";
+import { branchSelectOptions } from "../../lib/branch-options";
+import { notifyError } from "../../lib/app-dialogs";
 import { WorkspaceSetupProfiles } from "./WorkspaceSetupProfiles";
 import {
   MAX_PROJECT_FORGE_PR_MONITOR_INTERVAL_MINUTES,
@@ -232,12 +236,12 @@ export const ProjectSettingsPage = ({
   const activeSkillCount = activeIntegratedSkillIds.length;
   let branchChoices: string[] = [];
   if (!isFolderProject) branchChoices = availableBranches.filter(Boolean);
-  const formatTokens = (value: number) => value.toLocaleString();
+  const formatTokens = (value: number) => value.toLocaleString(APP_LOCALE);
   const outcomeSummary = `${projectRunStats.completed} done / ${projectRunStats.failed} failed / ${projectRunStats.cancelled} stopped`;
   const totalRunsLabel =
     projectRunStats.active > 0
-      ? `${projectRunStats.total.toLocaleString()} (${projectRunStats.active.toLocaleString()} active)`
-      : projectRunStats.total.toLocaleString();
+      ? `${projectRunStats.total.toLocaleString(APP_LOCALE)} (${projectRunStats.active.toLocaleString(APP_LOCALE)} active)`
+      : projectRunStats.total.toLocaleString(APP_LOCALE);
   const [forgeStatus, setForgeStatus] = useState<ProjectForgeAuthStatus | null>(null);
   let forgeProviderLabel = "Detecting";
   if (forgeStatus?.provider === "github") forgeProviderLabel = "GitHub";
@@ -457,7 +461,7 @@ export const ProjectSettingsPage = ({
                 onClick={async () => {
                   const result = await buildwarden.openPathInFileManager(project.project.repoPath);
                   if (!result.ok && result.error) {
-                    window.alert(`Could not open folder: ${result.error}`);
+                    notifyError(`Could not open folder: ${result.error}`);
                   }
                 }}
                 title={project.project.repoPath}
@@ -480,8 +484,8 @@ export const ProjectSettingsPage = ({
                 size="sm"
                 className="h-8 px-2 text-[var(--ec-danger)] hover:text-[var(--ec-danger-strong)]"
                 onClick={() => void onDeleteProject()}
-                title="Delete project"
-                aria-label="Delete project"
+                title="Remove project from BuildWarden"
+                aria-label="Remove project"
               >
                 <Trash2 className="size-3.5" aria-hidden />
               </Button>
@@ -603,41 +607,20 @@ export const ProjectSettingsPage = ({
             <SettingsRow
               title="Base branch"
               description="Used for new worktrees, Project Lab, Loops, and as the default PR or merge target. Local runs still use the current checkout."
-              align="start"
             >
-              <div className={`${rowControlClass} min-w-0 overflow-hidden rounded-md border border-[var(--ec-border)] bg-[var(--ec-panel-soft)]`}>
-                <div className="flex items-center justify-between gap-3 border-b border-[var(--ec-border)] px-3 py-2">
-                  <div className="flex min-w-0 items-center gap-2 text-xs font-medium text-[var(--ec-text)]">
-                    <GitBranch className="size-3.5 shrink-0 text-[var(--ec-accent)]" />
-                    <span className="truncate">Base branch</span>
-                  </div>
-                  <span className="shrink-0 font-mono text-[11px] text-[var(--ec-faint)]">{branchChoices.length}</span>
-                </div>
-                <div className="app-scrollbar max-h-56 overflow-y-auto p-1.5">
-                  {branchChoices.map((branch) => {
-                    const selected = project.project.baseBranch === branch;
-                    return (
-                      <button
-                        key={branch}
-                        type="button"
-                        className={cn(
-                          "flex h-8 w-full items-center gap-2 rounded px-2 text-left font-mono text-xs transition",
-                          selected
-                            ? "bg-[var(--ec-accent-soft)] text-[var(--ec-text)]"
-                            : "text-[var(--ec-muted)] hover:bg-[var(--ec-hover)] hover:text-[var(--ec-text)]",
-                        )}
-                        disabled={busy || !canChangeBaseBranch}
-                        // App reports the failure in its error banner before rethrowing.
-                        onClick={() => void Promise.resolve(onProjectBaseBranchChange(branch)).catch(() => undefined)}
-                      >
-                        <GitBranch className="size-3.5 shrink-0" />
-                        <span className="truncate">{branch}</span>
-                        {selected ? <span className="ml-auto size-1.5 shrink-0 rounded-full bg-[var(--ec-accent)]" /> : null}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
+              <Select
+                className={rowControlClass}
+                triggerClassName="font-mono text-xs"
+                ariaLabel="Base branch"
+                value={project.project.baseBranch}
+                options={branchSelectOptions([project.project.baseBranch, ...branchChoices], project.project.baseBranch)}
+                disabled={busy || !canChangeBaseBranch}
+                searchable
+                searchPlaceholder={`Filter ${String(branchChoices.length)} branches`}
+                maxMenuHeightPx={320}
+                // App reports the failure in its error banner before rethrowing.
+                onValueChange={(branch) => void Promise.resolve(onProjectBaseBranchChange(branch)).catch(() => undefined)}
+              />
             </SettingsRow>
           ) : null}
 

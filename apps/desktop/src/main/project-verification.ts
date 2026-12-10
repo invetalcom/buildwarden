@@ -1,3 +1,4 @@
+import { APP_LOCALE } from "@buildwarden/shared";
 import { spawn } from "node:child_process";
 
 const MAX_VERIFICATION_OUTPUT_CHARS = 24_000;
@@ -91,7 +92,7 @@ export const runProjectVerificationCommand = async (
       const normalizedOutput = output.trim() || spawnError || "Command produced no output.";
       let finalOutput = normalizedOutput;
       if (spawnError && output.trim()) finalOutput += `\n${spawnError}`;
-      if (timedOut) finalOutput += `\nTimed out after ${timeoutMs.toLocaleString()} ms. Verification commands must run once and exit; disable watch/interactive mode in the test runner.`;
+      if (timedOut) finalOutput += `\nTimed out after ${timeoutMs.toLocaleString(APP_LOCALE)} ms. Verification commands must run once and exit; disable watch/interactive mode in the test runner.`;
       else if (cancelled) finalOutput = `${normalizedOutput}\nVerification cancelled.`;
       if (exitUnconfirmed) finalOutput += "\nProcess shutdown could not be confirmed. BuildWarden stopped waiting; a detached or unresponsive child may need manual cleanup.";
       child.stdout?.destroy();

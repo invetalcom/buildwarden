@@ -1,3 +1,4 @@
+import { branchSelectOptions } from "../../lib/branch-options";
 import { GIT_PROJECT_NOT_ON_NAMED_BRANCH_MESSAGE, isDetachedHeadProjectErrorMessage } from "@buildwarden/shared";
 import { AlertTriangle } from "lucide-react";
 import { Spinner } from "../ui/motion";
@@ -47,7 +48,10 @@ export const ErrorNotification = ({ error, selectedProjectName = null, detachedC
                   value={detachedCheckoutBranch}
                   onValueChange={onDetachedCheckoutBranchChange}
                   disabled={projectCheckoutBusy || availableRunBranches.length === 0}
-                  options={availableRunBranches.map((name) => ({ value: name, label: name }))}
+                  options={branchSelectOptions(availableRunBranches, detachedCheckoutBranch)}
+                  searchable
+                  searchPlaceholder="Filter branches"
+                  maxMenuHeightPx={280}
                 />
                 <Button type="button" variant="secondary" size="sm" className="shrink-0 border-[var(--ec-danger-ring)] bg-[var(--ec-danger-soft)] text-[var(--ec-danger)] hover:bg-[var(--ec-danger-soft)]" disabled={projectCheckoutBusy || !detachedCheckoutBranch.trim()} onClick={onSubmitCheckoutDetachedProjectBranch}>
                   {projectCheckoutBusy ? <><Spinner className="mr-2 h-4 w-4" aria-hidden />Checking out...</> : "Check out branch"}

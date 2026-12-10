@@ -1,6 +1,7 @@
+import { statusLabel } from "@buildwarden/renderer/logic";
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import { LoadingBar, Spinner, ToolResultImages } from "@buildwarden/renderer";
-import { BuildWardenClientProvider, CouncilAppliedFindings, useOptionalBuildWardenClient, VisualReplyView } from "@buildwarden/renderer/response-content";
+import { AnsweredQuestions, BuildWardenClientProvider, CouncilAppliedFindings, useOptionalBuildWardenClient, VisualReplyView } from "@buildwarden/renderer/response-content";
 import type { BuildWardenClient } from "@buildwarden/renderer";
 import { readVisualReplyMetadata } from "@buildwarden/shared";
 import { ResponseCitationActions, ResponseCitationContext, revealRenderedResponse, type ResponseCitation } from "@buildwarden/renderer/response-content";
@@ -18,6 +19,11 @@ import {
   buildActivityEntries,
   describeActivityDetail,
   describeToolTarget,
+  readUserInputAnswers,
+  readUserInputQuestions,
+  toolLabel,
+  withoutWorkspaceCd,
+  workspaceRelativePath,
   getActivityEntryKey,
   getStoredAttachmentMessageContent,
   replaceEqualDeep,
@@ -141,6 +147,23 @@ const SingleRowView = ({
     );
   }
 
+  // A question still waiting for its answer is asked in the card above the composer.
+  const questions = step.eventType === "user-input-requested" && metadata.requestStatus === "resolved" ? readUserInputQuestions(metadata) : [];
+  if (questions.length > 0) {
+    return (
+      <div className="px-3 py-1">
+        <AnsweredQuestions
+          requestId={step.id}
+          questions={questions}
+          answers={readUserInputAnswers(metadata)}
+          answered
+          byCoordinator={metadata.answeredBy === "coordinator"}
+          timestamp={relativeTime(step.createdAt)}
+        />
+      </div>
+    );
+  }
+
   if (isError) {
     return (
       <div className="mx-3 my-1.5 rounded-md border border-[var(--ec-danger-ring)] bg-[var(--ec-danger-soft)] px-3 py-2">
@@ -205,11 +228,12 @@ const SingleRowView = ({
   );
 };
 
-const ToolRowView = ({ entry }: { entry: Extract<SingleActivityEntry, { kind: "tool" }> }) => {
+const ToolRowView = ({ entry, workspaceRoot }: { entry: Extract<SingleActivityEntry, { kind: "tool" }>; workspaceRoot: string }) => {
   const call = entry.callMetadata ?? {};
   const result = entry.resultMetadata ?? {};
   const toolName = (call.toolName ?? result.toolName ?? entry.callStep?.title ?? "tool") as string;
-  const target = describeToolTarget(call, result) ?? "";
+  const rawTarget = describeToolTarget(call, result) ?? "";
+  const target = toolName === "run_shell" ? withoutWorkspaceCd(rawTarget, workspaceRoot) : workspaceRelativePath(rawTarget, workspaceRoot);
   const failed = result.ok === false || entry.resultStep?.eventType === "error";
   const pending = !entry.resultStep;
   const output = entry.resultStep?.content ?? "";
@@ -224,7 +248,7 @@ const ToolRowView = ({ entry }: { entry: Extract<SingleActivityEntry, { kind: "t
         summary={
           <span className="flex min-w-0 items-center gap-1.5">
             {isShell ? <Terminal className="size-3.5 shrink-0 text-[var(--ec-muted)]" /> : <Wrench className="size-3.5 shrink-0 text-[var(--ec-muted)]" />}
-            <span className="max-w-[60%] truncate text-[11px] font-medium text-[var(--ec-muted)]" title={toolName}>{String(result.toolDisplayTitle ?? call.toolDisplayTitle ?? toolName)}</span>
+            <span className="max-w-[60%] truncate text-[11px] font-medium text-[var(--ec-muted)]" title={toolName}>{String(result.toolDisplayTitle ?? call.toolDisplayTitle ?? toolLabel(toolName))}</span>
             {target ? <span className="m-mono min-w-0 truncate text-[11px] text-[var(--ec-faint)]">{target}</span> : null}
             {pending ? <Badge tone="accent">running</Badge> : null}
             {failed ? <Badge tone="danger">failed</Badge> : null}
@@ -288,12 +312,12 @@ const CouncilStatusRow = ({ content, status }: { content: string; status: unknow
 const SingleRow = memo(SingleRowView);
 const ToolRow = memo(ToolRowView);
 
-const EntryViewBase = ({ entry, runId, finalResponseStepId, onCiteResponse }: { entry: ActivityEntry; runId: string; finalResponseStepId: string | null; onCiteResponse?: (citation: ResponseCitation) => void }): ReactElement | null => {
+const EntryViewBase = ({ entry, runId, workspaceRoot, finalResponseStepId, onCiteResponse }: { entry: ActivityEntry; runId: string; workspaceRoot: string; finalResponseStepId: string | null; onCiteResponse?: (citation: ResponseCitation) => void }): ReactElement | null => {
   switch (entry.kind) {
     case "single":
       return <SingleRow entry={entry} runId={runId} isFinalResponse={entry.step.id === finalResponseStepId} onCiteResponse={onCiteResponse} />;
     case "tool":
-      return <ToolRow entry={entry} />;
+      return <ToolRow entry={entry} workspaceRoot={workspaceRoot} />;
     case "single-group":
       return (
         <div className="flex flex-col">
@@ -306,7 +330,7 @@ const EntryViewBase = ({ entry, runId, finalResponseStepId, onCiteResponse }: { 
       return (
         <div className="flex flex-col">
           {entry.items.map((item, index) => (
-            <ToolRow key={item.callStep?.id ?? item.resultStep?.id ?? index} entry={item} />
+            <ToolRow key={item.callStep?.id ?? item.resultStep?.id ?? index} entry={item} workspaceRoot={workspaceRoot} />
           ))}
         </div>
       );
@@ -328,14 +352,14 @@ const EntryViewBase = ({ entry, runId, finalResponseStepId, onCiteResponse }: { 
                 <Bot className="size-3.5 shrink-0 text-[var(--ec-accent)]" />
                 <span className="min-w-0 truncate text-[12px] font-medium">{entry.info.name || "Subagent"}</span>
                 <Badge tone={entry.info.status === "failed" ? "danger" : entry.info.status === "completed" ? "success" : "accent"}>
-                  {entry.info.status}
+                  {statusLabel(entry.info.status)}
                 </Badge>
               </span>
             }
           >
             <div className="flex flex-col border-l border-[var(--ec-border)] pl-1">
               {entry.entries.map((nested, index) => (
-                <EntryView key={getActivityEntryKey(nested, index)} entry={nested} runId={runId} finalResponseStepId={finalResponseStepId} onCiteResponse={onCiteResponse} />
+                <EntryView key={getActivityEntryKey(nested, index)} entry={nested} runId={runId} workspaceRoot={workspaceRoot} finalResponseStepId={finalResponseStepId} onCiteResponse={onCiteResponse} />
               ))}
             </div>
           </Collapsible>
@@ -458,7 +482,7 @@ export const ActivityTimeline = ({
       ) : null}
       {visible.map((entry, index) => (
         // Keyed by the entry's first step, not its position: the page slides as steps arrive.
-        <EntryView key={getActivityEntryKey(entry, index)} entry={entry} runId={detail.run.id} finalResponseStepId={finalResponseStepId} onCiteResponse={onCiteResponse} />
+        <EntryView key={getActivityEntryKey(entry, index)} entry={entry} runId={detail.run.id} workspaceRoot={detail.run.worktreePath} finalResponseStepId={finalResponseStepId} onCiteResponse={onCiteResponse} />
       ))}
       {/* Neutral, not green: the green callout means "the agent's final answer", and this card only
           appears in the rare case where the stored summary says something different. */}

@@ -10,7 +10,7 @@ import { ChatDetailPage } from "./ChatDetailPage";
 import type { RunComposer } from "./RunComposer";
 
 let composer: ComponentProps<typeof RunComposer>;
-vi.mock("./RunComposer", () => ({ RunComposer: (props: ComponentProps<typeof RunComposer>) => { composer = props; return null; } }));
+vi.mock("./RunComposer", () => ({ RunComposer: (props: ComponentProps<typeof RunComposer>) => { composer = props; return <>{props.notice}</>; } }));
 vi.mock("../../lib/read-chat-attachments", () => ({ readFilesAsChatPayloads: vi.fn() }));
 let root: Root;
 let container: HTMLDivElement;

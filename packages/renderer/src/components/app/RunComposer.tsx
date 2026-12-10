@@ -26,9 +26,10 @@ import {
   type UnifiedProviderFamily,
   type ProviderType,
 } from "@buildwarden/shared";
-import { Bot, BrainCircuit, Check, ChevronDown, ChevronRight, Gauge, GitBranch, ListPlus, Play, Plus, ShieldCheck, ShieldOff, SlidersHorizontal, WandSparkles, Workflow, X, Zap } from "lucide-react";
+import { Bot, BrainCircuit, Check, ChevronDown, ChevronRight, Gauge, ListPlus, Play, Plus, ShieldCheck, ShieldOff, SlidersHorizontal, WandSparkles, Workflow, X, Zap } from "lucide-react";
 import { Button } from "../ui/button";
 import { Textarea } from "../ui/textarea";
+import { BranchPickerList } from "./branch-picker-list";
 import { ContextWindowBadge } from "./ContextWindowBadge";
 import { StatusBarPortal } from "../../lib/status-bar";
 import { useHasStatusBar } from "../../lib/status-bar-slots";
@@ -806,7 +807,15 @@ const ComposerRunSettingsButton = ({
   }));
 
   return (
-    <div ref={rootRef} className={`relative ${open ? "z-[80]" : "z-10"}`}>
+    <div
+      ref={rootRef}
+      className={`relative ${open ? "z-[80]" : "z-10"}`}
+      onKeyDown={(event) => {
+        if (event.key !== "Escape" || !open) return;
+        event.stopPropagation();
+        setOpen(false);
+      }}
+    >
       <button
         type="button"
         className={`${composerTriggerClass} max-w-[22rem]`}
@@ -834,7 +843,7 @@ const ComposerRunSettingsButton = ({
       </button>
       {open ? (
         <div
-          className={`glass-popover app-scrollbar absolute left-0 z-[90] w-72 max-h-80 overflow-auto p-2 ${
+          className={`glass-popover app-scrollbar absolute left-0 z-[90] max-h-96 w-80 overflow-auto p-2 ${
             menuSide === "top" ? "bottom-[calc(100%+0.5rem)]" : "top-[calc(100%+0.5rem)]"
           }`}
         >
@@ -894,30 +903,16 @@ const ComposerRunSettingsButton = ({
             {selectedBranch != null && branchOptions?.length && onBranchChange ? (
               <div>
                 <p className="px-2 pb-1 text-[11px] font-medium text-[var(--ec-faint)]">Branch</p>
-                <div className="max-h-36 overflow-auto pr-0.5">
-                  {branchOptions.map((option) => {
-                    const selected = option.value === selectedBranch;
-                    return (
-                      <button
-                        key={option.value}
-                        type="button"
-                        className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition ${
-                          selected
-                            ? "bg-[var(--ec-control)] text-[var(--ec-text)]"
-                            : "text-[var(--ec-muted)] hover:bg-[var(--ec-hover)] hover:text-[var(--ec-text)]"
-                        } ${branchDisabled ? "pointer-events-none opacity-60" : ""}`}
-                        onClick={() => {
-                          onBranchChange(option.value);
-                          setOpen(false);
-                        }}
-                        disabled={branchDisabled}
-                      >
-                        <GitBranch className="h-3.5 w-3.5 shrink-0 text-[var(--ec-faint)]" />
-                        <span className="truncate">{option.label}</span>
-                      </button>
-                    );
-                  })}
-                </div>
+                <BranchPickerList
+                  label="Branches"
+                  branches={branchOptions}
+                  selected={selectedBranch}
+                  disabled={branchDisabled}
+                  onSelect={(branch) => {
+                    onBranchChange(branch);
+                    setOpen(false);
+                  }}
+                />
               </div>
             ) : null}
           </div>
@@ -948,6 +943,8 @@ interface RunComposerProps {
   projectId?: string;
   /** Renders in the footer row to the left of Cancel / Send (e.g. file attachments). */
   attachments?: ReactNode;
+  /** A line of its own above the footer row, for the state of the draft or a failed submission. */
+  notice?: ReactNode;
   prompt: string;
   onPromptChange: (value: string) => void;
   selectedMode: RunMode;
@@ -1020,6 +1017,7 @@ export const RunComposer = ({
   commandContext = "run",
   projectId,
   attachments,
+  notice,
   prompt,
   onPromptChange,
   selectedMode,
@@ -1454,6 +1452,7 @@ export const RunComposer = ({
               Slash command is not available for the selected model provider.
             </div>
           ) : null}
+          {notice}
           <div className={`${isLaunch ? "app-run-launch-toolbar flex-wrap" : "app-composer-toolbar"} flex flex-col gap-1 px-1.5 pb-1.5 pt-0.5 sm:flex-row sm:items-center sm:justify-between`}>
             <div className="flex min-w-0 flex-wrap items-center gap-0.5">
               <ComposerPastedTextRestoreProvider onRestore={restorePastedText}>

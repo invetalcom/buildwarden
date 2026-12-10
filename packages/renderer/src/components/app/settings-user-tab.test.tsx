@@ -55,6 +55,7 @@ describe("UserSettingsTab", () => {
         appLogDirPath=""
         appLogDirectorySize={{ totalBytes: 0, fileCount: 0, unreadableEntryCount: 0 }}
         ideDraft={{}}
+        detectedIdePaths={{}}
         idePathsDirty={false}
         idePathsSaving={false}
         keyboardShortcuts={DEFAULT_KEYBOARD_SHORTCUTS}

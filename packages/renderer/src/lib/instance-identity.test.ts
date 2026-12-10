@@ -37,11 +37,13 @@ describe("instance entity identity", () => {
   });
 
   it("keeps persisted and live metadata references consistent while preserving user content", () => {
-    const metadata = { userInputRequestId: "request", browserRunId: "run", subagentId: "child", questions: [{ id: "choice" }], answers: { id: "literal" }, input: { id: "user-id" } };
+    const metadata = { userInputRequestId: "request", browserRunId: "run", subagentId: "child", questions: [{ id: "choice" }], answers: { id: "literal" }, userInputQuestions: [{ id: "layout" }], userInputAnswers: { layout: "Compact", id: "literal" }, input: { id: "user-id" } };
     const mapped = mapEntityIds({ metadata, metadataJson: JSON.stringify(metadata), content: "run", mcpServers: [{ id: "mcp" }], forgeRequest: { id: "123" } }, (id) => scopedId("a", id));
     expect(JSON.parse(mapped.metadataJson)).toEqual(mapped.metadata);
     expect(mapped.metadata.userInputRequestId).toBe(scopedId("a", "request"));
     expect(mapped.metadata.questions).toEqual(metadata.questions);
+    expect(mapped.metadata.userInputQuestions).toEqual(metadata.userInputQuestions);
+    expect(mapped.metadata.userInputAnswers).toEqual(metadata.userInputAnswers);
     expect(mapped.metadata.answers).toEqual(metadata.answers);
     expect(mapped.metadata.input).toEqual(metadata.input);
     expect(mapped.content).toBe("run");

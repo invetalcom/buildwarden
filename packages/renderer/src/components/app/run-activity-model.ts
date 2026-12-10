@@ -1,3 +1,4 @@
+import { parseScopedId } from "../../lib/instance-identity";
 import {
   isTerminalRunSubagentStatus,
   normalizeRunSubagentInfo,
@@ -55,7 +56,9 @@ export const readUserInputAnswers = (metadata: Record<string, unknown>): RunUser
     return null;
   }
   const normalized: RunUserInputAnswers = {};
-  for (const [key, value] of Object.entries(answers as Record<string, unknown>)) {
+  for (const [storedKey, value] of Object.entries(answers as Record<string, unknown>)) {
+    // Older web versions sent the question id with the instance in front.
+    const key = parseScopedId(storedKey)?.id ?? storedKey;
     if (typeof value === "string") {
       normalized[key] = value;
       continue;
@@ -389,6 +392,25 @@ export const runModeBadgeClassName = (mode: RunMode) => {
 const coerceStoppedSubagentInfo = (info: RunSubagentInfo, runActive: boolean | undefined): RunSubagentInfo =>
   runActive === false && !isTerminalRunSubagentStatus(info.status) ? { ...info, status: "cancelled" } : info;
 
+/**
+ * Tool calls that older Claude Code runs recorded as subagents too: a background shell is a task
+ * of the CLI, like a subagent, but unlike one it was also recorded as an ordinary tool call.
+ */
+const listClaudeToolCallIds = (steps: Pick<RunActivityStep, "eventType" | "metadataJson">[]): Set<string> => {
+  const ids = new Set<string>();
+  for (const step of steps) {
+    if (step.eventType !== "tool-call") continue;
+    const metadata = safeParseMetadata(step.metadataJson);
+    if (metadata.provider === "claude-code" && typeof metadata.callId === "string") ids.add(metadata.callId);
+  }
+  return ids;
+};
+
+const readSubagentInfo = (metadata: Record<string, unknown>, toolCallIds: ReadonlySet<string>): RunSubagentInfo | null => {
+  const info = normalizeRunSubagentInfo(metadata.subagent);
+  return info && !(info.source === "claude-code" && toolCallIds.has(info.id)) ? info : null;
+};
+
 type PartitionedActivitySteps = {
   mainSteps: RunActivityStep[];
   innerStepsBySubagent: Map<string, RunActivityStep[]>;
@@ -408,6 +430,7 @@ const partitionActivitySteps = (
     return { mainSteps, innerStepsBySubagent, subagentInfoByStepId };
   }
 
+  const toolCallIds = listClaudeToolCallIds(steps);
   const anchorStepIdBySubagent = new Map<string, string>();
   for (const step of steps) {
     const metadata = safeParseMetadata(step.metadataJson);
@@ -419,7 +442,7 @@ const partitionActivitySteps = (
       continue;
     }
 
-    const rawInfo = normalizeRunSubagentInfo(metadata.subagent);
+    const rawInfo = readSubagentInfo(metadata, toolCallIds);
     if (!rawInfo) {
       mainSteps.push(step);
       continue;
@@ -570,12 +593,13 @@ export const buildActivityEntries = (
 // Derives the latest state of every subagent in a run, for header badges.
 // Exported for focused renderer behavior tests.
 export const deriveRunSubagents = (
-  steps: Pick<RunActivityStep, "metadataJson">[],
+  steps: Pick<RunActivityStep, "eventType" | "metadataJson">[],
   options: { runActive?: boolean } = {},
 ): RunSubagentInfo[] => {
   const byId = new Map<string, RunSubagentInfo>();
+  const toolCallIds = listClaudeToolCallIds(steps);
   for (const step of steps) {
-    const info = normalizeRunSubagentInfo(safeParseMetadata(step.metadataJson).subagent);
+    const info = readSubagentInfo(safeParseMetadata(step.metadataJson), toolCallIds);
     if (info) {
       byId.set(info.id, coerceStoppedSubagentInfo(info, options.runActive));
     }

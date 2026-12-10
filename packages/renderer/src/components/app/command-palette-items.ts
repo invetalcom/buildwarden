@@ -1,3 +1,5 @@
+import { APP_LOCALE } from "@buildwarden/shared";
+import { statusLabel } from "./run-display-status";
 import { sessionTitle } from "@buildwarden/shared";
 import type { AppSnapshot, ChatRecord, RunListItem } from "@buildwarden/shared";
 import {
@@ -143,11 +145,11 @@ const buildProjectItems = (deps: CommandPaletteItemDeps): CommandPaletteItem[] =
         },
         {
           id: `project-${entry.project.id}-reviews`,
-          title: `${entry.project.name}: Pull / merge requests`,
-          subtitle: "Review PRs and MRs",
+          title: `${entry.project.name}: PRs & Issues`,
+          subtitle: "Review pull requests and work on issues",
           section: "Project",
           icon: GitPullRequest,
-          keywords: ["review", "mr", "pr"],
+          keywords: ["review", "mr", "pr", "pull request", "merge request"],
           onSelect: () => deps.onSelectProjectFeature(entry.project.id, "reviews"),
         },
       );
@@ -172,10 +174,10 @@ const buildRecentRunItems = (deps: CommandPaletteItemDeps): CommandPaletteItem[]
       return {
         id: `run-${item.run.id}`,
         title: sessionTitle(item.run),
-        subtitle: `${item.projectName} - ${item.run.status} - ${workspaceLabel}`,
+        subtitle: `${item.projectName} - ${statusLabel(item.run.status)} - ${workspaceLabel}`,
         section: "Run",
         icon: Bot,
-        keywords: [item.run.prompt, item.run.id, item.run.status, item.projectName, workspaceLabel],
+        keywords: [item.run.prompt, item.run.id, item.run.status, statusLabel(item.run.status), item.projectName, workspaceLabel],
         onSelect: () => deps.onSelectRun(item.projectId, item.run.id),
       };
     });
@@ -187,7 +189,7 @@ const buildRecentChatItems = (deps: CommandPaletteItemDeps): CommandPaletteItem[
     .map((chat) => ({
       id: `chat-${chat.id}`,
       title: sessionTitle(chat),
-      subtitle: `Chat - ${chat.status} - ${new Date(chat.createdAt).toLocaleString()}`,
+      subtitle: `Chat - ${statusLabel(chat.status)} - ${new Date(chat.createdAt).toLocaleString(APP_LOCALE)}`,
       section: "Chat",
       icon: MessageSquareText,
       keywords: [chat.prompt, chat.id, chat.status],

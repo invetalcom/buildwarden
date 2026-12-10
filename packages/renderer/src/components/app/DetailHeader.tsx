@@ -1,8 +1,10 @@
+import { APP_LOCALE } from "@buildwarden/shared";
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import type { RunStatus } from "@buildwarden/shared";
 import { ArrowLeft, ArrowUpRight, Unlink } from "lucide-react";
 import { LiveDot } from "../ui/motion";
 import { cn } from "../../lib/cn";
+import { statusLabel } from "./run-display-status";
 import { formatRunRelativeTime } from "./run-summary-format";
 
 /** Chromium reports the mouse "back" side button (XButton1) as button 3. */
@@ -19,7 +21,7 @@ export const RelativeTime = ({ value, prefix, tooltip }: { value: string; prefix
     return () => window.clearInterval(timer);
   }, []);
   return (
-    <time className="shrink-0" dateTime={value} title={tooltip ?? new Date(value).toLocaleString()}>
+    <time className="shrink-0" dateTime={value} title={tooltip ?? new Date(value).toLocaleString(APP_LOCALE)}>
       {prefix ? `${prefix} ` : null}{formatRunRelativeTime(value)}
     </time>
   );
@@ -88,7 +90,7 @@ export const DetailHeader = ({ status, active = false, title, titleTooltip, back
         <div className="flex min-w-0 items-center gap-1.5 text-[11px] leading-4 text-[var(--ec-muted)]">
           <span className="app-detail-header-status">
             <LiveDot active={Boolean(active)} className={cn("app-detail-header-dot", active && "running-pulse")} />
-            {status}
+            {statusLabel(status)}
           </span>
           {metaItems.map((item, index) => (
             <Fragment key={index}>

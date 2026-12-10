@@ -1198,7 +1198,7 @@ describe("workspace setup profile capture", () => {
     internals.gitService = { createWorktreeForRun: createWorkspace, createWorktreeForContinuation: createWorkspace };
     const input = { projectId: project.id, providerAccountId: provider.id, modelId: model.id, harnessType: "ai-sdk" as const, mode: "code" as const, workspaceType: "worktree" as const, prompt: "Task" };
     await expect(flow === "new" ? harness.controller.createRun(input) : harness.controller.continueRun({ ...input, sourceRunId: sourceRun.id, includeWorkspaceChanges: false })).rejects.toThrow("stop after insert input");
-    expect(createWorkspace).toHaveBeenCalledWith(project.repoPath, project.name, expect.any(String), flow === "new" ? project.baseBranch : sourceRun.branchName, undefined, false);
+    expect(createWorkspace).toHaveBeenCalledWith(project.repoPath, project.name, expect.any(String), flow === "new" ? project.baseBranch : sourceRun.branchName, undefined, false, "Task");
     expect(createRun).toHaveBeenCalledWith(expect.objectContaining({ workspaceSetupProfile: profile }));
   });
 });

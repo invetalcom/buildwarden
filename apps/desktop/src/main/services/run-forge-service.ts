@@ -152,7 +152,7 @@ export class RunForgeService extends AppService<"forgeRequests" | "prWatch" | "w
               throw error;
             }
             if (!enabled()) return;
-            const { checkRuns, ...statusSummary } = toProjectForgeRequestStatus(status);
+            const { checkRuns, ...statusSummary } = toProjectForgeRequestStatus({ ...status, viewerCanApprove: undefined });
             summary = { ...summary, ...statusSummary, statusLastSyncedAt: statusSummary.lastSyncedAt };
             const details = cached?.summary?.url === request.url && cached.details
               ? {

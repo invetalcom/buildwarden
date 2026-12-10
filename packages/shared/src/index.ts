@@ -1,4 +1,6 @@
 export * from "./session-titles";
+export * from "./app-locale";
+export * from "./remote-error";
 export * from "./design-theme";
 export * from "./design-scheme";
 export * from "./home-layout";
@@ -3335,6 +3337,8 @@ export interface ProjectForgeRequestStatus {
   unresolvedThreadCount: number;
   supportedActions: RunForgeAction[];
   supportedMergeMethods: RunForgeMergeMethod[];
+  /** Whether the host lets the token's owner approve the request. Absent when the host does not say. */
+  viewerCanApprove?: boolean;
   lastSyncedAt: string;
 }
 
@@ -4199,6 +4203,11 @@ export interface AppSnapshot {
     standaloneChats: TokenUsageTotals;
     today: TokenUsageTotals;
     /**
+     * Tokens per local calendar day (`YYYY-MM-DD`) of the last {@link TOKEN_USAGE_DAY_WINDOW} days,
+     * runs and chats together. Days without usage are left out. Missing on older hosts.
+     */
+    days?: Array<{ day: string; tokens: number }>;
+    /**
      * Mirrors {@link APP_SETTING_KEYS.usageCostTrackingEnabled}. Remote sessions without the admin
      * scope never receive host settings, so this is how they learn whether the dashboard is on.
      */
@@ -4220,6 +4229,9 @@ export const expandRemoteSnapshot = (snapshot: NonNullable<RemoteSnapshotUpdate[
   ...snapshot,
   projects: snapshot.projects.map((project) => ({ ...project, ...deriveProjectRunLists(project.runs) })),
 });
+
+/** How far back `AppSnapshot.tokenUsage.days` goes; covers the longest range of the Home chart. */
+export const TOKEN_USAGE_DAY_WINDOW = 30;
 
 export interface TokenUsageTotals {
   inputTokens: number;
@@ -6090,9 +6102,11 @@ export interface DesktopApi {
   reportRendererLog(payload: RendererLogPayload): Promise<void>;
   /** Pick an IDE executable (.exe, app bundle, etc.). */
   pickIdeExecutable(): Promise<string | null>;
-  /** Open the run worktree folder in the given IDE (must be configured under {@link APP_SETTING_KEYS.idePaths}). */
+  /** The supported editors that are installed in their usual places on this computer. */
+  getDetectedIdePaths(): Promise<IdePathConfig>;
+  /** Open the run worktree folder in the given IDE (set under {@link APP_SETTING_KEYS.idePaths} or detected). */
   openRunWorktreeInIde(runId: string, ideKind: SupportedIdeKind): Promise<void>;
-  /** Open an arbitrary folder (e.g. a project's repo path) in the given IDE (must be configured under {@link APP_SETTING_KEYS.idePaths}). */
+  /** Open an arbitrary folder (e.g. a project's repo path) in the given IDE (set under {@link APP_SETTING_KEYS.idePaths} or detected). */
   openFolderInIde(folderPath: string, ideKind: SupportedIdeKind): Promise<void>;
   ensureRunBrowser(input: EnsureRunBrowserInput): Promise<RunBrowserState>;
   /** Pass the `thumbnailCapturedAt` of the last answer to receive no image when it is unchanged. */
@@ -7072,6 +7086,7 @@ export const IPC_CHANNELS = {
   openExternalUrl: "buildwarden:open-external-url",
   reportRendererLog: "buildwarden:report-renderer-log",
   pickIdeExecutable: "buildwarden:pick-ide-executable",
+  getDetectedIdePaths: "buildwarden:get-detected-ide-paths",
   openRunWorktreeInIde: "buildwarden:open-run-worktree-in-ide",
   openFolderInIde: "buildwarden:open-folder-in-ide",
   ensureRunBrowser: "buildwarden:ensure-run-browser",

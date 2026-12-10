@@ -66,6 +66,7 @@ export interface ForgeRequestStatusResult {
   unresolvedThreadCount: number;
   supportedActions: RunForgeAction[];
   supportedMergeMethods: RunForgeMergeMethod[];
+  viewerCanApprove?: boolean;
   etag?: string | null;
   lastModified?: string | null;
 }

@@ -108,7 +108,7 @@ export const WorkspaceSection = () => {
               client.capabilities.projectCreation ? (
                 <button
                   type="button"
-                  aria-label={`Delete ${entry.project.name}`}
+                  aria-label={`Remove ${entry.project.name}`}
                   onClick={() => setPendingDelete({ id: entry.project.id, name: entry.project.name })}
                   className="m-tap flex size-11 items-center justify-center text-[var(--ec-danger)]"
                 >
@@ -146,16 +146,16 @@ export const WorkspaceSection = () => {
 
       <ConfirmSheet
         open={pendingDelete !== null}
-        title="Delete project"
-        message={`Remove “${pendingDelete?.name ?? ""}” and its BuildWarden worktrees? The repository itself stays on disk.`}
-        confirmLabel="Delete"
+        title="Remove project"
+        message={`Remove “${pendingDelete?.name ?? ""}” from BuildWarden? Its runs and the worktrees BuildWarden created for them are deleted. Your own folder stays untouched.`}
+        confirmLabel="Remove"
         danger
         busy={action.busy}
         onClose={() => setPendingDelete(null)}
         onConfirm={() => {
           const target = pendingDelete;
           if (!target) return;
-          void action.ok(() => client.deleteProject(target.id), "Could not delete the project.").then(async (deleted) => {
+          void action.ok(() => client.deleteProject(target.id), "Could not remove the project.").then(async (deleted) => {
             if (!deleted) return;
             setPendingDelete(null);
             await snapshotStore.refresh();

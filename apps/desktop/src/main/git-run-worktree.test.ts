@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { simpleGit } from "simple-git";
 import { GitService, isSameWorktreePath } from "@buildwarden/git-service";
@@ -267,6 +267,14 @@ describe("GitService run worktree lifecycle", () => {
     expect(await service.listWorktrees(repoPath)).toHaveLength(1);
     expect(await service.hasLocalBranch(repoPath, "project-run-1")).toBe(false);
     expect(existsSync(join(root, "worktrees", ".buildwarden-worktrees", "repo", "project-run-1"))).toBe(false);
+  });
+
+  it("names the branch and its folder after what the run is about", () => {
+    const plan = (label?: string) => new GitService().planRunWorktree("/repo", "Kanban", "3f2a1b9c-0000-4000-8000-000000000000", "/worktrees", label);
+    expect(plan("# Fix the login form: it rejects valid passwords every now and then").branchName).toBe("fix-the-login-form-it-rejects-valid-3f2a1b9c");
+    expect(plan("\n\nÜbersicht für Läufe\nDetails").branchName).toBe("ubersicht-fur-laufe-3f2a1b9c");
+    expect(basename(plan("Fix login").worktreePath)).toBe(plan("Fix login").branchName);
+    for (const label of [undefined, "", "修复登录"]) expect(plan(label).branchName).toBe("kanban-3f2a1b9c-0000-4000-8000-000000000000");
   });
 
   it("reuses its own worktree but never a leftover folder at the worktree path", async () => {

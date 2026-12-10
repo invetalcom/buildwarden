@@ -52,6 +52,13 @@ describe("preload DesktopApi bridge", () => {
     expect(electronMocks.invoke).toHaveBeenCalledWith(IPC_CHANNELS.getSnapshot);
   });
 
+  it("passes on the message of a failed operation without Electron's wrapper", async () => {
+    electronMocks.invoke.mockRejectedValueOnce(
+      new Error("Error invoking remote method 'buildwarden:create-run': Error: The base branch no longer exists."),
+    );
+    await expect(electronMocks.exposedApi!.getSnapshot()).rejects.toThrow(/^The base branch no longer exists\.$/);
+  });
+
   it("exposes every API operation and wires it to Electron IPC", async () => {
     const api = electronMocks.exposedApi;
     expect(api).not.toBeNull();

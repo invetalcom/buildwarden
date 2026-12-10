@@ -43,11 +43,18 @@ import {
   type ShellApprovalDecision,
   type ShellApprovalRespondOptions,
   type SupportedIdeKind,
+  stripRemoteMethodError,
 } from "@buildwarden/shared";
 import { createStreamedStepEventChannel } from "./streamed-step-events";
 
 const subscribeRunEvents = createStreamedStepEventChannel<RunEvent>(ipcRenderer, IPC_CHANNELS.runEvent, "run");
 const subscribeChatEvents = createStreamedStepEventChannel<ChatEvent>(ipcRenderer, IPC_CHANNELS.chatEvent, "chat");
+
+/** The renderer shows messages as they are, so they leave the bridge without Electron's wrapper. */
+const unwrapError = (error: unknown): unknown => {
+  if (error instanceof Error) error.message = stripRemoteMethodError(error.message);
+  return error;
+};
 
 const isMissingHandler = (error: unknown): boolean =>
   (error instanceof Error ? error.message : String(error)).includes("No handler registered");
@@ -83,7 +90,7 @@ const invoke = async (channel: string, ...args: unknown[]): Promise<any> => {
     } catch (error) {
       // Once every handler is registered, a missing one stays missing.
       if (!isMissingHandler(error) || retriedAfterReady || Date.now() > deadline) {
-        throw error;
+        throw unwrapError(error);
       }
       if (await waitForHandlers()) {
         retriedAfterReady = true;
@@ -393,6 +400,7 @@ const api: DesktopApi = {
   openExternalUrl: (url: string) => invoke(IPC_CHANNELS.openExternalUrl, url),
   reportRendererLog: (payload) => invoke(IPC_CHANNELS.reportRendererLog, payload),
   pickIdeExecutable: () => invoke(IPC_CHANNELS.pickIdeExecutable),
+  getDetectedIdePaths: () => invoke(IPC_CHANNELS.getDetectedIdePaths),
   openRunWorktreeInIde: (runId: string, ideKind: SupportedIdeKind) =>
     invoke(IPC_CHANNELS.openRunWorktreeInIde, runId, ideKind),
   openFolderInIde: (folderPath: string, ideKind: SupportedIdeKind) =>

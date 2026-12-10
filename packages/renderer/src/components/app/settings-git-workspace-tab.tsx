@@ -1,3 +1,4 @@
+import { APP_LOCALE } from "@buildwarden/shared";
 import { SessionTitleSettings, type SessionTitleSettingsProps } from "./SessionTitleSettings";
 import { useEffect, useRef, useState } from "react";
 import type { AppSnapshot } from "@buildwarden/shared";
@@ -138,7 +139,7 @@ export const DataRetentionSettingsControl = ({
       />
       {enabled && !dayCountValid ? (
         <p id={DATA_RETENTION_DAYS_ERROR_ID} className="basis-full text-xs text-[var(--ec-danger)] md:text-right">
-          Enter a whole number from {MIN_DATA_RETENTION_CLEANUP_DAYS.toLocaleString()} to {MAX_DATA_RETENTION_CLEANUP_DAYS.toLocaleString()}.
+          Enter a whole number from {MIN_DATA_RETENTION_CLEANUP_DAYS.toLocaleString(APP_LOCALE)} to {MAX_DATA_RETENTION_CLEANUP_DAYS.toLocaleString(APP_LOCALE)}.
         </p>
       ) : null}
     </div>
@@ -197,7 +198,7 @@ export const PastedTextAttachmentThresholdControl = ({
       />
       {!thresholdValid ? (
         <p id={PASTED_TEXT_ATTACHMENT_THRESHOLD_ERROR_ID} className="basis-full text-xs text-[var(--ec-danger)] md:text-right">
-          Enter a whole number from {MIN_PASTED_TEXT_ATTACHMENT_THRESHOLD.toLocaleString()} to {MAX_PASTED_TEXT_ATTACHMENT_THRESHOLD.toLocaleString()}.
+          Enter a whole number from {MIN_PASTED_TEXT_ATTACHMENT_THRESHOLD.toLocaleString(APP_LOCALE)} to {MAX_PASTED_TEXT_ATTACHMENT_THRESHOLD.toLocaleString(APP_LOCALE)}.
         </p>
       ) : null}
     </div>
@@ -256,7 +257,7 @@ export const ToolCallCollapseThresholdControl = ({
       />
       {!thresholdValid ? (
         <p id={TOOL_CALL_COLLAPSE_THRESHOLD_ERROR_ID} className="basis-full text-xs text-[var(--ec-danger)] md:text-right">
-          Enter a whole number from {MIN_CONSECUTIVE_TOOL_CALL_COLLAPSE_THRESHOLD.toLocaleString()} to {MAX_CONSECUTIVE_TOOL_CALL_COLLAPSE_THRESHOLD.toLocaleString()}.
+          Enter a whole number from {MIN_CONSECUTIVE_TOOL_CALL_COLLAPSE_THRESHOLD.toLocaleString(APP_LOCALE)} to {MAX_CONSECUTIVE_TOOL_CALL_COLLAPSE_THRESHOLD.toLocaleString(APP_LOCALE)}.
         </p>
       ) : null}
     </div>
@@ -369,7 +370,7 @@ export const GitWorkspaceSettingsTab = ({
             />
           </div>
         </SettingsRow> : null}
-        <SettingsRow title="Existing projects" description="Remove projects from BuildWarden without deleting the original folder." align="start">
+        <SettingsRow title="Existing projects" description="Removing a project deletes its runs and their worktrees. Your own folder stays untouched." align="start">
           <div className={`${rowControlClass} app-scrollbar max-h-72 overflow-auto rounded-md border border-[var(--ec-border)]`}>
             {projects.length > 0 ? (
               projects.map((entry) => (
@@ -381,8 +382,8 @@ export const GitWorkspaceSettingsTab = ({
                     <p className="truncate text-sm font-medium text-[var(--ec-text)]">{entry.project.name}</p>
                     <p className="truncate text-xs text-[var(--ec-muted)]">{entry.project.repoPath}</p>
                   </div>
-                  <Button type="button" variant="danger" size="sm" className="shrink-0" onClick={() => onDeleteProject(entry.project.id)}>
-                    Delete
+                  <Button type="button" variant="secondary" size="sm" className="shrink-0" aria-label={`Remove ${entry.project.name}`} onClick={() => onDeleteProject(entry.project.id)}>
+                    Remove
                   </Button>
                 </div>
               ))
@@ -448,7 +449,7 @@ export const GitWorkspaceSettingsTab = ({
         </SettingsRow> : null}
         <SettingsRow
           title="Long pasted text"
-          description={`Automatically turn pasted text into a .txt attachment at this length. Default: ${DEFAULT_PASTED_TEXT_ATTACHMENT_THRESHOLD.toLocaleString()} characters.`}
+          description={`Automatically turn pasted text into a .txt attachment at this length. Default: ${DEFAULT_PASTED_TEXT_ATTACHMENT_THRESHOLD.toLocaleString(APP_LOCALE)} characters.`}
         >
           <PastedTextAttachmentThresholdControl
             busy={busy}
@@ -458,7 +459,7 @@ export const GitWorkspaceSettingsTab = ({
         </SettingsRow>
         <SettingsRow
           title="Consecutive tool calls"
-          description={`Collapse a run-timeline streak when it exceeds this many tool calls. Default: ${DEFAULT_CONSECUTIVE_TOOL_CALL_COLLAPSE_THRESHOLD.toLocaleString()}.`}
+          description={`Collapse a run-timeline streak when it exceeds this many tool calls. Default: ${DEFAULT_CONSECUTIVE_TOOL_CALL_COLLAPSE_THRESHOLD.toLocaleString(APP_LOCALE)}.`}
         >
           <ToolCallCollapseThresholdControl
             busy={busy}

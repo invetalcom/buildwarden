@@ -1,3 +1,4 @@
+import { APP_LOCALE } from "@buildwarden/shared";
 import type { OwnedProcessRecord } from "@buildwarden/shared";
 import { ChevronRight, Copy, ExternalLink, OctagonX, RotateCw, Square } from "lucide-react";
 import { LiveDot, Spinner } from "../ui/motion";
@@ -174,8 +175,8 @@ export const OwnedProcessList = ({ rows, state, now, compact = false, onOpenPort
                 <DetailRow label="PID" value={String(process.pid)} mono />
                 <DetailRow label="Role" value={isAgent ? "Agent (stop the run or chat to end it)" : PROCESS_ROLE_LABELS[process.role]} />
                 {process.attribution === "workspace" ? <DetailRow label="Linked by" value={WORKSPACE_ATTRIBUTION_HINT} /> : null}
-                <DetailRow label="Started" value={new Date(process.startedAt).toLocaleString()} />
-                {process.endedAt ? <DetailRow label="Ended" value={new Date(process.endedAt).toLocaleString()} /> : null}
+                <DetailRow label="Started" value={new Date(process.startedAt).toLocaleString(APP_LOCALE)} />
+                {process.endedAt ? <DetailRow label="Ended" value={new Date(process.endedAt).toLocaleString(APP_LOCALE)} /> : null}
                 {live ? <DetailRow label="CPU · Memory" value={`${formatProcessCpu(process.cpuPercent)} · ${formatProcessMemory(process.memoryBytes)}`} /> : null}
                 {process.cwd ? <DetailRow label={process.role === "restarted" ? "Directory" : "Workspace"} value={process.cwd} mono /> : null}
                 <DetailRow label="Command" value={process.commandLine ?? "Not available for this process"} mono />

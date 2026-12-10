@@ -1,3 +1,5 @@
+import { APP_LOCALE } from "@buildwarden/shared";
+import { statusLabel } from "./run-display-status";
 import { sessionTitle } from "@buildwarden/shared";
 import type { RunListItem } from "@buildwarden/shared";
 import { Archive, ArchiveRestore } from "lucide-react";
@@ -17,7 +19,7 @@ const formatRunMeta = (run: RunListItem) => {
   if (run.workspaceVcs === "folder") {
     workspaceLabel = run.workspaceType === "copy" ? "Folder copy" : "Project folder";
   }
-  return `${workspaceLabel} - ${new Date(run.createdAt).toLocaleString()}`;
+  return `${workspaceLabel} - ${new Date(run.createdAt).toLocaleString(APP_LOCALE)}`;
 };
 
 export const ProjectForLaterTab = ({ runs, onSelectRun, onRestoreRunFromForLater }: ProjectForLaterTabProps) => {
@@ -42,7 +44,7 @@ export const ProjectForLaterTab = ({ runs, onSelectRun, onRestoreRunFromForLater
                 </button>
               </div>
               <div className="flex items-center gap-2">
-                <Badge dot tone={run.status}>{run.status}</Badge>
+                <Badge dot tone={run.status}>{statusLabel(run.status)}</Badge>
                 {canRestoreRuns ? <Button
                   type="button"
                   size="sm"

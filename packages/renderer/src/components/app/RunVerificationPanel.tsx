@@ -1,3 +1,4 @@
+import { APP_LOCALE } from "@buildwarden/shared";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { ChevronRight, TriangleAlert } from "lucide-react";
 import type { RunListItem, RunVerificationState, WorkspaceRevision } from "@buildwarden/shared";
@@ -50,7 +51,7 @@ export const RunVerificationPanel = ({ client, run, reviewedRevision, displayedR
   const reviewChanged = reviewedRevision && state?.currentRevision && (reviewedRevision.fingerprint !== state.currentRevision.fingerprint || reviewedRevision.head !== state.currentRevision.head);
   // Wait for configuration before showing the panel, so disabled gates never flash a status.
   if (active || (!state && !error) || (state && state.commands.length === 0)) return null;
-  const evidenceSummary = state?.record ? `Evidence · ${state.record.finishedAt ? new Date(state.record.finishedAt).toLocaleString() : "in progress"} · ${state.record.revision?.fingerprint.slice(0, 20) ?? "revision unavailable"}` : "";
+  const evidenceSummary = state?.record ? `Evidence · ${state.record.finishedAt ? new Date(state.record.finishedAt).toLocaleString(APP_LOCALE) : "in progress"} · ${state.record.revision?.fingerprint.slice(0, 20) ?? "revision unavailable"}` : "";
   return <div className="rounded-md border border-[var(--ec-border)] bg-[var(--ec-panel)] text-xs">
     <div className="flex flex-wrap items-center gap-x-2 pr-2 sm:flex-nowrap">
       <Button variant="ghost" size="sm" className="h-9 min-w-0 flex-1 basis-56 justify-start px-3 text-xs text-[var(--ec-text)] sm:basis-auto" aria-label="Verification details" aria-expanded={expanded} aria-controls={contentId} onClick={() => setExpanded((value) => !value)}>

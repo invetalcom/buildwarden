@@ -8,6 +8,7 @@ import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Textarea } from "../ui/textarea";
 import { AgentPanel } from "./agent-worklog";
+import { AnsweredQuestions } from "./answered-questions";
 
 type DraftAnswer = {
   selected: string[];
@@ -15,26 +16,6 @@ type DraftAnswer = {
 };
 
 type DraftAnswers = Record<string, DraftAnswer>;
-
-const normalizeAnswerValues = (answer: string | string[] | undefined): string[] => {
-  if (Array.isArray(answer)) {
-    return answer.filter((entry) => typeof entry === "string" && entry.trim().length > 0);
-  }
-  return typeof answer === "string" && answer.trim() ? [answer] : [];
-};
-
-const buildInitialDrafts = (questions: RunUserInputQuestion[], answers?: RunUserInputAnswers | null): DraftAnswers => {
-  const drafts: DraftAnswers = {};
-  for (const question of questions) {
-    const values = normalizeAnswerValues(answers?.[question.id]);
-    const optionLabels = new Set(question.options.map((option) => option.label));
-    drafts[question.id] = {
-      selected: values.filter((value) => optionLabels.has(value)),
-      custom: values.find((value) => !optionLabels.has(value)) ?? "",
-    };
-  }
-  return drafts;
-};
 
 const buildAnswers = (questions: RunUserInputQuestion[], drafts: DraftAnswers): RunUserInputAnswers | null => {
   const answers: RunUserInputAnswers = {};
@@ -86,18 +67,7 @@ const getDisplayContent = (content: string, questions: RunUserInputQuestion[]) =
   return duplicateQuestion ? "" : trimmed;
 };
 
-export function RunUserInputRequestCard({
-  runId,
-  requestId,
-  title,
-  content,
-  timestamp,
-  questions,
-  answers,
-  resolved,
-  disabled,
-  onSubmitAnswers,
-}: Readonly<{
+type RunUserInputRequestCardProps = Readonly<{
   runId: string;
   requestId: string;
   title: string;
@@ -106,19 +76,48 @@ export function RunUserInputRequestCard({
   questions: RunUserInputQuestion[];
   answers?: RunUserInputAnswers | null;
   resolved: boolean;
+  /** The question can no longer be answered; it is shown collapsed, like an answered one. */
+  closed?: boolean;
+  answeredByCoordinator?: boolean;
   disabled?: boolean;
   onSubmitAnswers?: (answers: RunUserInputAnswers) => Promise<void> | void;
-}>) {
+}>;
+
+/** The agent's questions: a form while they wait for an answer, afterwards one line with the decision. */
+export function RunUserInputRequestCard(props: RunUserInputRequestCardProps) {
+  if (!props.resolved && !props.closed) return <OpenUserInputRequest {...props} />;
+  return (
+    <AnsweredQuestions
+      requestId={props.requestId}
+      questions={props.questions}
+      answers={props.answers ?? null}
+      answered={props.resolved}
+      byCoordinator={props.answeredByCoordinator}
+      timestamp={props.timestamp}
+    />
+  );
+}
+
+function OpenUserInputRequest({
+  runId,
+  requestId,
+  title,
+  content,
+  timestamp,
+  questions,
+  disabled,
+  onSubmitAnswers,
+}: RunUserInputRequestCardProps) {
   const buildwarden = useBuildWardenClient();
-  const [drafts, setDrafts] = useState<DraftAnswers>(() => buildInitialDrafts(questions, answers));
+  const [drafts, setDrafts] = useState<DraftAnswers>({});
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const draftAnswers = useMemo(() => buildAnswers(questions, drafts), [questions, drafts]);
   const displayContent = useMemo(() => getDisplayContent(content, questions), [content, questions]);
-  const canSubmit = Boolean(draftAnswers) && !submitting && !resolved && !disabled;
+  const canSubmit = Boolean(draftAnswers) && !submitting && !disabled;
 
   const toggleOption = (question: RunUserInputQuestion, label: string) => {
-    if (resolved || submitting || disabled) {
+    if (submitting || disabled) {
       return;
     }
     setDrafts((current) => {
@@ -151,7 +150,7 @@ export function RunUserInputRequestCard({
 
   const submit = async () => {
     const nextAnswers = buildAnswers(questions, drafts);
-    if (!nextAnswers || submitting || resolved || disabled) {
+    if (!nextAnswers || submitting || disabled) {
       return;
     }
     setSubmitting(true);
@@ -176,10 +175,10 @@ export function RunUserInputRequestCard({
           <MessageSquareText className="h-3.5 w-3.5 shrink-0 text-[color:var(--ec-info)]" />
           <p className="truncate text-[11px] font-medium text-[color:var(--ec-text)]">{title}</p>
           <Badge
-            tone={resolved ? "completed" : "queued"}
+            tone="queued"
             className="px-1.5 py-0 text-[10px] bg-[color:var(--ec-info-soft)] text-[color:var(--ec-info)] ring-[color:var(--ec-info-ring)]"
           >
-            {resolved ? "answered" : "question"}
+            question
           </Badge>
         </div>
         <span className="shrink-0 text-[10px] text-[color:var(--ec-faint)]">{timestamp}</span>
@@ -194,8 +193,7 @@ export function RunUserInputRequestCard({
       <div className="mt-2 space-y-2">
         {questions.map((question, index) => {
           const draft = drafts[question.id] ?? { selected: [], custom: "" };
-          const answeredValues = normalizeAnswerValues(answers?.[question.id]);
-          const showCustomInput = !resolved && (question.allowCustomAnswer === true || question.options.length === 0);
+          const showCustomInput = question.allowCustomAnswer === true || question.options.length === 0;
           return (
             <div key={`${question.id}:${index}`} className="rounded-md border border-[color:var(--ec-border)] bg-[color:var(--ec-panel-soft)] p-2.5">
               <div className="flex flex-wrap items-center gap-2">
@@ -208,20 +206,20 @@ export function RunUserInputRequestCard({
               {question.options.length > 0 ? (
                 <div className="mt-2 grid gap-1.5">
                   {question.options.map((option) => {
-                    const selected = resolved ? answeredValues.includes(option.label) : draft.selected.includes(option.label);
+                    const selected = draft.selected.includes(option.label);
                     return (
                       <button
                         key={option.label}
                         type="button"
                         aria-pressed={selected}
-                        disabled={resolved || submitting || disabled}
+                        disabled={submitting || disabled}
                         onClick={() => toggleOption(question, option.label)}
                         className={cn(
                           "group flex w-full min-w-0 items-start gap-2 rounded-md border px-2.5 py-2 text-left transition",
                           selected
                             ? "border-[color:var(--ec-info-ring)] bg-[color:var(--ec-info-soft)] text-[color:var(--ec-text)]"
                             : "border-[color:var(--ec-border)] bg-[color:var(--ec-control)] text-[color:var(--ec-muted)] hover:border-[color:var(--ec-border-strong)] hover:text-[color:var(--ec-text)]",
-                          (resolved || submitting || disabled) && "cursor-default opacity-80",
+                          (submitting || disabled) && "cursor-default opacity-80",
                         )}
                       >
                         <span
@@ -248,7 +246,7 @@ export function RunUserInputRequestCard({
               {showCustomInput ? (
                 <Textarea
                   value={draft.custom}
-                  disabled={resolved || submitting || disabled}
+                  disabled={submitting || disabled}
                   onChange={(event) => updateCustom(question.id, event.target.value)}
                   placeholder={question.options.length > 0 ? "Other answer" : "Type your answer"}
                   rows={2}
@@ -261,14 +259,12 @@ export function RunUserInputRequestCard({
       </div>
 
       {error ? <p className="mt-2 text-[11px] text-[color:var(--ec-danger)]">{error}</p> : null}
-      {!resolved ? (
-        <div className="mt-2 flex justify-end">
-          <Button type="button" size="xs" onClick={() => void submit()} disabled={!canSubmit}>
-            {submitting ? <Spinner className="h-3.5 w-3.5" /> : <Send className="h-3.5 w-3.5" />}
-            Submit answer
-          </Button>
-        </div>
-      ) : null}
+      <div className="mt-2 flex justify-end">
+        <Button type="button" size="xs" onClick={() => void submit()} disabled={!canSubmit}>
+          {submitting ? <Spinner className="h-3.5 w-3.5" /> : <Send className="h-3.5 w-3.5" />}
+          Submit answer
+        </Button>
+      </div>
     </AgentPanel>
   );
 }

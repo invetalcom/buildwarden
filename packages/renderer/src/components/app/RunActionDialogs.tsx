@@ -1,3 +1,4 @@
+import { branchSelectOptions } from "../../lib/branch-options";
 import { sessionTitle } from "@buildwarden/shared";
 import type { KeyboardEvent, KeyboardEventHandler } from "react";
 import type { RunPublishOptions, RunListItem } from "@buildwarden/shared";
@@ -127,7 +128,7 @@ const PublishDialog = (props: RunActionDialogsProps) => {
             <Select value={props.pullRequestSourceBranchMode} onValueChange={(value) => props.onPullRequestSourceBranchModeChange(value === "custom" ? "custom" : "worktree")} onKeyDown={props.onPublishDialogKeyDown} options={[{ value: "worktree", label: `Keep worktree branch (${options.defaultSourceBranch})` }, { value: "custom", label: "Create and use a custom branch" }]} />
           </DialogField>
           {customSource && <DialogField label="Custom source branch name"><Input value={props.pullRequestSourceBranchName} onChange={(event) => props.onPullRequestSourceBranchNameChange(event.target.value)} onKeyDown={props.onPublishDialogKeyDown} placeholder="feature/my-custom-branch" autoFocus /></DialogField>}
-          <DialogField label="Target branch"><Select value={props.pullRequestTargetBranch} onValueChange={props.onPullRequestTargetBranchChange} onKeyDown={props.onPublishDialogKeyDown} options={options.targetBranches.map((branch) => ({ value: branch, label: branch }))} /></DialogField>
+          <DialogField label="Target branch"><Select value={props.pullRequestTargetBranch} onValueChange={props.onPullRequestTargetBranchChange} onKeyDown={props.onPublishDialogKeyDown} options={branchSelectOptions(options.targetBranches, props.pullRequestTargetBranch)} searchable searchPlaceholder="Filter branches" maxMenuHeightPx={280} /></DialogField>
           <DialogField label="Merge request / pull request title"><Input value={props.pullRequestTitle} onChange={(event) => props.onPullRequestTitleChange(event.target.value)} onKeyDown={props.onPublishDialogKeyDown} placeholder="Merge request / pull request title" autoFocus={!customSource} /></DialogField>
           {options.hasOpenChanges && (
             <label className="app-inset block p-3 text-xs">

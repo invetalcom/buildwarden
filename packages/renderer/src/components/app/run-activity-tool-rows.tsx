@@ -1,3 +1,4 @@
+import { APP_LOCALE } from "@buildwarden/shared";
 import { useRef, useState } from "react";
 import { ToolResultImages } from "./ToolResultImages";
 import { ChevronDown, ChevronRight } from "lucide-react";
@@ -11,6 +12,7 @@ import { looksLikeGitDiff } from "./git-diff-detect";
 import {
   canCancelToolBatchShell,
   isOpenableToolPath,
+  toolRowLabel,
   type ToolBatchSummarizedRow,
 } from "./run-activity-tool-model";
 import {
@@ -97,7 +99,7 @@ type ActivityToolBatchRowProps = {
 
 const ToolBatchMeta = ({ item }: Readonly<{ item: ToolBatchSummarizedRow }>) => (
   <div className="agent-tool-meta">
-    <span>{new Date(item.createdAt).toLocaleTimeString()}</span>
+    <span>{new Date(item.createdAt).toLocaleTimeString(APP_LOCALE)}</span>
     <span>{toolStatusLabel(item.failed, item.shellStreaming)}</span>
     {item.durationMs !== undefined ? <span>{(item.durationMs / 1000).toFixed(1)}s</span> : null}
     {item.toolCallId ? <span className="truncate">call {item.toolCallId}</span> : null}
@@ -138,10 +140,10 @@ const ToolBatchTriggerContent = ({
     <>
       {showChevron ? <ChevronDown className="h-3 w-3 shrink-0 text-[color:var(--ec-faint)] transition group-open:rotate-180" /> : <span className="h-3 w-3 shrink-0" aria-hidden />}
       <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ backgroundColor: toolStatusColor(item.failed, item.shellStreaming) }} />
-      <span className="max-w-[50%] truncate font-semibold text-[color:var(--ec-text)]" title={item.toolName}>{item.displayTitle ?? item.toolName}</span>
+      <span className="max-w-[50%] truncate font-semibold text-[color:var(--ec-text)]" title={item.toolName}>{toolRowLabel(item)}</span>
       <ToolDetailCell
         item={item}
-        canOpenDetailPath={isOpenableToolPath(item.toolName, item.detail)}
+        canOpenDetailPath={!item.detailIsQuery && isOpenableToolPath(item.toolName, item.detail)}
         onOpenWorkspaceFile={onOpenWorkspaceFile}
         fallback={fallback}
       />
@@ -234,7 +236,7 @@ const ToolBatchOutput = ({ item, preview }: Readonly<{ item: ToolBatchSummarized
             disabled={current?.status === "loading"}
             onClick={loadFullOutput}
           >
-            {current?.status === "loading" ? "Loading full output…" : `Show full output (+${omitted.omittedChars.toLocaleString()} characters)`}
+            {current?.status === "loading" ? "Loading full output…" : `Show full output (+${omitted.omittedChars.toLocaleString(APP_LOCALE)} characters)`}
           </button>
           {current?.status === "failed" ? <span className="text-[color:var(--ec-danger)]">{current.message}</span> : null}
           {current?.status === "loaded" ? <span>The step no longer exists.</span> : null}
@@ -334,10 +336,11 @@ export const ActivityToolBatchRow = ({
 const describeToolBatchMix = (items: ToolBatchSummarizedRow[]): string => {
   const counts = new Map<string, number>();
   for (const item of items) {
-    counts.set(item.toolName, (counts.get(item.toolName) ?? 0) + item.count);
+    const label = toolRowLabel(item);
+    counts.set(label, (counts.get(label) ?? 0) + item.count);
   }
   const ranked = [...counts.entries()].sort((left, right) => right[1] - left[1] || left[0].localeCompare(right[0]));
-  const visible = ranked.slice(0, 3).map(([toolName, count]) => `${toolName} ×${String(count)}`);
+  const visible = ranked.slice(0, 3).map(([label, count]) => `${label} ×${String(count)}`);
   if (ranked.length > visible.length) {
     visible.push(`+${String(ranked.length - visible.length)} more`);
   }
@@ -394,7 +397,7 @@ export const ActivityToolBatchGroup = ({
           <span className="shrink-0 text-[11px] font-medium">
             {totalCount} tool call{totalCount === 1 ? "" : "s"}
           </span>
-          <span className="min-w-0 flex-1 truncate font-mono text-[10px] text-[color:var(--ec-faint)]">
+          <span className="min-w-0 flex-1 truncate text-[10px] text-[color:var(--ec-faint)]">
             {describeToolBatchMix(items)}
           </span>
           {runningCount > 0 ? <span className="shrink-0 text-[10px] font-medium text-[color:var(--ec-accent)]">{runningCount} running</span> : null}

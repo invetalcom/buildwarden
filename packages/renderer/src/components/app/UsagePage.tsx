@@ -1,3 +1,4 @@
+import { APP_LOCALE } from "@buildwarden/shared";
 import { InstanceTargetSelector } from "../../lib/instance-context";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { UsageCostReport, UsageCostScope } from "@buildwarden/shared";
@@ -558,7 +559,7 @@ export const UsagePage = () => {
           >
             {report.pricing.status === "unavailable"
               ? "Price list unavailable."
-              : `LiteLLM + Cursor list prices · ${report.pricing.knownModels.toLocaleString()} models · updated ${formatRelativeTime(report.pricing.fetchedAt)}.`}{" "}
+              : `LiteLLM + Cursor list prices · ${report.pricing.knownModels.toLocaleString(APP_LOCALE)} models · updated ${formatRelativeTime(report.pricing.fetchedAt)}.`}{" "}
           </span>
         ) : null}
         Public API prices estimate local usage; Cursor uses reported costs when available. Subscription plans bill differently, so this is not your bill.

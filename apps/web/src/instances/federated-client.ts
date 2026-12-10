@@ -1,4 +1,4 @@
-import { APP_SETTING_KEYS, type AppSnapshot, type DesktopApi, type RunOrganizationSnapshot } from "@buildwarden/shared";
+import { APP_SETTING_KEYS, type AppSnapshot, type DesktopApi, type RunOrganizationSnapshot, type TokenUsageTotals } from "@buildwarden/shared";
 import { IncompleteHostSearchError, mapEntityIds, parseScopedId, scopedId, isRemoteBrowserSetting, readRemoteUiSettings, type BuildWardenClient } from "@buildwarden/renderer";
 import { EMPTY_SNAPSHOT } from "@buildwarden/renderer/logic";
 import type { InstanceManager, ConnectedInstance } from "./instance-manager";
@@ -14,7 +14,7 @@ const HOST_METHODS = new Set<Method>([
   "getSubscriptionLimits", "getSubscriptionLimitsAvailability", "useSubscriptionReset", "getTerminalSettings",
   "importSkill", "removeImportedSkill",
   "getNetworkProxySettings", "saveNetworkProxySettings", "getUsageCostReport", "countContextTokens", "getProviderCliUpdates", "checkProviderCliUpdates", "runProviderCliUpdate",
-  "getAppPaths", "getDetectedCodexInstallation", "getDetectedClaudeInstallation", "getDetectedCursorInstallation", "listIntegratedSkills", "getIntegratedSkillContent",
+  "getAppPaths", "getDetectedCodexInstallation", "getDetectedClaudeInstallation", "getDetectedCursorInstallation", "getDetectedIdePaths", "listIntegratedSkills", "getIntegratedSkillContent",
   "listHostDirectories", "checkProjectFolderGitStatus", "addProject", "addProviderAccount", "addModel", "listAvailableProviderModels", "listComposerCommands", "listAcpRegistryAgents",
   "createChat", "createRunSection", "setAppSetting", "pickProjectDirectory", "pickIdeExecutable", "openExternalUrl", "reportRendererLog",
   "getRemoteAccessStatus", "createRemoteAccessPairing", "listRemoteAccessSessions", "revokeRemoteAccessSession", "getDataRetentionCleanupImpact",
@@ -71,6 +71,26 @@ const mapSetting = (key: string, value: unknown, map: (id: string) => string): u
     ? Object.fromEntries(Object.entries(references).map(([projectId, links]) => [projectId, mapIssueLinks(links, map)])) : references;
   return PROJECT_SETTINGS.has(key) && mapped && typeof mapped === "object" && !Array.isArray(mapped)
     ? Object.fromEntries(Object.entries(mapped).map(([id, config]) => [map(id), config])) : mapped;
+};
+
+const sumTokenTotals = (totals: ReadonlyArray<TokenUsageTotals>): TokenUsageTotals => ({
+  inputTokens: totals.reduce((sum, entry) => sum + entry.inputTokens, 0),
+  outputTokens: totals.reduce((sum, entry) => sum + entry.outputTokens, 0),
+});
+/** Runs of every instance are listed together, so the token figures beside them cover every instance too. */
+const mergeTokenUsage = (snapshots: ReadonlyArray<AppSnapshot>, costTrackingEnabled: boolean | undefined): AppSnapshot["tokenUsage"] => {
+  const usages = snapshots.flatMap((snapshot) => snapshot.tokenUsage ? [snapshot.tokenUsage] : []);
+  if (usages.length === 0) return undefined;
+  // Daily totals count as complete wherever they are shown, so one older host without them leaves them out.
+  const complete = usages.length === snapshots.length && usages.every((usage) => usage.days);
+  const days = new Map<string, number>();
+  for (const { day, tokens } of usages.flatMap((usage) => usage.days ?? [])) days.set(day, (days.get(day) ?? 0) + tokens);
+  return {
+    standaloneChats: sumTokenTotals(usages.map((usage) => usage.standaloneChats)),
+    today: sumTokenTotals(usages.map((usage) => usage.today)),
+    ...(complete ? { days: [...days].sort(([a], [b]) => a.localeCompare(b)).map(([day, tokens]) => ({ day, tokens })) } : {}),
+    ...(costTrackingEnabled === undefined ? {} : { costTrackingEnabled }),
+  };
 };
 
 export class FederatedWorkspace {
@@ -149,6 +169,7 @@ export class FederatedWorkspace {
     const selectedProjectId = projects.some((entry) => entry.project.id === this.selectedProjectId) ? this.selectedProjectId : active?.selectedProjectId ?? projects[0]?.project.id ?? null;
     return {
       ...EMPTY_SNAPSHOT, ...active, settings, projects, selectedProjectId, selectedRunId: this.selectedRunId,
+      tokenUsage: mergeTokenUsage(snapshots.map((entry) => entry.snapshot), active?.tokenUsage?.costTrackingEnabled),
       chats: snapshots.flatMap((entry) => entry.snapshot.chats), bookmarks: snapshots.flatMap((entry) => entry.snapshot.bookmarks), chatBookmarks: snapshots.flatMap((entry) => entry.snapshot.chatBookmarks),
       providerAccounts: snapshots.flatMap((entry) => entry.snapshot.providerAccounts), models: snapshots.flatMap((entry) => entry.snapshot.models),
       runOrganization: this.organization(snapshots.map((entry) => entry.snapshot.runOrganization)),

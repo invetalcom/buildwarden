@@ -1,3 +1,4 @@
+import { APP_LOCALE } from "@buildwarden/shared";
 import type { AppSnapshot, ProviderAccountRecord, RunListItem, TokenUsageTotals } from "@buildwarden/shared";
 import { isRunDisplayStatusActive, resolveRunDisplayStatus, type RunDisplayStatus } from "./run-display-status";
 
@@ -33,12 +34,12 @@ export const successRate = (counts: RunOutcomeCounts): number | null => {
   return finished > 0 ? counts.completed / finished : null;
 };
 
-const compactNumberFormat = new Intl.NumberFormat(undefined, { notation: "compact", maximumFractionDigits: 1 });
+const compactNumberFormat = new Intl.NumberFormat(APP_LOCALE, { notation: "compact", maximumFractionDigits: 1 });
 
-export const formatFullNumber = (value: number) => value.toLocaleString();
+export const formatFullNumber = (value: number) => value.toLocaleString(APP_LOCALE);
 
 export const formatCompactNumber = (value: number) =>
-  Math.abs(value) < 10_000 ? value.toLocaleString() : compactNumberFormat.format(value);
+  Math.abs(value) < 10_000 ? value.toLocaleString(APP_LOCALE) : compactNumberFormat.format(value);
 
 const localDayKey = (date: Date) =>
   `${String(date.getFullYear())}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
@@ -106,14 +107,16 @@ export interface HomeChartDay {
 
 /**
  * Runs, tokens and cost per local day for the trailing `days` window, oldest first. Runs always
- * come from the run list. While `usage` is given (the cost report's totals per day), tokens and
- * cost both come from it, so the two lanes describe the same usage; otherwise tokens are the sum
- * over the runs created that day and cost is unknown.
+ * come from the run list, cost from `usage` (the cost report's totals per day). Tokens are what the
+ * host recorded that day for runs and chats (`tokensByDay`), the same source as the "today" figure,
+ * so the two agree whether cost is tracked or not. Older hosts send no such days; then tokens come
+ * from the cost report, or else from the runs created that day.
  */
 export const buildHomeChartDays = (
   runs: ReadonlyArray<RunListItem>,
   days: number,
   usage: ReadonlyMap<string, { costUsd: number; tokens: number }> | null,
+  tokensByDay: ReadonlyMap<string, number> | null,
   now = new Date(),
 ): HomeChartDay[] =>
   buildDailyRunActivity(runs, days, now).map((day) => {
@@ -123,7 +126,7 @@ export const buildHomeChartDays = (
       date: day.date,
       runs: day.total,
       failedRuns: day.failed,
-      tokens: usage ? ledger?.tokens ?? 0 : day.tokens,
+      tokens: tokensByDay ? tokensByDay.get(day.key) ?? 0 : usage ? ledger?.tokens ?? 0 : day.tokens,
       cost: usage ? ledger?.costUsd ?? 0 : null,
     };
   });

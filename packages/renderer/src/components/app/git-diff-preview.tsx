@@ -1,3 +1,4 @@
+import { APP_LOCALE } from "@buildwarden/shared";
 import {
   forwardRef,
   memo,
@@ -278,7 +279,7 @@ const DraftCommentCard = ({
                 Resolved
               </span>
             ) : null}
-            {comment.createdAt ? <span className="text-[9px] text-[var(--ec-faint)]">{new Date(comment.createdAt).toLocaleString()}</span> : null}
+            {comment.createdAt ? <span className="text-[9px] text-[var(--ec-faint)]">{new Date(comment.createdAt).toLocaleString(APP_LOCALE)}</span> : null}
           </div>
           <p className="mt-0.5 truncate font-mono text-[10px] text-[var(--ec-muted)]">
             {comment.lineLabel ?? `${comment.newPath || comment.oldPath}:${String(comment.newLineNumber ?? comment.oldLineNumber ?? "")}`}

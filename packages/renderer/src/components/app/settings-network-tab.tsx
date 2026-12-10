@@ -1,3 +1,4 @@
+import { APP_LOCALE } from "@buildwarden/shared";
 import { useCallback, useEffect, useState } from "react";
 import {
   APP_SETTING_KEYS,
@@ -86,7 +87,7 @@ const rowControlClass = "flex w-full items-center justify-start gap-2 md:justify
 /** Full-width block inside a settings card, matching SettingsRow spacing and dividers. */
 const settingsBlockClass = "border-b border-[var(--ec-border)] px-4 py-3 last:border-b-0";
 
-const formatTimestamp = (value: string): string => new Date(value).toLocaleString([], {
+const formatTimestamp = (value: string): string => new Date(value).toLocaleString(APP_LOCALE, {
   dateStyle: "medium",
   timeStyle: "short",
 });

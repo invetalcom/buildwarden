@@ -1,3 +1,4 @@
+import { APP_LOCALE } from "@buildwarden/shared";
 import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ArrowUpRight, Clock3, Gauge, RefreshCw, RotateCcw, X } from "lucide-react";
@@ -33,7 +34,7 @@ function CompactAccount({ account, now }: { account: SubscriptionLimitsAccount; 
       </div>
       <div className="flex items-center justify-between gap-2 text-[10px] tabular-nums text-[var(--ec-muted)]">
         <span>{Math.round(window.usedPercent)}% used</span>
-        {window.resetsAt ? <time dateTime={window.resetsAt} title={new Date(window.resetsAt).toLocaleString()} className="inline-flex items-center gap-1">
+        {window.resetsAt ? <time dateTime={window.resetsAt} title={new Date(window.resetsAt).toLocaleString(APP_LOCALE)} className="inline-flex items-center gap-1">
           <Clock3 className="size-2.5" />{Date.parse(window.resetsAt) > now ? `Resets ${subscriptionResetCountdown(window.resetsAt, now)}` : "Reset due · refresh to check"}
         </time> : <span>Reset time not reported</span>}
       </div>
@@ -92,7 +93,7 @@ function LimitsPopover({ client, onClose, onOpenLimits, trigger, id, anchor }: {
   </dialog>, document.body);
 }
 
-/** Mounted only when an installed provider reports limits. The status bar variant shows the busiest window. */
+/** Mounted only when a connected provider reports limits. The status bar variant shows the busiest window. */
 export function TitleBarLimits({ client, onOpenLimits, variant = "titlebar" }: { client: BuildWardenClient; onOpenLimits: () => void; variant?: "titlebar" | "statusbar" }) {
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);

@@ -964,7 +964,7 @@ export class GithubPrReviewProvider implements ProjectPrReviewProvider {
             squashMergeAllowed
             rebaseMergeAllowed
             pullRequest(number: $number) {
-              state isDraft mergedAt mergeable reviewDecision headRefOid
+              state isDraft mergedAt mergeable reviewDecision headRefOid viewerDidAuthor
               reviewThreads(first: 100) { nodes { isResolved } }
               commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { nodes {
                 __typename
@@ -1060,6 +1060,8 @@ export class GithubPrReviewProvider implements ProjectPrReviewProvider {
       unresolvedThreadCount: threadNodes.filter((thread) => !recordBoolean(thread, "isResolved")).length,
       supportedActions,
       supportedMergeMethods: supportedMergeMethods.length > 0 ? [...supportedMergeMethods] : ["merge"],
+      // GitHub refuses approvals of drafts and of one's own pull requests.
+      ...(typeof request.viewerDidAuthor === "boolean" ? { viewerCanApprove: state === "open" && !draft && !request.viewerDidAuthor } : {}),
     };
   }
 

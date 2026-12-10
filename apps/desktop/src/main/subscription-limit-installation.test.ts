@@ -12,11 +12,13 @@ describe("installed subscription providers", () => {
     expect(installedSubscriptionTargets([], () => false)).toEqual([]);
     expect(installedSubscriptionTargets([provider("stale", "codex-cli", { codexBinaryPath: "missing-codex" })], () => false)).toEqual([]);
   });
-  it("discovers default CLIs without requiring a saved provider account or login", () => {
+  it("finds the default CLI of a connected provider, and ignores an installed CLI nobody connected", () => {
     const binary = join(homedir(), ".local", "bin", process.platform === "win32" ? "codex.exe" : "codex");
-    const targets = installedSubscriptionTargets([], (path) => path === binary);
-    expect(targets).toHaveLength(1);
-    expect(targets[0]).toMatchObject({ id: "codex-cli", providerType: "codex-cli", config: { codexBinaryPath: binary } });
+    const exists = (path: string) => path === binary;
+    expect(installedSubscriptionTargets([], exists)).toEqual([]);
+    expect(installedSubscriptionTargets([provider("mine", "codex-cli", {})], exists)).toMatchObject([
+      { id: "mine", providerType: "codex-cli", config: { codexBinaryPath: binary } },
+    ]);
   });
   it("accepts custom executable locations and skips broken configurations before deduplicating", () => {
     const codex = join(tmpdir(), "custom-codex.exe");

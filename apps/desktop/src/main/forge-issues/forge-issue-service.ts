@@ -1,3 +1,4 @@
+import { APP_LOCALE } from "@buildwarden/shared";
 import type {
   CommentProjectForgeIssueInput,
   CreateProjectForgeIssueInput,
@@ -142,7 +143,7 @@ export const isSingleForgeIssueReadError = (error: unknown): boolean => {
 };
 
 const formatTime = (timestamp: number): string =>
-  new Date(timestamp).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+  new Date(timestamp).toLocaleTimeString(APP_LOCALE, { hour: "2-digit", minute: "2-digit" });
 
 /**
  * Classifies a failed read into a condition the UI has a dedicated prompt for.

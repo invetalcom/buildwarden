@@ -1,3 +1,7 @@
+import { APP_LOCALE } from "@buildwarden/shared";
+import { statusLabel } from "./run-display-status";
+import { orderBranchNames } from "../../lib/branch-options";
+import { confirmAction } from "../../lib/app-dialogs";
 import {
   AUTOMATION_TRIGGER_LABELS,
   DEFAULT_AUTOMATION_TRIGGER,
@@ -147,7 +151,7 @@ const formatAverageDuration = (milliseconds: number) => {
 };
 
 const formatScheduledTime = (value: string, timeZone: string): string =>
-  `${new Date(value).toLocaleString(undefined, { timeZone })} (${timeZone})`;
+  `${new Date(value).toLocaleString(APP_LOCALE, { timeZone })} (${timeZone})`;
 
 const statusTone = (status: RunListItem["status"]) => status;
 
@@ -341,7 +345,14 @@ export const ProjectAutomationsPage = ({
   };
 
   const remove = async () => {
-    if (!canManage || !selectedItem || !window.confirm(`Delete “${selectedItem.automation.name}” and all of its run history?`)) return;
+    if (!canManage || !selectedItem) return;
+    const confirmed = await confirmAction({
+      title: `Delete “${selectedItem.automation.name}”?`,
+      message: "The automation and all of its run history are deleted.",
+      confirmLabel: "Delete automation",
+      confirmVariant: "danger",
+    });
+    if (!confirmed) return;
     const automationId = selectedItem.automation.id;
     setBusy(true);
     setError(null);
@@ -356,7 +367,7 @@ export const ProjectAutomationsPage = ({
     }
   };
 
-  const branchOptions = [...new Set([...availableBranches, projectBaseBranch].filter(Boolean))]
+  const branchOptions = orderBranchNames([...availableBranches, projectBaseBranch], projectBaseBranch)
     .map((branch) => ({ value: branch, label: branch }));
 
   return (
@@ -373,10 +384,10 @@ export const ProjectAutomationsPage = ({
         </div>
 
         <section className="grid grid-cols-2 gap-2 lg:grid-cols-4">
-          <MetricCard label="Runs" value={allRuns.length.toLocaleString()} detail={`${recentRuns.length.toLocaleString()} in the last 30 days`} />
-          <MetricCard label="Success rate" value={terminalRuns.length ? `${String(Math.round(completedRuns.length / terminalRuns.length * 100))}%` : "—"} detail={`${completedRuns.length.toLocaleString()} completed`} />
-          <MetricCard label="Average duration" value={formatAverageDuration(averageDuration)} detail={`${terminalRuns.length.toLocaleString()} finished runs`} />
-          <MetricCard label="Token usage" value={totalTokens.toLocaleString()} detail="Input + output tokens" />
+          <MetricCard label="Runs" value={allRuns.length.toLocaleString(APP_LOCALE)} detail={`${recentRuns.length.toLocaleString(APP_LOCALE)} in the last 30 days`} />
+          <MetricCard label="Success rate" value={terminalRuns.length ? `${String(Math.round(completedRuns.length / terminalRuns.length * 100))}%` : "—"} detail={`${completedRuns.length.toLocaleString(APP_LOCALE)} completed`} />
+          <MetricCard label="Average duration" value={formatAverageDuration(averageDuration)} detail={`${terminalRuns.length.toLocaleString(APP_LOCALE)} finished runs`} />
+          <MetricCard label="Token usage" value={totalTokens.toLocaleString(APP_LOCALE)} detail="Input + output tokens" />
         </section>
 
         {automations.length > 0 ? (
@@ -513,7 +524,7 @@ export const ProjectAutomationsPage = ({
               {selectedItem.automation.lastError ? <p className="m-3 rounded-md bg-[var(--ec-danger-soft)] p-2 text-xs text-[var(--ec-danger)]">{selectedOneTimeState ? "The scheduled start failed" : "Last start failed"}: {selectedItem.automation.lastError}</p> : null}
               {selectedOneTimeState === "missed" ? <p className="m-3 rounded-md bg-[var(--ec-warning-soft)] p-2 text-xs text-[var(--ec-warning)]">This was due {formatScheduleMoment(selectedItem.automation.nextRunAt, selectedItem.automation.timeZone)} while BuildWarden was closed and was skipped when the app started. Reschedule it or run it now.</p> : null}
               <AutomationWorkflowRuns workflowRuns={selectedItem.workflowRuns ?? []} onOpenRun={onOpenRun} onChanged={onChanged} />
-              <div className="p-3"><h4 className="mb-2 flex items-center gap-1.5 text-xs font-semibold text-[var(--ec-text)]"><Clock3 className="size-3.5" />Run history</h4>{selectedItem.runs.length === 0 ? <p className="rounded-md border border-dashed border-[var(--ec-border)] p-6 text-center text-xs text-[var(--ec-muted)]">{selectedOneTimeState === "scheduled" ? `This automation has not run yet. It starts ${formatTimeUntil(selectedItem.automation.nextRunAt, now)}.` : selectedOneTimeState === "cancelled" ? "This one-time automation is not scheduled. Reschedule it to choose a new start." : "This automation has not run yet."}</p> : <div className="divide-y divide-[var(--ec-border)] overflow-hidden rounded-md border border-[var(--ec-border)]">{selectedItem.runs.map((run) => <button key={run.id} type="button" className="flex w-full items-center gap-3 p-2.5 text-left hover:bg-[var(--ec-hover)]" onClick={() => onOpenRun(run.id)}><Bot className="size-4 shrink-0 text-[var(--ec-accent)]" /><div className="min-w-0 flex-1"><div className="flex items-center gap-2"><Badge tone={statusTone(run.status)} dot className="px-2 py-0.5 text-[10px]">{run.status}</Badge><span className="truncate text-[11px] text-[var(--ec-muted)]">{formatRunRelativeTime(run.createdAt)}</span></div><p className="mt-1 truncate text-[10px] text-[var(--ec-faint)]">{formatRunDuration(run)} · {(run.inputTokens + run.outputTokens).toLocaleString()} tokens · {run.branchName}</p></div><ExternalLink className="size-3.5 shrink-0 text-[var(--ec-faint)]" /></button>)}</div>}</div>
+              <div className="p-3"><h4 className="mb-2 flex items-center gap-1.5 text-xs font-semibold text-[var(--ec-text)]"><Clock3 className="size-3.5" />Run history</h4>{selectedItem.runs.length === 0 ? <p className="rounded-md border border-dashed border-[var(--ec-border)] p-6 text-center text-xs text-[var(--ec-muted)]">{selectedOneTimeState === "scheduled" ? `This automation has not run yet. It starts ${formatTimeUntil(selectedItem.automation.nextRunAt, now)}.` : selectedOneTimeState === "cancelled" ? "This one-time automation is not scheduled. Reschedule it to choose a new start." : "This automation has not run yet."}</p> : <div className="divide-y divide-[var(--ec-border)] overflow-hidden rounded-md border border-[var(--ec-border)]">{selectedItem.runs.map((run) => <button key={run.id} type="button" className="flex w-full items-center gap-3 p-2.5 text-left hover:bg-[var(--ec-hover)]" onClick={() => onOpenRun(run.id)}><Bot className="size-4 shrink-0 text-[var(--ec-accent)]" /><div className="min-w-0 flex-1"><div className="flex items-center gap-2"><Badge tone={statusTone(run.status)} dot className="px-2 py-0.5 text-[10px]">{statusLabel(run.status)}</Badge><span className="truncate text-[11px] text-[var(--ec-muted)]">{formatRunRelativeTime(run.createdAt)}</span></div><p className="mt-1 truncate text-[10px] text-[var(--ec-faint)]">{formatRunDuration(run)} · {(run.inputTokens + run.outputTokens).toLocaleString(APP_LOCALE)} tokens · {run.branchName}</p></div><ExternalLink className="size-3.5 shrink-0 text-[var(--ec-faint)]" /></button>)}</div>}</div>
               {error ? <p className="px-3 pb-3 text-xs text-[var(--ec-danger)]">{error}</p> : null}
             </Card>
           ) : (

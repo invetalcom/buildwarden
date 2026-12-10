@@ -2,6 +2,7 @@ export { markdownSanitizeSchema, responseMediaLayout, responseUrlTransform, safe
 export { ResponseImage } from "./components/ui/response-image";
 export { ChatWorkingIndicator } from "./components/ui/chat-working-indicator";
 export { ResponseMarkdownBody } from "./components/ui/response-markdown-body";
+export { AnsweredQuestions } from "./components/app/answered-questions";
 export { RunUserInputRequestCard } from "./components/app/RunUserInputRequestCard";
 export { VisualReplyView } from "./components/app/visual-reply-frame";
 export { BuildWardenClientProvider, useOptionalBuildWardenClient } from "./lib/buildwarden-client";

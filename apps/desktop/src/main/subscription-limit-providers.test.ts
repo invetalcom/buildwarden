@@ -92,10 +92,10 @@ describe("subscription provider protocols", () => {
     expect(await adapters().probe(target("claude-code"))).toMatchObject({ windows: [{ usedPercent: 20 }], message: expect.stringContaining("Keychain") });
     expect(fetchMock).not.toHaveBeenCalled();
   });
-  it("always includes all three providers and deduplicates configurations sharing a local account", () => {
-    expect(subscriptionTargets([]).map((p) => p.providerType)).toEqual(["codex-cli", "claude-code", "cursor-agent"]);
+  it("only includes connected providers and deduplicates configurations sharing a local account", () => {
+    expect(subscriptionTargets([])).toEqual([]);
     const providers = ["first", "second"].map((id) => ({ id, providerType: "codex-cli", label: id, configJson: "{}" } as ProviderAccountRecord));
-    expect(subscriptionTargets(providers).filter((p) => p.providerType === "codex-cli")).toHaveLength(1);
+    expect(subscriptionTargets(providers).map((p) => p.id)).toEqual(["first"]);
   });
 });
 

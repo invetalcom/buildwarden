@@ -1,3 +1,5 @@
+import { APP_LOCALE } from "@buildwarden/shared";
+
 export const formatByteSize = (bytes: number): string => {
   const units = ["B", "KB", "MB", "GB", "TB"];
   let value = Number.isFinite(bytes) && bytes > 0 ? bytes : 0;
@@ -14,5 +16,5 @@ export const formatByteSize = (bytes: number): string => {
   } else if (value >= 10) {
     maximumFractionDigits = 1;
   }
-  return `${value.toLocaleString(undefined, { maximumFractionDigits })} ${units[unitIndex]}`;
+  return `${value.toLocaleString(APP_LOCALE, { maximumFractionDigits })} ${units[unitIndex]}`;
 };

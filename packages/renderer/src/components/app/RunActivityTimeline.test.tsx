@@ -112,7 +112,9 @@ describe("run activity timeline shaping", () => {
     );
 
     expect(markup).toContain("Implemented the change");
-    expect(markup).toContain("Which scope?");
+    // The run is over, so its question is collapsed to a line.
+    expect(markup).toContain("Not answered");
+    expect(markup).toContain("Scope");
     expect(markup).toContain("pnpm test");
     expect(markup).toContain("Failure detail");
   });
@@ -324,8 +326,8 @@ describe("run activity timeline shaping", () => {
       </RunToolCallCollapseThresholdProvider>,
     );
     expect(markup).toContain('aria-label="Expand 3 consecutive tool calls"');
-    expect(markup).toContain("write_file ×2");
-    expect(markup).toContain("delete_file ×1");
+    expect(markup).toContain("Write ×2");
+    expect(markup).toContain("Delete ×1");
     expect(markup).not.toContain("Diffs (3)");
     expect(markup).not.toContain("a.ts");
   });
@@ -363,6 +365,17 @@ describe("run activity timeline shaping", () => {
     expect(rows.map((row) => row.writeFileDiff)).toEqual([firstDiff, secondDiff]);
   });
 
+  it("describes what a tool acted on, relative to the workspace and never by the tool's own name", () => {
+    const summarize = (callMetadata: Record<string, unknown>, resultMetadata: Record<string, unknown> = {}, input = "") =>
+      summarizeToolBatchItems([{ kind: "tool", callStep: step("call", "tool-call", callMetadata, input), callMetadata, resultStep: step("result", "tool-result", resultMetadata), resultMetadata }], "/repo")[0]!;
+
+    expect(summarize({ toolName: "read_file", path: "/repo/src/a.ts" }, { toolName: "read_file" }).detail).toBe("src/a.ts");
+    expect(summarize({ toolName: "taskstop" }, { toolName: "taskstop" }, '{"task_id":"42"}').detail).toBeNull();
+    expect(summarize({ toolName: "skill" }, {}, '{"skill":"code-review"}').detail).toBe("code-review");
+    expect(summarize({ toolName: "search_repo", query: "TODO", path: "/repo/src" })).toMatchObject({ detail: "TODO in src", detailIsQuery: true });
+    expect(summarize({ toolName: "run_shell", command: "cd /repo && pnpm test" }).command).toBe("pnpm test");
+  });
+
   it("collapses only tool-call streaks that exceed the configured threshold", () => {
     const steps = ["a.ts", "b.ts", "c.ts"].flatMap((path, index) => [
       step(`call-${String(index)}`, "tool-call", { callId: String(index), toolName: "read_file", path }),
@@ -378,7 +391,7 @@ describe("run activity timeline shaping", () => {
     expect(collapsed).toContain('aria-label="Expand 3 consecutive tool calls"');
     expect(collapsed).toContain('aria-expanded="false"');
     expect(collapsed).toContain("3 tool calls");
-    expect(collapsed).toContain("read_file ×3");
+    expect(collapsed).toContain("Read ×3");
     expect(collapsed).not.toContain("a.ts");
 
     const belowLimit = renderAtThreshold(3);
@@ -577,6 +590,28 @@ describe("run activity timeline subagents", () => {
     expect(subagents).toHaveLength(2);
     expect(subagents.find((subagent) => subagent.id === "agent-1")?.status).toBe("completed");
     expect(subagents.find((subagent) => subagent.id === "agent-2")?.status).toBe("running");
+  });
+});
+
+describe("background shells that older Claude Code runs recorded as subagents", () => {
+  const steps = [
+    step("call", "tool-call", { provider: "claude-code", toolName: "run_shell", callId: "toolu_1", command: "npm ci" }, "npm ci"),
+    step("task", "tool-result", {
+      provider: "claude-code",
+      toolName: "subagent",
+      callId: "toolu_1",
+      subagent: { id: "toolu_1", source: "claude-code", status: "completed", description: "npm ci" },
+    }, "Command completed"),
+  ];
+
+  it("leaves them out of the subagent list", () => {
+    expect(deriveRunSubagents(steps)).toEqual([]);
+  });
+
+  it("shows them as the one tool call they are", () => {
+    const entries = buildActivityEntries(steps);
+    expect(entries).toHaveLength(1);
+    expect(entries[0]).toMatchObject({ kind: "tool-batch", items: [{ callStep: { id: "call" }, resultStep: { id: "task" } }] });
   });
 });
 

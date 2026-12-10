@@ -1,3 +1,4 @@
+import { statusLabel } from "@buildwarden/renderer/logic";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import {
   formatAutomationLocalDateTime,
@@ -348,7 +349,7 @@ export const ProjectAutomationsPanel = ({
             <ListRow title="Model" trailing={modelNames.get(selected.automation.modelId) ?? selected.automation.modelId} />
             {selected.automation.attachmentCount > 0 ? <ListRow title="Attachments" trailing={<span className="inline-flex items-center gap-1"><Paperclip className="size-3.5" />{selected.automation.attachmentCount}</span>} /> : null}
           </div>
-          <div><SectionLabel>Run history</SectionLabel>{selected.runs.length === 0 ? <p className="px-4 py-5 text-center text-xs text-[var(--ec-muted)]">This automation has not run yet.</p> : selected.runs.map((run) => <ListRow key={run.id} leading={<Bot className="size-4" />} title={<span className="capitalize">{run.status}</span>} subtitle={relativeTime(run.createdAt)} trailing={<Badge tone={runTone(run.status)}>{run.status}</Badge>} onClick={() => onOpenRun(run.id)} className="border-b border-[var(--ec-border)]" />)}</div>
+          <div><SectionLabel>Run history</SectionLabel>{selected.runs.length === 0 ? <p className="px-4 py-5 text-center text-xs text-[var(--ec-muted)]">This automation has not run yet.</p> : selected.runs.map((run) => <ListRow key={run.id} leading={<Bot className="size-4" />} title={statusLabel(run.status)} subtitle={relativeTime(run.createdAt)} trailing={<Badge tone={runTone(run.status)}>{statusLabel(run.status)}</Badge>} onClick={() => onOpenRun(run.id)} className="border-b border-[var(--ec-border)]" />)}</div>
         </div> : null}
       </Sheet>
 

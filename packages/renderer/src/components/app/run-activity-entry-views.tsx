@@ -1,3 +1,4 @@
+import { APP_LOCALE } from "@buildwarden/shared";
 import { useRef, type ReactNode, type RefObject } from "react";
 import type { ResponseCitation } from "../../lib/response-citation";
 import { ResponseCitationActions } from "../ui/response-citation-actions";
@@ -101,7 +102,7 @@ const PromptMessage = ({
       compact={compactContent}
       kind={metadata.commandType === "follow-up" ? "follow-up" : metadata.commandType === "steer" ? "steered" : null}
       mode={<span className={cn("user-prompt-mode", runModeBadgeClassName(mode))}>{mode}</span>}
-      time={new Date(step.createdAt).toLocaleTimeString()}
+      time={new Date(step.createdAt).toLocaleTimeString(APP_LOCALE)}
       actions={<>
         <PromptAction label="Copy prompt" title={activeCopiedStepId === step.id ? "Copied" : "Copy prompt"} onClick={() => void copyStepContent(step.content, step.id)}>
           <CopyIcon copied={activeCopiedStepId === step.id} />
@@ -198,8 +199,8 @@ export const SingleGroupActivityEntry = ({
   const { run, rowTime, compactContent, onOpenWorkspaceFile } = context;
   const first = entry.items[0]!;
   const last = entry.items[entry.items.length - 1]!;
-  const t0 = new Date(first.step.createdAt).toLocaleTimeString();
-  const t1 = new Date(last.step.createdAt).toLocaleTimeString();
+  const t0 = new Date(first.step.createdAt).toLocaleTimeString(APP_LOCALE);
+  const t1 = new Date(last.step.createdAt).toLocaleTimeString(APP_LOCALE);
   const timeRange = entry.items.length > 1 && t0 !== t1 ? `${t0}-${t1}` : t0;
   const groupKey = `sg-${first.step.id}-${entry.groupKey}-${entry.items.length}`;
 
@@ -210,7 +211,7 @@ export const SingleGroupActivityEntry = ({
           {entry.items.map(({ step }) => {
             const presentation = resolveRunStatusStepPresentation(step, run.orchestrationStatus);
             return (
-              <StatusLine key={step.id} title={presentation.title} content={presentation.content} time={new Date(step.createdAt).toLocaleTimeString()} />
+              <StatusLine key={step.id} title={presentation.title} content={presentation.content} time={new Date(step.createdAt).toLocaleTimeString(APP_LOCALE)} />
             );
           })}
         </div>
@@ -259,7 +260,7 @@ export const SingleGroupActivityEntry = ({
 }
 
 const renderUserActivityEntry = (entry: Extract<ActivityEntry, { kind: "single" }>, context: ActivityRenderContext): ReactNode => (
-  <AgentLogRow key={entry.step.id} tone="prompt" label="Prompt" time={context.rowTime(new Date(entry.step.createdAt).toLocaleTimeString())}>
+  <AgentLogRow key={entry.step.id} tone="prompt" label="Prompt" time={context.rowTime(new Date(entry.step.createdAt).toLocaleTimeString(APP_LOCALE))}>
     <PromptMessage step={entry.step} metadata={entry.metadata} context={context} />
   </AgentLogRow>
 );
@@ -271,10 +272,9 @@ type UserInputRequest = {
 
 const readUserInputRequest = (
   entry: Extract<ActivityEntry, { kind: "single" }>,
-  context: ActivityRenderContext,
   requestKind: string,
 ): UserInputRequest | null => {
-  if (context.readOnly || requestKind !== "user-input") return null;
+  if (requestKind !== "user-input") return null;
   const requestId = firstMetadataString(entry.metadata.userInputRequestId, entry.metadata.requestId);
   const questions = readUserInputQuestions(entry.metadata);
   return requestId && questions.length > 0 ? { requestId, questions } : null;
@@ -296,11 +296,13 @@ const UserInputRequestActivityEntry = ({
     requestId={request.requestId}
     title={entry.step.title}
     content={entry.step.content}
-    timestamp={new Date(entry.step.createdAt).toLocaleTimeString()}
+    timestamp={new Date(entry.step.createdAt).toLocaleTimeString(APP_LOCALE)}
     questions={request.questions}
     answers={readUserInputAnswers(entry.metadata)}
     resolved={resolved}
-    disabled={context.busy || !context.isRunActive}
+    closed={context.readOnly || !context.isRunActive || entry.metadata.requestStatus === "cancelled"}
+    answeredByCoordinator={entry.metadata.answeredBy === "coordinator"}
+    disabled={context.busy}
     onSubmitAnswers={context.onSubmitUserInputAnswers ? (answers) => context.onSubmitUserInputAnswers?.(context.run, request.requestId, answers) : undefined}
   />
 );
@@ -316,7 +318,7 @@ const GenericRequestActivityEntry = ({
   requestKind: string;
   resolved: boolean;
 }>) => {
-  const timestamp = new Date(entry.step.createdAt).toLocaleTimeString();
+  const timestamp = new Date(entry.step.createdAt).toLocaleTimeString(APP_LOCALE);
   const approvalDecision =
     typeof entry.metadata.shellApprovalDecision === "string" ? entry.metadata.shellApprovalDecision : null;
   const approvalMessage =
@@ -366,9 +368,9 @@ const renderRequestActivityEntry = (entry: Extract<ActivityEntry, { kind: "singl
   const fallbackRequestKind = entry.step.eventType.startsWith("approval") ? "approval" : "user-input";
   const requestKind = firstMetadataString(entry.metadata.requestKind) ?? fallbackRequestKind;
   const resolved = entry.step.eventType === "approval-resolved" || entry.metadata.requestStatus === "resolved";
-  const userInputRequest = readUserInputRequest(entry, context, requestKind);
+  const userInputRequest = readUserInputRequest(entry, requestKind);
   return (
-    <AgentLogRow tone="request" label="Request" time={context.rowTime(new Date(entry.step.createdAt).toLocaleTimeString())}>
+    <AgentLogRow tone="request" label="Request" time={context.rowTime(new Date(entry.step.createdAt).toLocaleTimeString(APP_LOCALE))}>
       {userInputRequest
         ? <UserInputRequestActivityEntry entry={entry} context={context} request={userInputRequest} resolved={resolved} />
         : <GenericRequestActivityEntry entry={entry} context={context} requestKind={requestKind} resolved={resolved} />}
@@ -384,7 +386,7 @@ type SingleEntryProps = Readonly<{
 const PlanActivityEntry = ({ entry, context }: SingleEntryProps) => {
   const contentRef = useRef<HTMLDivElement>(null);
   const canContinue = !context.readOnly && Boolean(context.onPreparePlanContinuation);
-  const timestamp = new Date(entry.step.createdAt).toLocaleTimeString();
+  const timestamp = new Date(entry.step.createdAt).toLocaleTimeString(APP_LOCALE);
   return (
     <AgentLogRow tone="plan" label="Plan" time={context.rowTime(timestamp)}>
       <AgentPanel tone="plan" className="px-2.5 py-2">
@@ -420,7 +422,7 @@ const PlanActivityEntry = ({ entry, context }: SingleEntryProps) => {
 };
 
 const DiffActivityEntry = ({ entry, context }: SingleEntryProps) => {
-  const timestamp = new Date(entry.step.createdAt).toLocaleTimeString();
+  const timestamp = new Date(entry.step.createdAt).toLocaleTimeString(APP_LOCALE);
   return (
     <AgentLogRow tone="diff" label="Diff" time={context.rowTime(timestamp)}>
       <div className="agent-status-line" data-ui="run-status">
@@ -438,7 +440,7 @@ const CouncilActivityEntry = ({ entry, context }: SingleEntryProps) => {
   const active = status === "reviewing" || status === "assessing" || status === "applying";
   const failed = status === "failed" || status === "apply-failed";
   return (
-    <AgentLogRow tone="status" label="Validation" time={context.rowTime(new Date(entry.step.createdAt).toLocaleTimeString())}>
+    <AgentLogRow tone="status" label="Validation" time={context.rowTime(new Date(entry.step.createdAt).toLocaleTimeString(APP_LOCALE))}>
       <button
         type="button"
         className="flex w-full min-w-0 items-center gap-2 rounded-md border border-[var(--ec-border)] bg-[var(--ec-panel-soft)] px-2.5 py-1.5 text-left text-xs text-[var(--ec-text)] outline-none transition hover:bg-[var(--ec-hover)] focus-visible:ring-2 focus-visible:ring-[var(--ec-ring)]"
@@ -456,7 +458,7 @@ const CouncilActivityEntry = ({ entry, context }: SingleEntryProps) => {
 
 const StatusActivityEntry = ({ entry, context }: SingleEntryProps) => {
   if (typeof entry.metadata.councilRoundId === "string") return <CouncilActivityEntry entry={entry} context={context} />;
-  const timestamp = new Date(entry.step.createdAt).toLocaleTimeString();
+  const timestamp = new Date(entry.step.createdAt).toLocaleTimeString(APP_LOCALE);
   const presentation = resolveRunStatusStepPresentation(entry.step, context.run.orchestrationStatus);
   const modelHandoff = readModelHandoffMetadata(entry.metadata);
   const effortChange = readEffortChangeMetadata(entry.metadata);
@@ -495,7 +497,7 @@ const TurnEndActivityEntry = ({
     <AgentLogRow
       tone="status"
       label={cancelled ? "Stopped" : "Done"}
-      time={context.rowTime(new Date(entry.step.createdAt).toLocaleTimeString())}
+      time={context.rowTime(new Date(entry.step.createdAt).toLocaleTimeString(APP_LOCALE))}
       className="agent-log-row--turn-end"
     >
       <TurnEndDivider title={title} content={content} durationLabel={context.runDurationLabel} cancelled={cancelled} />
@@ -504,7 +506,7 @@ const TurnEndActivityEntry = ({
 };
 
 const ErrorActivityEntry = ({ entry, context }: SingleEntryProps) => {
-  const timestamp = new Date(entry.step.createdAt).toLocaleTimeString();
+  const timestamp = new Date(entry.step.createdAt).toLocaleTimeString(APP_LOCALE);
   if (isRunCancellationStep(entry.step)) {
     return <TurnEndActivityEntry entry={entry} context={context} title={entry.step.title} content={entry.step.content} />;
   }
@@ -526,7 +528,7 @@ const ErrorActivityEntry = ({ entry, context }: SingleEntryProps) => {
 const ReasoningActivityEntry = ({ entry, context }: SingleEntryProps) => {
   const reasoningAutoCollapsed = shouldAutoCollapseReasoning(entry.step.content);
   const reasoningExpanded = Boolean(context.activeReasoningStepIds[entry.step.id]);
-  const timestamp = new Date(entry.step.createdAt).toLocaleTimeString();
+  const timestamp = new Date(entry.step.createdAt).toLocaleTimeString(APP_LOCALE);
   const detail = describeActivityDetail(entry.metadata);
   return (
     <AgentLogRow tone="reasoning" label="Reason" time={context.rowTime(timestamp)}>
@@ -557,7 +559,7 @@ const ReasoningActivityEntry = ({ entry, context }: SingleEntryProps) => {
 const AnswerActivityEntry = ({ entry, context }: SingleEntryProps) => {
   const contentRef = useRef<HTMLDivElement>(null);
   const mode = (entry.metadata.mode as RunMode) ?? context.run.mode;
-  const timestamp = new Date(entry.step.createdAt).toLocaleTimeString();
+  const timestamp = new Date(entry.step.createdAt).toLocaleTimeString(APP_LOCALE);
   const detail = describeActivityDetail(entry.metadata);
   const final = context.finalAnswerEntries.has(entry);
   return (
@@ -580,7 +582,7 @@ const AssistantActivityEntry = (props: SingleEntryProps) =>
     : <AnswerActivityEntry {...props} />;
 
 const FallbackActivityEntry = ({ entry, context }: SingleEntryProps) => {
-  const timestamp = new Date(entry.step.createdAt).toLocaleTimeString();
+  const timestamp = new Date(entry.step.createdAt).toLocaleTimeString(APP_LOCALE);
   const detail = describeActivityDetail(entry.metadata);
   return (
     <AgentLogRow tone="note" label="Note" time={context.rowTime(timestamp)}>
@@ -608,7 +610,7 @@ export const SingleActivityEntryView = ({
   const visual = entry.step.eventType === "output" ? readVisualReplyMetadata(entry.metadata) : null;
   if (visual) {
     return (
-      <AgentLogRow tone="answer" label="Visual" time={context.rowTime(new Date(entry.step.createdAt).toLocaleTimeString())}>
+      <AgentLogRow tone="answer" label="Visual" time={context.rowTime(new Date(entry.step.createdAt).toLocaleTimeString(APP_LOCALE))}>
         <VisualReplyView runId={context.run.id} stepId={entry.step.id} visual={visual} />
       </AgentLogRow>
     );

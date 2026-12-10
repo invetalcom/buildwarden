@@ -63,7 +63,7 @@ describe("RunChatPanel", () => {
   it("retains a failed send across run navigation and clears only after a successful retry", async () => {
     const createRunChat = vi.fn().mockRejectedValueOnce(new Error("Disconnected")).mockResolvedValue({ id: "chat-1" });
     const client = { draftScopeId: crypto.randomUUID(), capabilities: { chatMutations: true }, createRunChat, getRunChat: vi.fn(async () => null), onChatEvent: () => () => {} } as unknown as BuildWardenClient;
-    vi.stubGlobal("alert", vi.fn());
+    vi.spyOn(console, "error").mockImplementation(() => {});
     container = document.createElement("div");
     document.body.append(container);
     root = createRoot(container);

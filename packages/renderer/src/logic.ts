@@ -55,9 +55,12 @@ export {
   isRunDisplayStatusActive,
   resolveRunDisplayStatus,
   runDisplayStatusTone,
+  statusLabel,
   runThemeState,
   type RunDisplayStatus,
 } from "./components/app/run-display-status";
+
+export { toolLabel, withoutWorkspaceCd, workspaceRelativePath } from "./lib/tool-labels";
 
 export {
   buildActivityEntries,

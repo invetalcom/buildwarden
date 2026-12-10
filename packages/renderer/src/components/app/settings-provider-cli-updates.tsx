@@ -1,3 +1,4 @@
+import { APP_LOCALE } from "@buildwarden/shared";
 import { useCallback, useEffect, useState } from "react";
 import {
   APP_SETTING_KEYS,
@@ -36,7 +37,7 @@ const statePillClass = (state: ProviderCliUpdateState): string => {
   return NEUTRAL_PILL;
 };
 
-const formatTimestamp = (value: string): string => new Date(value).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
+const formatTimestamp = (value: string): string => new Date(value).toLocaleString(APP_LOCALE, { dateStyle: "medium", timeStyle: "short" });
 
 const versionSummary = (status: ProviderCliUpdateStatus): string => {
   const installed = status.installedVersion ? `v${status.installedVersion}` : "—";

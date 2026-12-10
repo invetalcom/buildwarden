@@ -1,3 +1,4 @@
+import { useDetectedIdePaths } from "./lib/use-detected-ide-paths";
 import { useLatestRef } from "./lib/use-latest-ref";
 import { setVisibleInterval } from "./lib/visible-interval";
 import { createResponseOrderGate } from "./lib/response-order-gate";
@@ -114,12 +115,14 @@ import {
 import { Spinner } from "./components/ui/motion";
 import { RunLoadPlaceholder } from "./components/app/RunLoadPlaceholder";
 import { formatAppErrorMessage } from "./lib/app-error-message";
+import { registerAppDialogHost } from "./lib/app-dialogs";
 /** Composer follow-up input before slash commands are resolved. */
 type RunFollowUpRequestOptions = RunFollowUpOptions & { mode: RunListItem["mode"]; modelId: string };
 
 const AllRunsPage = lazy(() => import("./components/app/AllRunsPage").then((m) => ({ default: m.AllRunsPage })));
 const BookmarkDetailPage = lazy(() => import("./components/app/BookmarkDetailPage").then((m) => ({ default: m.BookmarkDetailPage })));
 import { AppTitleBar, TitleBarButton } from "./components/app/AppTitleBar";
+import { promptTitle } from "./components/app/run-summary-format";
 import { AppStatusBar } from "./components/app/AppStatusBar";
 import { StatusBarSlotsProvider } from "./lib/status-bar";
 import { StatusBarSlotsContext } from "./lib/status-bar-slots";
@@ -1979,10 +1982,11 @@ export const App = () => {
   );
   const configuredChatModelOptions = configuredModelOptions.filter((model) => belongsToActiveInstance(model.id));
 
+  const detectedIdePaths = useDetectedIdePaths(settingsOpen);
   const configuredIdeKinds = useMemo(() => {
-    const cfg = parseIdePathConfig(snapshot.settings[APP_SETTING_KEYS.idePaths]);
-    return SUPPORTED_IDE_KINDS.filter((k) => (cfg[k]?.trim() ?? "").length > 0);
-  }, [snapshot.settings]);
+    const paths = { ...detectedIdePaths, ...parseIdePathConfig(snapshot.settings[APP_SETTING_KEYS.idePaths]) };
+    return SUPPORTED_IDE_KINDS.filter((kind) => Boolean(paths[kind]));
+  }, [detectedIdePaths, snapshot.settings]);
 
   const getShellApprovalTarget = useCallback(
     (request: ShellApprovalRequestState) =>
@@ -2230,14 +2234,15 @@ export const App = () => {
     return () => window.clearTimeout(timeoutId);
   }, [appWarning]);
 
-  const handleAction = useCallback(async (action: () => Promise<void>, options: { rethrow?: boolean } = {}) => {
+  /** `quiet`: the caller shows the failure itself, so no notification repeats it. */
+  const handleAction = useCallback(async (action: () => Promise<void>, options: { rethrow?: boolean; quiet?: boolean } = {}) => {
     setBusy(true);
     setError(null);
 
     try {
       await action();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unexpected error");
+      if (!options.quiet) setError(formatAppErrorMessage(caught, "Unexpected error"));
       if (options.rethrow) {
         throw caught;
       }
@@ -2281,6 +2286,8 @@ export const App = () => {
       setConfirmDialog(input);
     });
   }, []);
+
+  useEffect(() => registerAppDialogHost({ confirm: requestConfirmation, showError: setError }), [requestConfirmation]);
 
   const resolveConfirmation = useCallback((confirmed: boolean) => {
     const resolve = confirmDialogResolverRef.current;
@@ -2758,7 +2765,7 @@ export const App = () => {
       }
 
       await startRunsForModels(modelIds, payload.prompt, payload.attachments, undefined, payload.batch, payload.skillIds);
-    }, { rethrow: true });
+    }, { rethrow: true, quiet: true });
   };
 
   const submitRunFromPrompt = async (prompt: string, modelId: string, projectTaskId?: string) => {
@@ -3624,7 +3631,7 @@ export const App = () => {
     anthropicEffort?: string;
     executionOptions?: ProviderExecutionOptions;
     forgeIssue?: ForgeIssueReference;
-  }) => {
+  }, options: { quiet?: boolean } = {}) => {
     await handleAction(async () => {
       if (!buildwarden) {
         throw new Error("The Electron desktop bridge is unavailable.");
@@ -3649,7 +3656,7 @@ export const App = () => {
       setBookmarksSelected(false);
       setSelectedChat(chat);
       seedChatDetail({ chat, steps: [] });
-    }, { rethrow: true });
+    }, { rethrow: true, ...options });
   };
 
   const handleChatSelect = useCallback((chat: Pick<ChatRecord, "id">) => {
@@ -3668,7 +3675,7 @@ export const App = () => {
         throw new Error("The Electron desktop bridge is unavailable.");
       }
       await buildwarden.followUpChat(chatId, prompt, options);
-    }, { rethrow: true });
+    }, { rethrow: true, quiet: true });
     // A refresh failure does not mean the message failed to send.
     await handleAction(async () => {
       await Promise.all([loadSnapshot(), refreshChatDetail(chatId)]);
@@ -4072,10 +4079,10 @@ export const App = () => {
     const deletedRunIds = snapshot.projects.find((project) => project.project.id === projectId)?.runs.map((run) => run.id) ?? [];
 
     const confirmed = await requestConfirmation({
-      title: "Delete project",
+      title: "Remove project",
       message:
-        "Delete this project from BuildWarden and remove all of its runs, run history, and tracked workspace data? The original repository folder will not be deleted.",
-      confirmLabel: "Delete project",
+        "Remove this project from BuildWarden? Its runs, their history, and the worktrees BuildWarden created for them are deleted. Your own folder stays untouched.",
+      confirmLabel: "Remove project",
       confirmVariant: "danger",
     });
 
@@ -4940,6 +4947,7 @@ export const App = () => {
                   await loadSnapshot();
                 })
               }
+              detectedIdePaths={detectedIdePaths}
               onPickIdeExecutable={async () => (buildwarden ? buildwarden.pickIdeExecutable() : null)}
               integratedSkills={integratedSkillsCatalog}
               globallyDisabledIntegratedSkillIds={globallyDisabledIntegratedSkillIds}
@@ -5091,7 +5099,7 @@ export const App = () => {
               defaultModelId={configuredChatModelOptions.some((option) => option.id === runModelId) ? runModelId : (configuredChatModelOptions[0]?.id ?? "")}
               submitShortcut={keyboardShortcuts.submitComposer}
               onSelectChat={(chat) => void handleChatSelect(chat)}
-              onCreateChat={(input) => createChat(input)}
+              onCreateChat={(input) => createChat(input, { quiet: true })}
               reasoningEffort={chatReasoningEffort}
               anthropicEffort={chatAnthropicEffort}
               onReasoningEffortChange={setChatReasoningEffort}
@@ -5428,12 +5436,15 @@ export const App = () => {
   // True while the title bar names the open run; the run page then drops its own copy of the title.
   const titleBarNamesRun = showCustomWindowsTitleBar && !settingsOpen && !landingSelected && !allRunsSelected && !chatsSelected && !bookmarksSelected
     && isAgentRunDetailView && Boolean(selectedRun);
+  const openChat = selectedChat && chatDetail?.chat.id === selectedChat.id ? chatDetail.chat : null;
   const titleBarTitle = (
     <>
       {selectedProject && !settingsOpen && !landingSelected && !allRunsSelected && !chatsSelected && !bookmarksSelected ? (
         <><span>{selectedProject.project.name}</span><span className="px-1.5 text-[var(--ec-faint)]">/</span></>
       ) : null}
-      <span className="text-[var(--ec-text)]">{pageTitle}</span>
+      {chatsSelected && !settingsOpen && openChat ? (
+        <><span>{pageTitle}</span><span className="px-1.5 text-[var(--ec-faint)]">/</span><span className="text-[var(--ec-text)]">{promptTitle(sessionTitle(openChat), "Untitled chat")}</span></>
+      ) : <span className="text-[var(--ec-text)]">{pageTitle}</span>}
     </>
   );
 

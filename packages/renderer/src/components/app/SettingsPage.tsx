@@ -15,6 +15,7 @@ import type {
   RemoteAccessPairingInput,
   RemoteAccessSession,
   SidebarRunEntrySize,
+  IdePathConfig,
   SupportedIdeKind,
   UnifiedProviderFamily,
 } from "@buildwarden/shared";
@@ -196,6 +197,7 @@ interface SettingsPageProps {
   onRevokeRemoteAccessSession: (sessionId: string) => Promise<void>;
   idePathsSettingValue: string;
   onSaveIdePaths: (serialized: string) => void | Promise<void>;
+  detectedIdePaths: IdePathConfig;
   onPickIdeExecutable: () => Promise<string | null>;
   integratedSkills: IntegratedSkillMetadata[];
   globallyDisabledIntegratedSkillIds: string[];
@@ -347,6 +349,7 @@ export const SettingsPage = ({
   onRevokeRemoteAccessSession,
   idePathsSettingValue,
   onSaveIdePaths,
+  detectedIdePaths,
   onPickIdeExecutable,
   integratedSkills,
   globallyDisabledIntegratedSkillIds,
@@ -688,6 +691,7 @@ export const SettingsPage = ({
           appLogDirPath={appLogDirPath}
           appLogDirectorySize={appLogDirectorySize}
           ideDraft={ideDraft}
+          detectedIdePaths={detectedIdePaths}
           idePathsDirty={idePathsDirty}
           idePathsSaving={idePathsSaving}
           keyboardShortcuts={keyboardShortcuts}

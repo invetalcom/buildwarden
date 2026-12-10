@@ -41,10 +41,13 @@ describe("chat questions", () => {
     expect(reply).toHaveBeenCalledWith("chat-1", "request-1", { experience: "Advanced", interests: ["AI", "Web"] });
   });
   it.each([[false, false, "opened"], [true, true, "opened"], [true, false, "cancelled"]] as const)(
-    "disables inactive, read-only and expired questions (%s, %s, %s)", async (active, readOnly, status) => {
-      const reply = await render(active, readOnly, status);
-      expect(button("Advanced").disabled).toBe(true);
-      await act(() => button("Advanced").click());
-      expect(reply).not.toHaveBeenCalled();
+    "keeps inactive, read-only and expired questions readable but closed (%s, %s, %s)", async (active, readOnly, status) => {
+      await render(active, readOnly, status);
+      expect(container.textContent).toContain("2 questions not answered");
+      await act(() => container.querySelector<HTMLButtonElement>("button[aria-expanded]")!.click());
+      expect(container.textContent).toContain("Advanced");
+      expect(container.textContent).not.toContain("Submit answer");
+      // Another test of this file opens the same request again.
+      await act(() => container.querySelector<HTMLButtonElement>("button[aria-expanded]")!.click());
     });
 });

@@ -21,7 +21,8 @@ const ID_FIELDS = new Set([
   "restorePointId", "userInputRequestId", "browserRunId", "subagentId", "callId", "queuedFollowUpId", "watchedByRunId", "blobId",
 ]);
 const ID_ARRAY_FIELDS = new Set(["runIds", "projectIds", "chatIds", "modelIds", "sectionIds", "taskIds", "childRunIds", "ancestorRunIds", "dependencyTaskIds", "deletedRunIds", "eligibleModelIds", "worktreeModelIds", "runningRunIds", "projectLabThreadIds", "projectLoopIds", "wakeTaskIds"]);
-const OPAQUE_FIELDS = new Set(["config", "settings", "answers", "questions", "options", "executionOptions", "input", "environment", "headers", "arguments", "mcpServers", "forgeRequest", "skillPackages"]);
+// Question ids come from the agent and are the keys of its answers, so both must reach it, and the screen, unchanged.
+const OPAQUE_FIELDS = new Set(["config", "settings", "answers", "questions", "userInputQuestions", "userInputAnswers", "options", "executionOptions", "input", "environment", "headers", "arguments", "mcpServers", "forgeRequest", "skillPackages"]);
 
 const mapAttachmentBlobIds = (value: unknown, map: (id: string) => string): unknown =>
   Array.isArray(value)

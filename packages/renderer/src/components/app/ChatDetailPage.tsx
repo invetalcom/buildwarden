@@ -31,7 +31,9 @@ import { buildRunReasoningInput } from "./app-model";
 import { formatTokenCount } from "./usage-analytics";
 import { useComposerDraft } from "../../lib/use-composer-draft";
 import { useResponseCitation } from "../../lib/use-response-citation";
+import { formatAppErrorMessage } from "../../lib/app-error-message";
 import { ComposerDraftStatus } from "./ComposerDraftStatus";
+import { ComposerErrorNotice } from "./ComposerErrorNotice";
 import { FollowUpQueuePanel } from "./FollowUpQueuePanel";
 import { ChatProcessesBar } from "./ChatProcessesBar";
 import { useChatFollowUpQueue } from "../../lib/use-chat-follow-up-queue";
@@ -287,7 +289,7 @@ export const ChatDetailPage = ({
       }
       draft.clearSubmitted(draft);
     } catch (caught) {
-      setSubmissionError(caught instanceof Error ? caught.message : "Could not send message. Your draft has been kept.");
+      setSubmissionError(formatAppErrorMessage(caught, "Could not send the message. Your draft has been kept."));
     } finally {
       releaseSubmission();
     }
@@ -296,7 +298,6 @@ export const ChatDetailPage = ({
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3">
       {error ? <p role="alert" className="text-sm text-[var(--ec-muted)]">{error}</p> : null}
-      {submissionError ? <p role="alert" className="text-sm text-[var(--ec-muted)]">{submissionError}</p> : null}
       <ChatDetailHeader
         chat={chat}
         modelLabel={chatModelLabel}
@@ -350,8 +351,8 @@ export const ChatDetailPage = ({
         promptInputRef={promptInputRef}
         variant="chat"
         skillSession={{ kind: "chat", id: chat.id }}
+        notice={<><ComposerDraftStatus draft={draft} /><ComposerErrorNotice message={submissionError} onDismiss={() => setSubmissionError(null)} /></>}
         attachments={
-          <><ComposerDraftStatus draft={draft} />
           <ChatAttachmentPicker
             onRevealResponse={(stepId) => revealRenderedResponse(activityContainerRef.current, stepId)}
             variant="footer"
@@ -359,7 +360,6 @@ export const ChatDetailPage = ({
             onChange={setFollowUpFiles}
             disabled={busy || draft.submitting || draft.loading || draft.readOnly}
           />
-          </>
         }
         prompt={followUpPrompt}
         onPromptChange={setFollowUpPrompt}

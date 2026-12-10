@@ -1,3 +1,4 @@
+import { APP_LOCALE } from "@buildwarden/shared";
 import { basename, resolve } from "node:path";
 import type { ProviderType, UnifiedProviderFamily } from "@buildwarden/shared";
 import {
@@ -259,7 +260,7 @@ export const runAutomation: Command = async (args, io) => {
       automation.enabled ? "on" : "off",
       plain(automation.project),
       plain(automation.name),
-      automation.enabled ? `next ${new Date(automation.nextRunAt).toLocaleString()}` : "",
+      automation.enabled ? `next ${new Date(automation.nextRunAt).toLocaleString(APP_LOCALE)}` : "",
       automation.lastError ? `last error: ${plain(automation.lastError)}` : "",
     ]), "No automations."));
     return;
@@ -271,7 +272,7 @@ export const runAutomation: Command = async (args, io) => {
     return;
   }
   const changed = await io.request("enableAutomation", { automation, enabled: action === "enable" });
-  io.out(`${plain(changed.name)} is ${changed.enabled ? `on, next ${new Date(changed.nextRunAt).toLocaleString()}` : "off"}.`);
+  io.out(`${plain(changed.name)} is ${changed.enabled ? `on, next ${new Date(changed.nextRunAt).toLocaleString(APP_LOCALE)}` : "off"}.`);
 };
 
 export const runRun: Command = async (args, io) => {
@@ -279,7 +280,7 @@ export const runRun: Command = async (args, io) => {
   if (action === "list") {
     const runs = await io.request("listRuns", { all: values.all === true });
     io.out(table(
-      runs.map((run) => [shortId(run.id), run.status, plain(run.project), new Date(run.createdAt).toLocaleString(), plain(run.title)]),
+      runs.map((run) => [shortId(run.id), run.status, plain(run.project), new Date(run.createdAt).toLocaleString(APP_LOCALE), plain(run.title)]),
       values.all ? "No runs." : "No active runs. Show recent ones with --all.",
     ));
     return;

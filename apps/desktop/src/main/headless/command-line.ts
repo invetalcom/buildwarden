@@ -1,3 +1,4 @@
+import { APP_LOCALE } from "@buildwarden/shared";
 import { existsSync } from "node:fs";
 import { isAbsolute, resolve } from "node:path";
 import {
@@ -151,7 +152,7 @@ const parseProxyUrl = (raw: string): { protocol: "http" | "https"; host: string;
 };
 
 const statusText = (status: HostStatus): string => [
-  `BuildWarden ${status.version} is running (pid ${String(status.pid)}, since ${new Date(status.startedAt).toLocaleString()})`,
+  `BuildWarden ${status.version} is running (pid ${String(status.pid)}, since ${new Date(status.startedAt).toLocaleString(APP_LOCALE)})`,
   rows([
     ["Local address", status.remote.loopbackUrl ?? "not listening"],
     ["Reachable from", describeExposure(status.remote)],
@@ -191,7 +192,7 @@ const runPair: Command = async (args, io) => {
   io.out(rows([
     ["Pairing code", grant.code],
     ["Access", grant.scopes.join(", ")],
-    ["Expires", new Date(grant.expiresAt).toLocaleTimeString()],
+    ["Expires", new Date(grant.expiresAt).toLocaleTimeString(APP_LOCALE)],
     ...(grant.pairingUrl ? [["Link", grant.pairingUrl] as [string, string]] : []),
   ]));
   if (!grant.pairingUrl) return;
@@ -208,7 +209,7 @@ const runAgentToken: Command = async (args, io) => {
     ["MCP URL", issued.mcpUrl],
     ["Token", issued.token],
     ["Access", issued.session.scopes.join(", ")],
-    ["Expires", new Date(issued.session.expiresAt).toLocaleString()],
+    ["Expires", new Date(issued.session.expiresAt).toLocaleString(APP_LOCALE)],
   ]));
   io.out(`claude mcp add --transport http buildwarden ${issued.mcpUrl} --header "Authorization: Bearer ${issued.token}"`);
   io.out(`The token is shown once. Revoke it with: buildwarden sessions revoke ${issued.session.id}`);
@@ -243,7 +244,7 @@ const runSessions: Command = async (args, io) => {
   const sessions = action === "list" || values.all ? await io.request("listSessions") : [];
   if (action === "list") {
     io.out(sessions.length
-      ? sessions.map((session) => `${session.id}  ${plain(session.label)}  last used ${new Date(session.lastUsedAt).toLocaleString()}  ${session.scopes.join(", ")}`).join("\n")
+      ? sessions.map((session) => `${session.id}  ${plain(session.label)}  last used ${new Date(session.lastUsedAt).toLocaleString(APP_LOCALE)}  ${session.scopes.join(", ")}`).join("\n")
       : "No paired devices.");
     return;
   }
@@ -303,7 +304,7 @@ const runBackup: Command = async (args, io) => {
   await confirm(io, values.yes, "Restoring replaces all data of this host.");
   const password = await readBackupPassword(io, values["password-stdin"], false);
   const { createdAt } = await io.request("backupRestore", { filePath, password });
-  io.out(`Restoring the backup of ${new Date(createdAt).toLocaleString()}. BuildWarden is restarting.`);
+  io.out(`Restoring the backup of ${new Date(createdAt).toLocaleString(APP_LOCALE)}. BuildWarden is restarting.`);
 };
 
 const runService: Command = async (args, io) => {

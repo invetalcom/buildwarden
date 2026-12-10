@@ -11,7 +11,7 @@ import type { RunComposer } from "./RunComposer";
 
 vi.mock("./RunComposer", () => ({
   RunComposer: (props: ComponentProps<typeof RunComposer>) => <>
-    {props.attachments}
+    {props.notice}{props.attachments}
     <textarea value={props.prompt} onChange={(event) => props.onPromptChange(event.target.value)} />
     <button onClick={() => props.onSkillSelectionChange?.(["skill-one"])}>Choose skill</button>
     <span>Selected: {props.skillSelection?.join(",") ?? "defaults"}</span>

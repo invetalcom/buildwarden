@@ -22,6 +22,8 @@ export default tseslint.config(
       "react-refresh": reactRefresh,
     },
     rules: {
+      // Electron shows these as raw system dialogs; use lib/app-dialogs instead.
+      "no-alert": "error",
       // Preserve the existing Hooks checks; React Compiler adoption is separate.
       "react-hooks/rules-of-hooks": "error",
       "react-hooks/exhaustive-deps": "warn",
@@ -29,6 +31,20 @@ export default tseslint.config(
       "no-useless-assignment": "off",
       "preserve-caught-error": "off",
       "react-refresh/only-export-components": ["warn", { allowConstantExport: true }],
+    },
+  },
+  {
+    files: ["src/**/*.{ts,tsx}"],
+    ignores: ["**/*.test.{ts,tsx}"],
+    rules: {
+      // The app speaks English; a bare call would format dates and numbers in the system's language.
+      "no-restricted-syntax": ["error",
+        { selector: "CallExpression[callee.property.name=/^toLocale(Date|Time)?String$/][arguments.length=0]", message: "Pass APP_LOCALE from @buildwarden/shared, or use lib/locale-format." },
+        { selector: "CallExpression[callee.property.name=/^toLocale(Date|Time)?String$/] > Identifier[name='undefined']:first-child", message: "Pass APP_LOCALE from @buildwarden/shared." },
+        { selector: "CallExpression[callee.property.name=/^toLocale(Date|Time)?String$/] > ArrayExpression[elements.length=0]", message: "Pass APP_LOCALE from @buildwarden/shared." },
+        { selector: "NewExpression[callee.object.name='Intl'][arguments.length=0]", message: "Pass APP_LOCALE from @buildwarden/shared." },
+        { selector: "NewExpression[callee.object.name='Intl'] > Identifier[name='undefined']", message: "Pass APP_LOCALE from @buildwarden/shared." },
+      ],
     },
   },
 );

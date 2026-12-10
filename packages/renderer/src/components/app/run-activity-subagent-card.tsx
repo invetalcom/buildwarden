@@ -1,3 +1,5 @@
+import { APP_LOCALE } from "@buildwarden/shared";
+import { toolLabel } from "../../lib/tool-labels";
 import { useEffect, useState, type ReactNode } from "react";
 import { Bot, ChevronDown } from "lucide-react";
 import { Spinner } from "../ui/motion";
@@ -39,7 +41,7 @@ const subagentStatusBadge = (status: RunSubagentInfo["status"]): { label: string
 const buildSubagentStats = (info: RunSubagentInfo, durationLabel: string | null) => {
   const stats: string[] = [];
   if (durationLabel) stats.push(durationLabel);
-  if (info.usage?.totalTokens) stats.push(`${info.usage.totalTokens.toLocaleString()} tok`);
+  if (info.usage?.totalTokens) stats.push(`${info.usage.totalTokens.toLocaleString(APP_LOCALE)} tok`);
   if (info.usage?.toolUses) stats.push(`${String(info.usage.toolUses)} ${info.usage.toolUses === 1 ? "tool" : "tools"}`);
   if (info.model) stats.push(info.model);
   if (info.isBackground) stats.push("background");
@@ -107,14 +109,14 @@ export const ActivitySubagentCard = ({
   const badge = subagentStatusBadge(info.status);
   const durationLabel = formatSubagentDurationLabel(info);
   const heading = info.description?.trim() || info.prompt?.trim().split("\n")[0] || "Delegated task";
-  const lastToolActivity = info.lastToolName ? `Using ${info.lastToolName}` : null;
+  const lastToolActivity = info.lastToolName ? `Using ${toolLabel(info.lastToolName)}` : null;
   const liveActivity = isRunning ? info.activity ?? lastToolActivity : null;
   const hasExpandableContent = entry.entries.length > 0 || Boolean(info.summary?.trim()) || Boolean(info.prompt?.trim());
   const stats = buildSubagentStats(info, durationLabel);
 
   return (
     <div data-subagent-id={info.id}>
-      <AgentLogRow tone="tools" label="Subagent" time={rowTime(new Date(entry.step.createdAt).toLocaleTimeString())}>
+      <AgentLogRow tone="tools" label="Subagent" time={rowTime(new Date(entry.step.createdAt).toLocaleTimeString(APP_LOCALE))}>
         <AgentPanel tone="tools" className="px-2.5 py-1.5">
         <button
           type="button"

@@ -1,3 +1,4 @@
+import { confirmAction } from "../../lib/app-dialogs";
 import type { RunForgeMergeMethod, UpdateRunForgeRequestInput } from "@buildwarden/shared";
 import { Check, ChevronDown, GitMerge, Pencil, RotateCcw, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -33,16 +34,26 @@ export const ForgeRequestActionBar = ({
   useEffect(() => setMergeMenuOpen(false), [request.number, request.state, request.draft]);
 
   const update = async (action: UpdateRunForgeRequestInput["action"]) => {
-    if (
-      (action === "close" || action === "reopen")
-      && !window.confirm(`${action === "close" ? "Close" : "Reopen"} ${kind} #${String(request.number)}?`)
-    ) return;
+    if (action === "close" || action === "reopen") {
+      const verb = action === "close" ? "Close" : "Reopen";
+      const confirmed = await confirmAction({
+        title: `${verb} ${kind} #${String(request.number)}?`,
+        message: action === "close" ? "It is closed without merging. You can reopen it later." : "It becomes open for review again.",
+        confirmLabel: `${verb} ${kind}`,
+      });
+      if (!confirmed) return;
+    }
     await onUpdate(action);
   };
 
   const merge = async (method: RunForgeMergeMethod) => {
     setMergeMenuOpen(false);
-    if (!window.confirm(`Merge ${kind} #${String(request.number)} using ${method}? The source branch will be kept.`)) return;
+    const confirmed = await confirmAction({
+      title: `Merge ${kind} #${String(request.number)}?`,
+      message: `It is merged using ${method}. The source branch is kept.`,
+      confirmLabel: `Merge ${kind}`,
+    });
+    if (!confirmed) return;
     await onMerge(method);
   };
 

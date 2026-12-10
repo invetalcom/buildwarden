@@ -1,3 +1,4 @@
+import { APP_LOCALE } from "@buildwarden/shared";
 import { sessionTitle } from "@buildwarden/shared";
 import { useMemo } from "react";
 import { type BookmarkRecord, type ModelRecord } from "@buildwarden/shared";
@@ -52,7 +53,7 @@ export const BookmarkDetailPage = ({ bookmark, models, onBack, onOpenOriginal, o
           <RelativeTime
             value={bookmark.bookmarkedAt}
             prefix="saved"
-            tooltip={`Bookmarked ${new Date(bookmark.bookmarkedAt).toLocaleString()} · run started ${new Date(bookmark.runCreatedAt).toLocaleString()}`}
+            tooltip={`Bookmarked ${new Date(bookmark.bookmarkedAt).toLocaleString(APP_LOCALE)} · run started ${new Date(bookmark.runCreatedAt).toLocaleString(APP_LOCALE)}`}
           />,
         ]}
         actions={<OpenOriginalButton kind="run" onOpen={onOpenOriginal} resolved={originalResolved} />}

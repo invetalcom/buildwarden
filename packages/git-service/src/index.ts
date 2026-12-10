@@ -26,6 +26,19 @@ const sanitizeSegment = (value: string) =>
     .replace(/^-|-$/g, "")
     .slice(0, 48);
 
+/** What a run is about, short enough for a branch name: the start of its first line, cut between words. */
+const branchLabel = (text: string | undefined): string => {
+  const firstLine = text?.split(/\r?\n/).find((line) => /[\p{L}\p{N}]/u.test(line)) ?? "";
+  const words = firstLine.normalize("NFKD").replace(/\p{M}+/gu, "").toLowerCase().match(/[a-z0-9]+/g) ?? [];
+  let label = "";
+  for (const word of words) {
+    const next = label ? `${label}-${word}` : word;
+    if (next.length > 40) break;
+    label = next;
+  }
+  return label || (words[0] ?? "").slice(0, 40);
+};
+
 const execFileAsync = promisify(execFile);
 const LONG_PATHS_CONFIG_KEY = "core.longpaths";
 const LONG_PATHS_CONFIG_VALUE = "true";
@@ -1385,8 +1398,9 @@ export class GitService {
     baseBranch: string,
     configuredWorktreeRoot?: string | null,
     shareDependencies = true,
+    label?: string,
   ): Promise<{ branchName: string; worktreePath: string }> {
-    return this.addRunWorktree(repoPath, projectName, runId, baseBranch, configuredWorktreeRoot, shareDependencies);
+    return this.addRunWorktree(repoPath, projectName, runId, baseBranch, configuredWorktreeRoot, shareDependencies, label);
   }
 
   async createWorktreeForContinuation(
@@ -1396,8 +1410,9 @@ export class GitService {
     sourceBranch: string,
     configuredWorktreeRoot?: string | null,
     shareDependencies = true,
+    label?: string,
   ): Promise<{ branchName: string; worktreePath: string }> {
-    return this.addRunWorktree(repoPath, projectName, runId, sourceBranch, configuredWorktreeRoot, shareDependencies);
+    return this.addRunWorktree(repoPath, projectName, runId, sourceBranch, configuredWorktreeRoot, shareDependencies, label);
   }
 
   /**
@@ -1411,11 +1426,12 @@ export class GitService {
     snapshot: { headSha: string; patch: string },
     configuredWorktreeRoot?: string | null,
     shareDependencies = true,
+    label?: string,
   ): Promise<{ branchName: string; worktreePath: string }> {
-    const branchExisted = await this.hasLocalBranch(repoPath, this.planRunWorktree(repoPath, projectName, runId, configuredWorktreeRoot).branchName);
+    const branchExisted = await this.hasLocalBranch(repoPath, this.planRunWorktree(repoPath, projectName, runId, configuredWorktreeRoot, label).branchName);
     // Links come after the patch: on POSIX, Git stages a dependency symlink (a `node_modules/` rule
     // matches only folders), so the patch can hold the source run's link, which would collide.
-    const workspace = await this.addRunWorktree(repoPath, projectName, runId, snapshot.headSha, configuredWorktreeRoot, false);
+    const workspace = await this.addRunWorktree(repoPath, projectName, runId, snapshot.headSha, configuredWorktreeRoot, false, label);
     try {
       await applyWorktreePatch(workspace.worktreePath, snapshot.patch);
       // The fork's own dependency setting decides, not the source run's.
@@ -1430,15 +1446,20 @@ export class GitService {
 
   /**
    * The branch and folder a run worktree with this id gets, without touching the filesystem, so
-   * callers can record ownership before creating it.
+   * callers can record ownership before creating it. With a `label` (the run's title or prompt) they
+   * are named after it, plus the start of the id to keep them apart.
    */
   planRunWorktree(
     repoPath: string,
     projectName: string,
     runId: string,
     configuredWorktreeRoot?: string | null,
+    label?: string,
   ): { branchName: string; worktreePath: string } {
-    const branchName = `${sanitizeSegment(projectName)}-${sanitizeSegment(runId)}`;
+    const subject = branchLabel(label);
+    const branchName = subject
+      ? `${subject}-${sanitizeSegment(runId).slice(0, 8).replace(/-$/, "")}`
+      : `${sanitizeSegment(projectName)}-${sanitizeSegment(runId)}`;
     return { branchName, worktreePath: join(this.getWorktreeRoot(repoPath, configuredWorktreeRoot), branchName) };
   }
 
@@ -1449,6 +1470,7 @@ export class GitService {
     startPoint: string,
     configuredWorktreeRoot: string | null | undefined,
     shareDependencies: boolean,
+    label: string | undefined,
   ): Promise<{ branchName: string; worktreePath: string }> {
     const git = createLocalGit(repoPath, LONG_LOCAL_GIT_INACTIVITY_TIMEOUT_MS);
     await ensureGitLongPathSupport(git, repoPath);
@@ -1456,7 +1478,7 @@ export class GitService {
     const worktreeRoot = this.getWorktreeRoot(repoPath, configuredWorktreeRoot);
     mkdirSync(worktreeRoot, { recursive: true });
 
-    const { branchName, worktreePath } = this.planRunWorktree(repoPath, projectName, runId, configuredWorktreeRoot);
+    const { branchName, worktreePath } = this.planRunWorktree(repoPath, projectName, runId, configuredWorktreeRoot, label);
 
     if (existsSync(worktreePath)) {
       // Reuse only this run's own registered worktree; a leftover folder is not a usable workspace.

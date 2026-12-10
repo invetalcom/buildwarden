@@ -1,3 +1,4 @@
+import { APP_LOCALE } from "@buildwarden/shared";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import {
   COUNCIL_FAILURE_LABELS,
@@ -164,7 +165,7 @@ const ReviewerReports = ({ round }: Readonly<{ round: CouncilRound }>) => {
           <details key={review.id} className="rounded border border-[var(--ec-border)] bg-[var(--ec-panel-soft)] px-2 py-1">
             <summary className="cursor-pointer select-none">
               {review.id === round.assessment?.id ? `${review.modelLabel} (assessment)` : review.modelLabel}
-              <span className="ml-1 text-[var(--ec-faint)]">{(review.inputTokens + review.outputTokens).toLocaleString()} tokens</span>
+              <span className="ml-1 text-[var(--ec-faint)]">{(review.inputTokens + review.outputTokens).toLocaleString(APP_LOCALE)} tokens</span>
             </summary>
             <pre className="app-scrollbar mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-words font-mono text-[10px] text-[var(--ec-text)]">{review.output || review.failureMessage}</pre>
           </details>

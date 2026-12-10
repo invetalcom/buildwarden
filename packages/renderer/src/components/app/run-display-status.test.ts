@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isRunDisplayStatusActive, resolveRunDisplayStatus, runDisplayStatusTone, RUN_DISPLAY_STATUS_LABELS } from "./run-display-status";
+import { isRunDisplayStatusActive, resolveRunDisplayStatus, runDisplayStatusTone, RUN_DISPLAY_STATUS_LABELS, statusLabel } from "./run-display-status";
 
 describe("resolveRunDisplayStatus", () => {
   it.each(["completed", "failed", "cancelled"] as const)("shows an active follow-up after a %s orchestration", (orchestrationStatus) => {
@@ -16,6 +16,11 @@ describe("resolveRunDisplayStatus", () => {
     expect(resolveRunDisplayStatus("running", "deleting")).toBe("deleting");
     expect(resolveRunDisplayStatus("running", "paused")).toBe("paused");
     expect(resolveRunDisplayStatus("running")).toBe("running");
+  });
+
+  it("names every status the same way wherever it is shown", () => {
+    expect(["completed", "failed", "active", "deletion-failed", "in_progress"].map(statusLabel))
+      .toEqual(["Done", "Failed", "Active", "Cleanup failed", "In progress"]);
   });
 
   it("preserves ordinary run statuses and maps orchestration-only presentation", () => {

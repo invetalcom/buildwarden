@@ -1,3 +1,4 @@
+import { statusLabel } from "./run-display-status";
 import { sessionTitle } from "@buildwarden/shared";
 import type { MergeProjectBranchMode, ProjectBranchDeleteImpact, ProjectGitBranchInfo } from "@buildwarden/shared";
 import { Info, TriangleAlert } from "lucide-react";
@@ -212,7 +213,7 @@ const DeleteImpact = ({ impact, checking }: { impact: ProjectBranchDeleteImpact 
         {impact.linkedRuns.slice(0, 5).map((run) => (
           <li key={run.id} className="flex min-w-0 items-center justify-between gap-2">
             <span className="min-w-0 truncate text-[var(--ec-muted)]">{sessionTitle(run, "Untitled run")}</span>
-            <span className="shrink-0 text-[10px] uppercase text-[var(--ec-faint)]">{run.status}</span>
+            <span className="shrink-0 text-[10px] text-[var(--ec-faint)]">{statusLabel(run.status)}</span>
           </li>
         ))}
         {count > 5 ? <li className="text-[var(--ec-faint)]">+{count - 5} more</li> : null}
