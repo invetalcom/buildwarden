@@ -4077,10 +4077,10 @@ export const App = () => {
     const deletedRunIds = snapshot.projects.find((project) => project.project.id === projectId)?.runs.map((run) => run.id) ?? [];
 
     const confirmed = await requestConfirmation({
-      title: "Delete project",
+      title: "Remove project",
       message:
-        "Delete this project from BuildWarden and remove all of its runs, run history, and tracked workspace data? The original repository folder will not be deleted.",
-      confirmLabel: "Delete project",
+        "Remove this project from BuildWarden? Its runs, their history, and the worktrees BuildWarden created for them are deleted. Your own folder stays untouched.",
+      confirmLabel: "Remove project",
       confirmVariant: "danger",
     });
 

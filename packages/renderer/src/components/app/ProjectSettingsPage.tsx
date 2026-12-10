@@ -484,8 +484,8 @@ export const ProjectSettingsPage = ({
                 size="sm"
                 className="h-8 px-2 text-[var(--ec-danger)] hover:text-[var(--ec-danger-strong)]"
                 onClick={() => void onDeleteProject()}
-                title="Delete project"
-                aria-label="Delete project"
+                title="Remove project from BuildWarden"
+                aria-label="Remove project"
               >
                 <Trash2 className="size-3.5" aria-hidden />
               </Button>

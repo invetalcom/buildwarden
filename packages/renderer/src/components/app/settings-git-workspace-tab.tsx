@@ -370,7 +370,7 @@ export const GitWorkspaceSettingsTab = ({
             />
           </div>
         </SettingsRow> : null}
-        <SettingsRow title="Existing projects" description="Remove projects from BuildWarden without deleting the original folder." align="start">
+        <SettingsRow title="Existing projects" description="Removing a project deletes its runs and their worktrees. Your own folder stays untouched." align="start">
           <div className={`${rowControlClass} app-scrollbar max-h-72 overflow-auto rounded-md border border-[var(--ec-border)]`}>
             {projects.length > 0 ? (
               projects.map((entry) => (
@@ -382,8 +382,8 @@ export const GitWorkspaceSettingsTab = ({
                     <p className="truncate text-sm font-medium text-[var(--ec-text)]">{entry.project.name}</p>
                     <p className="truncate text-xs text-[var(--ec-muted)]">{entry.project.repoPath}</p>
                   </div>
-                  <Button type="button" variant="danger" size="sm" className="shrink-0" onClick={() => onDeleteProject(entry.project.id)}>
-                    Delete
+                  <Button type="button" variant="secondary" size="sm" className="shrink-0" aria-label={`Remove ${entry.project.name}`} onClick={() => onDeleteProject(entry.project.id)}>
+                    Remove
                   </Button>
                 </div>
               ))
