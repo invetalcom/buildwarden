@@ -1,6 +1,7 @@
 import {
   APP_SETTING_KEYS,
   getAiSdkProviderFamilyFromConfigJson,
+  isRunWaitingForInput,
   type AppSnapshot,
   type HarnessType,
   type ModelExecutionProfile,
@@ -63,7 +64,7 @@ export const isActiveRun = (run: RunSummaryRecord): boolean =>
 
 /** A run that cannot progress without the user: a pending question or an orchestration escalation. */
 export const needsAttention = (run: RunSummaryRecord): boolean =>
-  Boolean(run.pendingUserInputRequest) || run.orchestrationStatus === "attention";
+  isRunWaitingForInput(run) || run.orchestrationStatus === "attention";
 
 export const matchesRunFilter = (run: RunSummaryRecord, filter: RunFilter): boolean => {
   const forLater = run.listVisibility === "for-later";

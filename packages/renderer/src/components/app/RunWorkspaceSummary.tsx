@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import {
   DEFAULT_RUN_HEADER_ITEMS,
+  isRunWaitingForInput,
   sessionTitle,
   type DesignRunHeaderItem,
   type DesignRunHeaderStyle,
@@ -92,7 +93,7 @@ export const RunWorkspaceSummary = ({ run, runDetail, tokenUsage, stackedHeader,
   const titleBarSlot = useTitleBarSlot();
   const titleInTitleBar = titleBarSlot !== null && !splitView;
   const displayStatus = resolveRunDisplayStatus(run.status, run.orchestrationStatus);
-  const waitingForInput = run.pendingUserInputRequest === true || run.pendingUserInputRequest === 1;
+  const waitingForInput = isRunWaitingForInput(run);
   const statusLabel = waitingForInput ? "Waiting for input" : RUN_DISPLAY_STATUS_LABELS[displayStatus];
   const state = runThemeState(displayStatus, waitingForInput);
   const StateIcon = STATE_ICONS[state];

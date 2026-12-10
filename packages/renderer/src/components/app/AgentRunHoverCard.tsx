@@ -1,4 +1,4 @@
-import { sessionTitle } from "@buildwarden/shared";
+import { isRunWaitingForInput, sessionTitle } from "@buildwarden/shared";
 import type { ProviderType, RunForgeReadiness, RunListItem } from "@buildwarden/shared";
 import { AlertTriangle, Bot, CircleAlert, Clock3, Eye, FolderGit2, GitBranch, GitPullRequest, ListChecks, Tag } from "lucide-react";
 import { prWatchIndicator } from "./pr-watch-ui";
@@ -6,7 +6,7 @@ import { Badge, type BadgeProps } from "../ui/badge";
 import { ProviderBrandIcon } from "./provider-brand-icons";
 import { PROVIDER_BRAND_LABELS } from "./provider-brand-metadata";
 import { runForgeReadinessColor, runForgeReadinessLabel } from "./run-forge-ui";
-import { formatRunDuration, formatRunRelativeTime } from "./run-summary-format";
+import { formatRunDuration, formatRunRelativeTime, runActivityTime } from "./run-summary-format";
 import {
   resolveRunDisplayStatus,
   RUN_DISPLAY_STATUS_LABELS,
@@ -26,7 +26,7 @@ export const AgentRunHoverCard = ({ projectName, run, providerType, tags = [] }:
   projectName: string; run: RunListItem; providerType?: ProviderType | null; tags?: readonly string[];
 }) => {
   const displayStatus = resolveRunDisplayStatus(run.status, run.orchestrationStatus);
-  const waitingForInput = run.pendingUserInputRequest === true || run.pendingUserInputRequest === 1;
+  const waitingForInput = isRunWaitingForInput(run);
   const providerLabel = PROVIDER_BRAND_LABELS[providerType === "openrouter" ? "openrouter" : run.harnessType];
   const watchIndicator = prWatchIndicator(run.prWatch);
 
@@ -126,7 +126,7 @@ export const AgentRunHoverCard = ({ projectName, run, providerType, tags = [] }:
         <span className="size-1 shrink-0 rounded-full bg-[var(--ec-faint)]" aria-hidden />
         <span className="flex shrink-0 items-center gap-1">
           <Clock3 className="size-3" aria-hidden />
-          {formatRunRelativeTime(run.finishedAt ?? run.updatedAt)}
+          {formatRunRelativeTime(runActivityTime(run))}
         </span>
         <span className="size-1 shrink-0 rounded-full bg-[var(--ec-faint)]" aria-hidden />
         <span className="shrink-0">{formatRunDuration(run)}</span>

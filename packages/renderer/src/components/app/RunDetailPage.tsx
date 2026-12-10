@@ -96,6 +96,7 @@ import { RunDiffPanel } from "./RunDiffPanel";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { AnchorDropdownPortal } from "../ui/dropdown-portal";
+import { useEscapeToClose } from "../../lib/use-escape-to-close";
 import { Card } from "../ui/card";
 import { nextTabForKey } from "../ui/tab-keys";
 import { shouldAutoOpenAgentsPanel } from "./run-workspace-layout";
@@ -103,6 +104,7 @@ import { buildRunReasoningInput } from "./app-model";
 import { RunPrWatchControl } from "./RunPrWatchControl";
 import { writeClipboardText } from "../../lib/clipboard";
 import { LazyPanelErrorBoundary } from "./lazy-panel-error-boundary";
+import type { FilePanelView } from "./RunFilePanel";
 import { parseStepMetadataJson as safeParseMetadata } from "../../lib/parse-step-metadata";
 
 const CouncilPanel = lazy(() => import("./CouncilPanel").then((module) => ({ default: module.CouncilPanel })));
@@ -382,6 +384,7 @@ export const RunDetailPage = ({
     "pull-request": showPullRequest && Boolean(forgeSummary),
   }));
   const [filePanelTarget, setFilePanelTarget] = useState<RunWorkspaceFileReference | null>(null);
+  const [filePanelView, setFilePanelView] = useState<FilePanelView>("file");
   // "Add panel" popover in the tab strip
   const [addPanelOpen, setAddPanelOpen] = useState(false);
   const addPanelRef = useRef<HTMLDivElement>(null);
@@ -422,6 +425,8 @@ export const RunDetailPage = ({
     });
   }, [buildwarden, runDetail.run.forgeRequest, runDetail.run.id]);
   const [modifiedFilesExpanded, setModifiedFilesExpanded] = useState(false);
+  const modifiedFilesRef = useRef<HTMLDivElement>(null);
+  const modifiedFilesToggleRef = useRef<HTMLButtonElement>(null);
   const diffStats = useMemo<RunWorktreeDiffSummary>(() => {
     if (runDetail.diffSummary) return runDetail.diffSummary;
     return diffLoaded
@@ -689,10 +694,35 @@ export const RunDetailPage = ({
       return false;
     }
     setFilePanelTarget(reference);
+    setFilePanelView("file");
     setActiveSecondaryTab("file");
     setAddPanelOpen(false);
     return true;
   }, []);
+
+  const collapseModifiedFiles = useCallback(() => {
+    // Focus on a row of the list would fall to the page when the list goes.
+    if (modifiedFilesRef.current?.contains(document.activeElement)) modifiedFilesToggleRef.current?.focus();
+    setModifiedFilesExpanded(false);
+  }, []);
+
+  const openModifiedFile = (path: string) => {
+    setFilePanelTarget({ path, line: null, column: null });
+    setFilePanelView("diff");
+    setActiveSecondaryTab("file");
+    setAddPanelOpen(false);
+    collapseModifiedFiles();
+  };
+
+  useEscapeToClose(modifiedFilesExpanded, collapseModifiedFiles);
+  useEffect(() => {
+    if (!modifiedFilesExpanded) return;
+    const closeOutside = (event: MouseEvent) => {
+      if (!modifiedFilesRef.current?.contains(event.target as Node)) setModifiedFilesExpanded(false);
+    };
+    document.addEventListener("mousedown", closeOutside);
+    return () => document.removeEventListener("mousedown", closeOutside);
+  }, [modifiedFilesExpanded]);
 
   useEffect(() => {
     onFilePanelOpenChange?.(Boolean(filePanelTarget));
@@ -1044,20 +1074,14 @@ export const RunDetailPage = ({
       return;
     }
     const closeMenu = () => setSelectionMenu(null);
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        closeMenu();
-      }
-    };
     window.addEventListener("click", closeMenu);
-    window.addEventListener("keydown", handleKeyDown);
     window.addEventListener("scroll", closeMenu, true);
     return () => {
       window.removeEventListener("click", closeMenu);
-      window.removeEventListener("keydown", handleKeyDown);
       window.removeEventListener("scroll", closeMenu, true);
     };
   }, [selectionMenu]);
+  useEscapeToClose(selectionMenu !== null, () => setSelectionMenu(null));
 
   // Derived visibility
   const hasFilePanel = Boolean(filePanelTarget);
@@ -1150,7 +1174,7 @@ export const RunDetailPage = ({
     },
     {
       id: "file" as const,
-      label: "File",
+      label: filePanelTarget?.path.split(/[\\/]/).at(-1) || "File",
       Icon: FileText,
       enabled: hasFilePanel,
       canToggle: false,
@@ -1174,6 +1198,7 @@ export const RunDetailPage = ({
   const runDurationLabel = formatRunDuration(runDetail.run.startedAt ?? runDetail.run.createdAt, runDetail.run.finishedAt ?? fallbackFinishedAt);
   const modifiedFilesSummary = showModifiedFilesSummary ? (
       <div
+        ref={modifiedFilesRef}
         data-ui="run-dock-item"
         className={cn(
           // Opaque floating surface: it sits over the transcript, and a see-through fill smears the text behind it.
@@ -1189,6 +1214,7 @@ export const RunDetailPage = ({
         >
           <span aria-hidden />
           <button
+            ref={modifiedFilesToggleRef}
             type="button"
             className="flex min-w-0 items-center justify-center gap-1.5 rounded px-1.5 py-1 text-[12px] font-medium text-[var(--ec-text)] transition hover:bg-[var(--ec-hover)] hover:text-[var(--ec-text)]"
             onClick={() => setModifiedFilesExpanded((current) => !current)}
@@ -1242,8 +1268,8 @@ export const RunDetailPage = ({
                     type="button"
                     key={`${file.path}-${file.additions}-${file.deletions}`}
                     className="flex w-max min-w-full items-center justify-between gap-6 border-b border-[var(--ec-border)] px-2.5 py-1.5 text-left text-[11px] transition last:border-b-0 hover:bg-[var(--ec-hover)]"
-                    onClick={() => openRunFileReference(file.path)}
-                    title={`Open ${file.path}`}
+                    onClick={() => openModifiedFile(file.path)}
+                    title={`Show the changes in ${file.path}`}
                   >
                     <span className="whitespace-nowrap text-[var(--ec-text)]">{file.path}</span>
                     <span className="shrink-0 text-[10px] font-medium">
@@ -1667,10 +1693,10 @@ export const RunDetailPage = ({
                     data-tab-value={panel.id}
                     className="group"
                     onClick={() => setActiveSecondaryTab(panel.id)}
-                    title={panel.label}
+                    title={panel.id === "file" ? filePanelTarget?.path : panel.label}
                   >
                     <Icon className="h-3.5 w-3.5 shrink-0" />
-                    <span className="whitespace-nowrap">{panel.label}</span>
+                    <span className={cn("whitespace-nowrap", panel.id === "file" && "max-w-48 truncate")}>{panel.label}</span>
                     {panel.canHide ? (
                       <span
                         role="button"
@@ -1785,6 +1811,7 @@ export const RunDetailPage = ({
                     <RunFilePanel
                       runId={runDetail.run.id}
                       target={filePanelTarget}
+                      initialView={filePanelView}
                       diffText={runDetail.diff}
                       diffPending={diffPending}
                       diffLoaded={diffLoaded}
@@ -1984,8 +2011,9 @@ export const RunDetailPage = ({
 
       {/* Bottom: follow-up composer */}
       <div className="shrink-0 space-y-1 pt-0.5">
-        {/* The prompt area takes 75% of the page (a theme may change that), but never less than 40rem unless the page itself is narrower. */}
-        <div className="mx-auto w-full max-w-[max(var(--bw-composer-width,75%),40rem)]">
+        {/* The prompt area takes 75% of the page (a theme may change that), but never less than 40rem unless the page itself is narrower.
+            On a wide screen it stops at the width of the log above it. */}
+        <div className="mx-auto w-full max-w-[max(min(var(--bw-composer-width,75%),var(--bw-composer-cap,var(--bw-run-column-width))),40rem)]">
           {runDetail.run.goalText || goalEditing ? (
             <div className="mb-1 flex min-w-0 items-center gap-1.5 rounded-xl border border-[var(--ec-border)] bg-[var(--ec-panel)] px-2 py-1 text-xs">
               <Target className="h-3.5 w-3.5 shrink-0 text-[var(--ec-accent)]" />

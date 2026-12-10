@@ -3,6 +3,7 @@ import { Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "
 import {
   APP_SETTING_KEYS,
   DEFAULT_HOME_LAYOUT,
+  isRunWaitingForInput,
   parseAttentionInboxSettings,
   type AppSnapshot,
   type HomeChartMetric,
@@ -35,7 +36,7 @@ import {
 import { ProviderBrandIcon } from "./provider-brand-icons";
 import { RUN_DISPLAY_STATUS_LABELS, resolveRunDisplayStatus, runStatusDotClassName, runThemeState } from "./run-display-status";
 import { runHierarchyLabel } from "./run-hierarchy";
-import { formatRunDuration, formatRunRelativeTime } from "./run-summary-format";
+import { formatRunDuration, formatRunRelativeTime, runActivityTime } from "./run-summary-format";
 import { buildUsageAnalytics, buildUsageBucketTotals, formatDelta, formatTokenCount, formatUsd, usageDelta } from "./usage-analytics";
 
 export type HomeTab = "overview" | "usage" | "limits";
@@ -341,7 +342,7 @@ export const LandingPage = ({
   const recentRuns = useMemo(
     () => allRuns
       .slice()
-      .sort((left, right) => right.createdAt.localeCompare(left.createdAt))
+      .sort((left, right) => runActivityTime(right).localeCompare(runActivityTime(left)))
       .slice(0, layout.recentRuns),
     [allRuns, layout.recentRuns],
   );
@@ -454,7 +455,7 @@ export const LandingPage = ({
           <ul aria-label="Recent runs">
             {recentRuns.map((run) => {
               const displayStatus = resolveRunDisplayStatus(run.status, run.orchestrationStatus);
-              const waitingForInput = run.pendingUserInputRequest === true || run.pendingUserInputRequest === 1;
+              const waitingForInput = isRunWaitingForInput(run);
               const label = runHierarchyLabel(run);
               return (
                 <li key={run.id} className="border-t border-[var(--ec-border)] first:border-t-0">
@@ -469,8 +470,8 @@ export const LandingPage = ({
                       className="size-4 shrink-0"
                     />
                     <span className="min-w-0 flex-1 truncate text-sm font-medium text-[var(--ec-text)]" title={label}>{label}</span>
-                    <span className="min-w-0 max-w-[55%] shrink-0 truncate text-xs text-[var(--ec-muted)]" title={new Date(run.createdAt).toLocaleString(APP_LOCALE)}>
-                      {projectNames.get(run.projectId) ?? "Unknown project"} · {formatRunRelativeTime(run.createdAt)} · {formatRunDuration(run)}
+                    <span className="min-w-0 max-w-[55%] shrink-0 truncate text-xs text-[var(--ec-muted)]" title={new Date(runActivityTime(run)).toLocaleString(APP_LOCALE)}>
+                      {projectNames.get(run.projectId) ?? "Unknown project"} · {formatRunRelativeTime(runActivityTime(run))} · {formatRunDuration(run)}
                     </span>
                     <span className="flex shrink-0 items-center" title={RUN_DISPLAY_STATUS_LABELS[displayStatus]}>
                       <StatusDot state={runThemeState(displayStatus, waitingForInput)} className={cn("size-1.5 rounded-full", runStatusDotClassName(displayStatus))} />

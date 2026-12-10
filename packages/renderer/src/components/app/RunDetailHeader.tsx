@@ -4,6 +4,7 @@ import { RunPanelsMenu, type RunPanelsMenuProps } from "./RunPanelsMenu";
 import { RunChangesMenu, type RunChangesMenuProps } from "./RunChangesMenu";
 import {
   canReviewRunChanges,
+  isRunWaitingForInput,
   type DesignRunHeaderItem,
   type DesignRunHeaderStyle,
   type RunTokenUsage,
@@ -98,7 +99,7 @@ export const RunDetailHeader = ({
     <Card
       data-ui="run-header"
       data-style={headerStyle}
-      data-state={runThemeState(resolveRunDisplayStatus(run.status, run.orchestrationStatus), run.pendingUserInputRequest === true || run.pendingUserInputRequest === 1)}
+      data-state={runThemeState(resolveRunDisplayStatus(run.status, run.orchestrationStatus), isRunWaitingForInput(run))}
       className={cn("relative z-30 shrink-0 bg-transparent", splitView ? "px-2 py-1" : "px-1.5 py-0.5")}
     >
       <div className={cn("flex gap-3", stackedHeader ? "flex-col items-stretch" : "items-center justify-between")}>

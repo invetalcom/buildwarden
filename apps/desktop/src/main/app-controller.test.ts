@@ -2528,9 +2528,9 @@ describe("AppController settings and lightweight workflows", () => {
     await expect(harness.controller.getRunPublishOptions(run.id)).resolves.toMatchObject({
       defaultTargetBranch: project.baseBranch,
       defaultSourceBranch: run.branchName,
-      defaultCommitMessage: "buildwarden: Publish changes",
+      defaultCommitMessage: "Publish changes",
       hasOpenChanges: true,
-      suggestedTitle: "buildwarden: Publish changes",
+      suggestedTitle: "Publish changes",
       targetBranches: [],
     });
     expect(logControllerWarn).toHaveBeenCalledWith(

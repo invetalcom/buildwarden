@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { cn } from "../../lib/cn";
+import { useEscapeToClose } from "../../lib/use-escape-to-close";
 
 export type AnchorDropdownAlign = "start" | "end";
 export type AnchorDropdownPlacement = "auto" | "bottom" | "top";
@@ -110,6 +111,15 @@ export const AnchorDropdownPortal = ({
     document.addEventListener("mousedown", onDocMouseDown);
     return () => document.removeEventListener("mousedown", onDocMouseDown);
   }, [open, onClose, anchorRef]);
+
+  useEscapeToClose(open, () => {
+    // Focus inside the menu would fall to the page when the menu goes.
+    if (menuRef.current?.contains(document.activeElement)) {
+      const anchor = anchorRef.current;
+      (anchor?.matches("button") ? anchor : anchor?.querySelector<HTMLElement>("button"))?.focus();
+    }
+    onClose();
+  });
 
   if (!open || !pos.container) {
     return null;

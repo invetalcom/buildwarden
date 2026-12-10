@@ -91,6 +91,8 @@
   font-family: var(--font-sans);
   --bw-radius: 1;
   --bw-blur: 24px;
+  /* Widest a run's log and prompt box get. */
+  --bw-run-column-width: 64rem;
 }
 
 :root[data-theme="light"] {
@@ -1210,10 +1212,20 @@ body[data-theme="light"] input[type="checkbox"] {
   contain: layout paint style;
 }
 
+/* On a wide screen the log is a centered column that lines up with the prompt box below it. The 2.5rem
+   is the room the log keeps on its right for the scroll buttons. A theme's transcript width replaces
+   the cap. */
 .agent-virtual-spacer {
+  --run-column: var(--bw-transcript-width, var(--bw-run-column-width));
   position: relative;
-  width: 100%;
+  max-width: var(--run-column);
+  margin-left: max(0px, calc((100% + 2.5rem - var(--run-column)) / 2));
   flex-shrink: 0;
+}
+
+:root[data-transcript="narrow"] .agent-virtual-spacer {
+  max-width: none;
+  margin-left: 0;
 }
 
 .agent-virtual-row {
@@ -1579,24 +1591,6 @@ body[data-theme="light"] .agent-log-row--note .agent-log-label {
 
 .agent-response-text {
   color: var(--ec-text);
-}
-
-.agent-response-text :where(blockquote, pre, code) {
-  border-color: transparent !important;
-  background: transparent !important;
-  box-shadow: none !important;
-}
-
-.agent-response-text :where(pre, code) {
-  padding-inline: 0 !important;
-}
-
-.agent-response-text :where(blockquote) {
-  padding-left: 0 !important;
-}
-
-.agent-response-text :where(hr) {
-  display: none;
 }
 
 .agent-response-text div:has(> table) {

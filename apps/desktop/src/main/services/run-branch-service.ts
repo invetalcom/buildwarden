@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { basename } from "node:path";
 import { GitService } from "@buildwarden/git-service";
-import { APP_SETTING_KEYS, canReviewRunChanges, forgeIssueBranchName, type RunRecord } from "@buildwarden/shared";
+import { APP_SETTING_KEYS, canReviewRunChanges, defaultRunCommitMessage, forgeIssueBranchName, type RunRecord } from "@buildwarden/shared";
 import { normalizeSuggestedBranchName } from "../branch-name-suggestion";
 import { runWorktreeDiffInWorker } from "../run-worktree-diff-worker";
 import { AppService } from "./app-service";
@@ -105,7 +105,7 @@ export class RunBranchService extends AppService<
     }
 
     await this.services.verification.requireVerifiedRevision(runId);
-    const commitMessage = message.trim() || this.buildRunCommitMessage(run.prompt);
+    const commitMessage = message.trim() || defaultRunCommitMessage(run);
     const result = await this.gitService.commitAllChanges(run.worktreePath, commitMessage);
 
     await this.services.runEvents.appendRunEvent(run.id, "status", "Commit created", `Created commit ${result.commitHash.slice(0, 12)} on ${run.branchName}.`, {
@@ -403,12 +403,6 @@ export class RunBranchService extends AppService<
 
     this.db.setSetting(SELECTED_PROJECT_KEY, project.id);
     this.db.deleteSetting(SELECTED_RUN_KEY);
-  }
-
-  buildRunCommitMessage(prompt: string): string {
-    const singleLinePrompt = prompt.replace(/\s+/g, " ").trim();
-    const summary = singleLinePrompt.length > 60 ? `${singleLinePrompt.slice(0, 60).trim()}...` : singleLinePrompt;
-    return `buildwarden: ${summary || "apply run changes"}`;
   }
 
   /**

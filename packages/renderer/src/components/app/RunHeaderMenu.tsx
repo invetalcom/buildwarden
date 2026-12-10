@@ -1,15 +1,21 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useRef, type CSSProperties, type ReactNode, type RefObject } from "react";
 
-/** Keyboard navigation shared by the run header's portaled menus. */
-export function RunHeaderMenu({ label, onClose, children }: {
+/** Keyboard navigation shared by the portaled menus of the run header and the sidebar. */
+export function RunHeaderMenu({ label, onClose, children, menuRef, className, style }: {
   label: string;
   onClose: () => void;
   children: ReactNode;
+  menuRef?: RefObject<HTMLDivElement | null>;
+  className?: string;
+  style?: CSSProperties;
 }) {
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => { ref.current?.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus(); }, []);
+  const ownRef = useRef<HTMLDivElement>(null);
+  const ref = menuRef ?? ownRef;
+  useEffect(() => { ref.current?.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus(); }, [ref]);
 
-  return <div ref={ref} role="menu" aria-label={label} onKeyDown={(event) => {
+  return <div ref={ref} role="menu" aria-label={label} className={className} style={style} onKeyDown={(event) => {
+    // React also delivers the keys of a dialog that a menu item opened.
+    if (!event.currentTarget.contains(event.target as Node)) return;
     if (event.key === "Escape" || event.key === "Tab") {
       event.stopPropagation();
       if (event.key === "Escape") event.preventDefault();

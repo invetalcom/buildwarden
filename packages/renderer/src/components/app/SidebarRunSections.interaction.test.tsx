@@ -387,6 +387,15 @@ describe("sidebar run sections", () => {
     expect(menuItem.isConnected).toBe(false);
     button("Cancel").focus(); await click(button("Cancel"));
     expect(document.activeElement).toBe(trigger);
+
+    await act(async () => { trigger.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: x, clientY: y })); });
+    expect(document.querySelector('[role="menu"][aria-label="Run actions"]')).not.toBeNull();
+    // Escape must not go on to the app's shortcuts, where it cancels the open run.
+    const escape = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+    await act(async () => { document.activeElement!.dispatchEvent(escape); });
+    expect(escape.defaultPrevented).toBe(true);
+    expect(document.querySelector('[role="menu"]')).toBeNull();
+    expect(document.activeElement).toBe(trigger);
   });
 
   it.each([false, true])("filters projects together with status and remembers the selection (grouped: %s)", async (grouped) => {
