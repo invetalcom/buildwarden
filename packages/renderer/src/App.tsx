@@ -2230,14 +2230,15 @@ export const App = () => {
     return () => window.clearTimeout(timeoutId);
   }, [appWarning]);
 
-  const handleAction = useCallback(async (action: () => Promise<void>, options: { rethrow?: boolean } = {}) => {
+  /** `quiet`: the caller shows the failure itself, so no notification repeats it. */
+  const handleAction = useCallback(async (action: () => Promise<void>, options: { rethrow?: boolean; quiet?: boolean } = {}) => {
     setBusy(true);
     setError(null);
 
     try {
       await action();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Unexpected error");
+      if (!options.quiet) setError(formatAppErrorMessage(caught, "Unexpected error"));
       if (options.rethrow) {
         throw caught;
       }
@@ -2758,7 +2759,7 @@ export const App = () => {
       }
 
       await startRunsForModels(modelIds, payload.prompt, payload.attachments, undefined, payload.batch, payload.skillIds);
-    }, { rethrow: true });
+    }, { rethrow: true, quiet: true });
   };
 
   const submitRunFromPrompt = async (prompt: string, modelId: string, projectTaskId?: string) => {
@@ -3624,7 +3625,7 @@ export const App = () => {
     anthropicEffort?: string;
     executionOptions?: ProviderExecutionOptions;
     forgeIssue?: ForgeIssueReference;
-  }) => {
+  }, options: { quiet?: boolean } = {}) => {
     await handleAction(async () => {
       if (!buildwarden) {
         throw new Error("The Electron desktop bridge is unavailable.");
@@ -3649,7 +3650,7 @@ export const App = () => {
       setBookmarksSelected(false);
       setSelectedChat(chat);
       seedChatDetail({ chat, steps: [] });
-    }, { rethrow: true });
+    }, { rethrow: true, ...options });
   };
 
   const handleChatSelect = useCallback((chat: Pick<ChatRecord, "id">) => {
@@ -3668,7 +3669,7 @@ export const App = () => {
         throw new Error("The Electron desktop bridge is unavailable.");
       }
       await buildwarden.followUpChat(chatId, prompt, options);
-    }, { rethrow: true });
+    }, { rethrow: true, quiet: true });
     // A refresh failure does not mean the message failed to send.
     await handleAction(async () => {
       await Promise.all([loadSnapshot(), refreshChatDetail(chatId)]);
@@ -5091,7 +5092,7 @@ export const App = () => {
               defaultModelId={configuredChatModelOptions.some((option) => option.id === runModelId) ? runModelId : (configuredChatModelOptions[0]?.id ?? "")}
               submitShortcut={keyboardShortcuts.submitComposer}
               onSelectChat={(chat) => void handleChatSelect(chat)}
-              onCreateChat={(input) => createChat(input)}
+              onCreateChat={(input) => createChat(input, { quiet: true })}
               reasoningEffort={chatReasoningEffort}
               anthropicEffort={chatAnthropicEffort}
               onReasoningEffortChange={setChatReasoningEffort}

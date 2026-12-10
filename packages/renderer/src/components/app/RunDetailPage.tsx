@@ -2090,8 +2090,8 @@ export const RunDetailPage = ({
             commandContext="follow-up"
             skillSession={{ kind: "run", id: runDetail.run.id }}
             projectId={runDetail.run.projectId}
+            notice={<ComposerDraftStatus draft={draft} />}
             attachments={
-              <><ComposerDraftStatus draft={draft} />
               <div className="flex min-w-0 flex-wrap items-center gap-1.5">
                 <ChatAttachmentPicker
                   onRevealResponse={revealResponse}
@@ -2110,7 +2110,6 @@ export const RunDetailPage = ({
                   />
                 ))}
               </div>
-              </>
             }
             prompt={followUpPrompt}
             promptInputRef={followUpInputRef}

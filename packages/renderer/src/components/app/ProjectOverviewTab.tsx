@@ -3,7 +3,9 @@ import { FolderOpen } from "lucide-react";
 import { useCallback, useMemo, useState } from "react";
 import type { RunComposerSubmission } from "../../lib/run-batch";
 import { useComposerDraft } from "../../lib/use-composer-draft";
+import { formatAppErrorMessage } from "../../lib/app-error-message";
 import { ComposerDraftStatus } from "./ComposerDraftStatus";
+import { ComposerErrorNotice } from "./ComposerErrorNotice";
 import { readFilesAsChatPayloads } from "../../lib/read-chat-attachments";
 import { useBuildWardenClient } from "../../lib/buildwarden-client";
 import { parseSearchTerms, runMatchesSearch } from "../../lib/run-search";
@@ -191,7 +193,7 @@ export const ProjectOverviewTab = ({
       await onSubmitRun({ prompt: runPrompt, skillIds: skillIds ?? undefined, attachments, batch: draft.prepareRunBatch(signature) });
       draft.clearSubmitted(draft);
     } catch (e) {
-      setSubmissionError(e instanceof Error ? e.message : "Could not start run. Your draft has been kept.");
+      setSubmissionError(formatAppErrorMessage(e, "Could not start the run. Your draft has been kept."));
     } finally {
       releaseSubmission();
     }
@@ -236,8 +238,8 @@ export const ProjectOverviewTab = ({
             skillSelection={skillIds}
             onSkillSelectionChange={draft.setSkillIds}
             projectId={projectId}
-            attachments={<><ComposerDraftStatus draft={draft} />{submissionError ? <p role="alert" className="px-3 text-xs text-[var(--ec-muted)]">{submissionError}</p> : null}
-              <ChatAttachmentPicker variant="footer" files={runAttachmentFiles} onChange={setRunAttachmentFiles} disabled={busy || submitting || draft.loading || draft.readOnly} /></>}
+            notice={<><ComposerDraftStatus draft={draft} /><ComposerErrorNotice message={submissionError} onDismiss={() => setSubmissionError(null)} /></>}
+            attachments={<ChatAttachmentPicker variant="footer" files={runAttachmentFiles} onChange={setRunAttachmentFiles} disabled={busy || submitting || draft.loading || draft.readOnly} />}
             prompt={runPrompt}
             onPromptChange={onRunPromptChange}
             selectedMode={runMode}

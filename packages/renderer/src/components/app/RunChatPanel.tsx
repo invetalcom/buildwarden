@@ -310,14 +310,15 @@ export const RunChatPanel = ({ runId, projectId, defaultModelId, modelOptions, k
           projectId={projectId}
           skillSession={detail ? { kind: "chat", id: detail.chat.id } : undefined}
           variant="chat"
+          notice={<ComposerDraftStatus draft={draft} />}
           attachments={
-            <><ComposerDraftStatus draft={draft} /><ChatAttachmentPicker
+            <ChatAttachmentPicker
               onRevealResponse={(stepId) => revealRenderedResponse(transcriptRef.current, stepId)}
               variant="footer"
               files={files}
               onChange={setFiles}
               disabled={sending || (isChatActive && !followUpQueue.queues) || draft.loading || draft.readOnly}
-            /></>
+            />
           }
           prompt={prompt}
           onPromptChange={setPrompt}

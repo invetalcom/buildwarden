@@ -948,6 +948,8 @@ interface RunComposerProps {
   projectId?: string;
   /** Renders in the footer row to the left of Cancel / Send (e.g. file attachments). */
   attachments?: ReactNode;
+  /** A line of its own above the footer row, for the state of the draft or a failed submission. */
+  notice?: ReactNode;
   prompt: string;
   onPromptChange: (value: string) => void;
   selectedMode: RunMode;
@@ -1020,6 +1022,7 @@ export const RunComposer = ({
   commandContext = "run",
   projectId,
   attachments,
+  notice,
   prompt,
   onPromptChange,
   selectedMode,
@@ -1454,6 +1457,7 @@ export const RunComposer = ({
               Slash command is not available for the selected model provider.
             </div>
           ) : null}
+          {notice}
           <div className={`${isLaunch ? "app-run-launch-toolbar flex-wrap" : "app-composer-toolbar"} flex flex-col gap-1 px-1.5 pb-1.5 pt-0.5 sm:flex-row sm:items-center sm:justify-between`}>
             <div className="flex min-w-0 flex-wrap items-center gap-0.5">
               <ComposerPastedTextRestoreProvider onRestore={restorePastedText}>
