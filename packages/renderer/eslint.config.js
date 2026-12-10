@@ -22,6 +22,8 @@ export default tseslint.config(
       "react-refresh": reactRefresh,
     },
     rules: {
+      // Electron shows these as raw system dialogs; use lib/app-dialogs instead.
+      "no-alert": "error",
       // Preserve the existing Hooks checks; React Compiler adoption is separate.
       "react-hooks/rules-of-hooks": "error",
       "react-hooks/exhaustive-deps": "warn",

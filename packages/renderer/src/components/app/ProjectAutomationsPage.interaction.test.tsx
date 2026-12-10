@@ -1,5 +1,6 @@
 /** @vitest-environment happy-dom */
 
+import { registerAppDialogHost } from "../../lib/app-dialogs";
 import type {
   DesktopApi,
   ProjectAutomationListItem,
@@ -305,7 +306,7 @@ describe("project automations create flow", () => {
       return { automation: { ...automation, attachmentCount: attachments.length }, runs: [], workflowRuns: [] };
     };
     const api = { deleteProjectAutomation } as unknown as DesktopApi;
-    Object.defineProperty(window, "confirm", { configurable: true, value: vi.fn(() => true) });
+    const unregister = registerAppDialogHost({ confirm: async () => true, showError: () => {} });
 
     container = document.createElement("div");
     document.body.append(container);
@@ -340,6 +341,7 @@ describe("project automations create flow", () => {
     await act(async () => secondButton?.click());
     await act(async () => resolveDelete());
 
+    unregister();
     expect(deleteProjectAutomation).toHaveBeenCalledWith(existingAutomation.id);
     expect(container.querySelector("h3")?.textContent).toContain("Second automation");
   });

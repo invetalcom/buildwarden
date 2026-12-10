@@ -1,3 +1,4 @@
+import { notifyError } from "../../lib/app-dialogs";
 import type { ProjectInsightKind, ProjectSnapshot, ProviderType, UnifiedProviderFamily } from "@buildwarden/shared";
 import { Sparkles } from "lucide-react";
 import { Spinner } from "../ui/motion";
@@ -36,7 +37,7 @@ export const ProjectCuriosityModeTab = ({ project, modelOptions, defaultModelId,
 
   const handleRefresh = async () => {
     if (!modelId) {
-      window.alert("Add a model in Settings first.");
+      notifyError("Add a model in Settings first.");
       return;
     }
     setBusy(true);

@@ -1,3 +1,4 @@
+import { notifyError } from "../../lib/app-dialogs";
 import { WorkspaceSetupProfiles } from "./WorkspaceSetupProfiles";
 import {
   MAX_PROJECT_FORGE_PR_MONITOR_INTERVAL_MINUTES,
@@ -457,7 +458,7 @@ export const ProjectSettingsPage = ({
                 onClick={async () => {
                   const result = await buildwarden.openPathInFileManager(project.project.repoPath);
                   if (!result.ok && result.error) {
-                    window.alert(`Could not open folder: ${result.error}`);
+                    notifyError(`Could not open folder: ${result.error}`);
                   }
                 }}
                 title={project.project.repoPath}

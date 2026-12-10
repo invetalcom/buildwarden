@@ -1,3 +1,4 @@
+import { notifyError } from "../../lib/app-dialogs";
 import { revealRenderedResponse } from "../../lib/response-citation";
 import { useLatestRef } from "../../lib/use-latest-ref";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -249,7 +250,7 @@ export const RunChatPanel = ({ runId, projectId, defaultModelId, modelOptions, k
       draft.clearSubmitted(draft);
       await loadRunChat();
     } catch (e) {
-      window.alert(e instanceof Error ? e.message : "Could not send the message.");
+      notifyError(e instanceof Error ? e.message : "Could not send the message.");
     } finally {
       releaseSubmission();
     }
@@ -262,7 +263,7 @@ export const RunChatPanel = ({ runId, projectId, defaultModelId, modelOptions, k
       .cancelChat(chatId)
       .then(() => loadRunChat())
       .catch((e) => {
-        window.alert(e instanceof Error ? e.message : "Could not cancel the chat.");
+        notifyError(e instanceof Error ? e.message : "Could not cancel the chat.");
       });
   };
 

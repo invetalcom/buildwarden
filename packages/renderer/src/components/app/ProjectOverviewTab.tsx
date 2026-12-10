@@ -1,3 +1,4 @@
+import { notifyError } from "../../lib/app-dialogs";
 import { appendChatAttachmentFiles, type RunOrganizationSnapshot, type ModelExecutionProfile, type ProjectKind, type ProviderType, type RunMode, type RunModelConfiguration, type RunListItem, type RunWorkspaceType, type SupportedIdeKind, type UnifiedProviderFamily } from "@buildwarden/shared";
 import { FolderOpen } from "lucide-react";
 import { useCallback, useMemo, useState } from "react";
@@ -167,7 +168,7 @@ export const ProjectOverviewTab = ({
   const openProjectInFileManager = async () => {
     const result = await buildwarden.openPathInFileManager(repoPath);
     if (!result.ok && result.error) {
-      window.alert(`Could not open folder: ${result.error}`);
+      notifyError(`Could not open folder: ${result.error}`);
     }
   };
 
@@ -175,7 +176,7 @@ export const ProjectOverviewTab = ({
     try {
       await buildwarden.openFolderInIde(repoPath, ideKind);
     } catch (e) {
-      window.alert(e instanceof Error ? e.message : "Could not open the project in the IDE.");
+      notifyError(e instanceof Error ? e.message : "Could not open the project in the IDE.");
     }
   };
 

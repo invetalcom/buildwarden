@@ -1,3 +1,4 @@
+import { confirmAction } from "../../lib/app-dialogs";
 import type {
   ProjectLoopAvailability,
   ProjectLoopDetail,
@@ -619,8 +620,14 @@ const LoopDetailHeader = ({ loop, busy, actionPending, error, mergedCount, itera
 }) => {
   const buildwarden = useBuildWardenClient();
   const isActive = ACTIVE_LOOP_STATUSES.has(loop.status);
-  const deleteLoop = () => {
-    if (!window.confirm("Delete this loop, its runs, and its screenshots? Created PRs/MRs stay on the Git host.")) return;
+  const deleteLoop = async () => {
+    const confirmed = await confirmAction({
+      title: "Delete this loop?",
+      message: "Its runs and screenshots are deleted too. Created PRs/MRs stay on the Git host.",
+      confirmLabel: "Delete loop",
+      confirmVariant: "danger",
+    });
+    if (!confirmed) return;
     void runAction(async () => {
       await buildwarden.deleteProjectLoop(loop.id);
       onBack();
@@ -638,7 +645,7 @@ const LoopDetailHeader = ({ loop, busy, actionPending, error, mergedCount, itera
         <div className="flex shrink-0 items-center gap-1.5">
           {isActive && <Button type="button" size="sm" variant="secondary" disabled={busy || actionPending} onClick={() => void runAction(() => buildwarden.cancelProjectLoop(loop.id))}><Square className="mr-1.5 h-3.5 w-3.5" />Cancel loop</Button>}
           {!isActive && loop.status !== "completed" && <Button type="button" size="sm" disabled={busy || actionPending} onClick={() => void runAction(() => buildwarden.resumeProjectLoop(loop.id))}><Play className="mr-1.5 h-3.5 w-3.5" />Resume</Button>}
-          <Button type="button" size="sm" variant="ghost" className="text-[var(--ec-muted)] hover:text-[var(--ec-danger-strong)]" disabled={busy || actionPending} onClick={deleteLoop}><Trash2 className="h-3.5 w-3.5" /></Button>
+          <Button type="button" size="sm" variant="ghost" className="text-[var(--ec-muted)] hover:text-[var(--ec-danger-strong)]" disabled={busy || actionPending} onClick={() => void deleteLoop()}><Trash2 className="h-3.5 w-3.5" /></Button>
         </div>
       </div>
       <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-[var(--ec-muted)]">

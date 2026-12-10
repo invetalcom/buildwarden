@@ -114,6 +114,7 @@ import {
 import { Spinner } from "./components/ui/motion";
 import { RunLoadPlaceholder } from "./components/app/RunLoadPlaceholder";
 import { formatAppErrorMessage } from "./lib/app-error-message";
+import { registerAppDialogHost } from "./lib/app-dialogs";
 /** Composer follow-up input before slash commands are resolved. */
 type RunFollowUpRequestOptions = RunFollowUpOptions & { mode: RunListItem["mode"]; modelId: string };
 
@@ -2282,6 +2283,8 @@ export const App = () => {
       setConfirmDialog(input);
     });
   }, []);
+
+  useEffect(() => registerAppDialogHost({ confirm: requestConfirmation, showError: setError }), [requestConfirmation]);
 
   const resolveConfirmation = useCallback((confirmed: boolean) => {
     const resolve = confirmDialogResolverRef.current;

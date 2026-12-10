@@ -1,4 +1,5 @@
 /** @vitest-environment happy-dom */
+import { registerAppDialogHost } from "../../lib/app-dialogs";
 import { act, type ComponentProps } from "react";
 import { createRoot } from "react-dom/client";
 import { renderWithBuildWardenClient as renderToStaticMarkup } from "../../lib/buildwarden-client-test-utils";
@@ -395,7 +396,7 @@ describe("RunDetailPage draft preservation", () => {
       if (input.action === "clear-annotations") await pendingCleanup;
     });
     const alert = vi.fn();
-    vi.stubGlobal("alert", alert);
+    const unregister = registerAppDialogHost({ confirm: async () => false, showError: alert });
     const page = await mountDraftPage({ showBrowser: true, onFollowUpRun: () => pendingSend }, { runBrowserAction });
     try {
       await clickText(page.container, "Select element");
@@ -412,7 +413,7 @@ describe("RunDetailPage draft preservation", () => {
       await clickText(page.container, "Select element");
       expect(page.container.querySelector('[aria-label="Remove browser element Save"]')).not.toBeNull();
       expect(alert).toHaveBeenCalledTimes(2);
-    } finally { finishSend(); finishCleanup(); vi.unstubAllGlobals(); await page.cleanup(); }
+    } finally { finishSend(); finishCleanup(); unregister(); await page.cleanup(); }
   });
   it.each([true, false])("shows an in-flight follow-up after remount and releases on success=%s", async (success) => {
     let resolve!: () => void;

@@ -1,3 +1,4 @@
+import { confirmAction } from "../../lib/app-dialogs";
 import {
   AUTOMATION_TRIGGER_LABELS,
   DEFAULT_AUTOMATION_TRIGGER,
@@ -341,7 +342,14 @@ export const ProjectAutomationsPage = ({
   };
 
   const remove = async () => {
-    if (!canManage || !selectedItem || !window.confirm(`Delete “${selectedItem.automation.name}” and all of its run history?`)) return;
+    if (!canManage || !selectedItem) return;
+    const confirmed = await confirmAction({
+      title: `Delete “${selectedItem.automation.name}”?`,
+      message: "The automation and all of its run history are deleted.",
+      confirmLabel: "Delete automation",
+      confirmVariant: "danger",
+    });
+    if (!confirmed) return;
     const automationId = selectedItem.automation.id;
     setBusy(true);
     setError(null);

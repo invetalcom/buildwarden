@@ -1,5 +1,6 @@
 /** @vitest-environment happy-dom */
 
+import { registerAppDialogHost } from "../../lib/app-dialogs";
 import type {
   DesktopApi,
   ProjectForgeRequestDetailsResult,
@@ -130,12 +131,16 @@ beforeAll(() => {
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 });
 
+let unregisterDialogs: (() => void) | undefined;
+
 afterEach(async () => {
   for (const mounted of mountedRoots.splice(0)) {
     await act(async () => mounted.root.unmount());
     mounted.container.remove();
   }
   vi.restoreAllMocks();
+  unregisterDialogs?.();
+  unregisterDialogs = undefined;
   vi.unstubAllGlobals();
 });
 
@@ -163,7 +168,7 @@ describe("ProjectPrMrTab request actions", () => {
   });
 
   it("forwards the selected merge method and expected HEAD, then applies the merged state", async () => {
-    vi.stubGlobal("confirm", vi.fn(() => true));
+    unregisterDialogs = registerAppDialogHost({ confirm: async () => true, showError: () => {} });
     const merged = readyStatus({
       state: "merged",
       readiness: "merged",
