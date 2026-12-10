@@ -739,6 +739,7 @@ export const createRemoteBuildWardenClient = (options: RemoteBuildWardenClientOp
       : Promise.resolve(null),
     pickProjectDirectory: async () => null,
     pickIdeExecutable: async () => null,
+    getDetectedIdePaths: async () => ({}),
     reportRendererLog: async (payload) => {
       const method = payload.level === "error" ? console.error : console.warn;
       method(`[BuildWarden remote] ${payload.source}: ${payload.message}`, payload.metadata ?? {});

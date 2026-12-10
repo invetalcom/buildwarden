@@ -6102,9 +6102,11 @@ export interface DesktopApi {
   reportRendererLog(payload: RendererLogPayload): Promise<void>;
   /** Pick an IDE executable (.exe, app bundle, etc.). */
   pickIdeExecutable(): Promise<string | null>;
-  /** Open the run worktree folder in the given IDE (must be configured under {@link APP_SETTING_KEYS.idePaths}). */
+  /** The supported editors that are installed in their usual places on this computer. */
+  getDetectedIdePaths(): Promise<IdePathConfig>;
+  /** Open the run worktree folder in the given IDE (set under {@link APP_SETTING_KEYS.idePaths} or detected). */
   openRunWorktreeInIde(runId: string, ideKind: SupportedIdeKind): Promise<void>;
-  /** Open an arbitrary folder (e.g. a project's repo path) in the given IDE (must be configured under {@link APP_SETTING_KEYS.idePaths}). */
+  /** Open an arbitrary folder (e.g. a project's repo path) in the given IDE (set under {@link APP_SETTING_KEYS.idePaths} or detected). */
   openFolderInIde(folderPath: string, ideKind: SupportedIdeKind): Promise<void>;
   ensureRunBrowser(input: EnsureRunBrowserInput): Promise<RunBrowserState>;
   /** Pass the `thumbnailCapturedAt` of the last answer to receive no image when it is unchanged. */
@@ -7084,6 +7086,7 @@ export const IPC_CHANNELS = {
   openExternalUrl: "buildwarden:open-external-url",
   reportRendererLog: "buildwarden:report-renderer-log",
   pickIdeExecutable: "buildwarden:pick-ide-executable",
+  getDetectedIdePaths: "buildwarden:get-detected-ide-paths",
   openRunWorktreeInIde: "buildwarden:open-run-worktree-in-ide",
   openFolderInIde: "buildwarden:open-folder-in-ide",
   ensureRunBrowser: "buildwarden:ensure-run-browser",

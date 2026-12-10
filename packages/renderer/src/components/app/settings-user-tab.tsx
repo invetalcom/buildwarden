@@ -3,6 +3,7 @@ import { useLatestRef } from "../../lib/use-latest-ref";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import {
   IDE_KIND_LABELS,
+  type IdePathConfig,
   ATTENTION_KIND_LABELS,
   type AttentionKind,
   KEYBOARD_SHORTCUT_IDS,
@@ -138,6 +139,7 @@ const ShortcutRow = ({ label, value, onChange }: { label: string; value: string;
 const EditorPathCard = ({
   kind,
   value,
+  detectedPath,
   saving,
   onValueChange,
   onPickExecutable,
@@ -145,12 +147,18 @@ const EditorPathCard = ({
 }: {
   kind: SupportedIdeKind;
   value: string;
+  /** Where this editor was found on its own; null when it was not. */
+  detectedPath: string | null;
   saving: boolean;
   onValueChange: (value: string) => void;
   onPickExecutable: () => void | Promise<void>;
   canBrowseHostPaths: boolean;
 }) => {
-  const configured = value.trim().length > 0;
+  const custom = value.trim().length > 0;
+  const available = custom || detectedPath !== null;
+  let state = "Not found";
+  if (custom) state = "Your path";
+  else if (detectedPath) state = "Found";
 
   return (
     <div className="rounded-md border border-[var(--ec-border)] bg-[var(--ec-panel-soft)] p-3 transition hover:bg-[var(--ec-hover)]">
@@ -163,22 +171,23 @@ const EditorPathCard = ({
             <p className="truncate text-sm font-semibold text-[var(--ec-text)]">{IDE_KIND_LABELS[kind]}</p>
             <span
               className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-medium ${
-                configured
+                available
                   ? "border-[var(--ec-success-ring)] bg-[var(--ec-success-soft)] text-[var(--ec-success)]"
                   : "border-[var(--ec-border)] bg-[var(--ec-control)] text-[var(--ec-muted)]"
               }`}
             >
-              {configured ? "Configured" : "Not set"}
+              {state}
             </span>
           </div>
-          <p className="mt-0.5 text-[11px] text-[var(--ec-muted)]">Executable or app bundle</p>
+          <p className="mt-0.5 text-[11px] text-[var(--ec-muted)]">{detectedPath && !custom ? "Installed on this computer. Enter a path to use another copy." : "Executable or app bundle"}</p>
         </div>
       </div>
       <Input
         className="mt-3 h-9 font-mono text-xs"
         value={value}
         onChange={(event) => onValueChange(event.target.value)}
-        placeholder={idePathPlaceholder(kind)}
+        placeholder={detectedPath ?? idePathPlaceholder(kind)}
+        aria-label={`Path to ${IDE_KIND_LABELS[kind]}`}
         spellCheck={false}
       />
       {canBrowseHostPaths ? <Button type="button" variant="secondary" size="sm" className="mt-2 h-8 w-full" disabled={saving} onClick={() => void onPickExecutable()}>
@@ -209,6 +218,7 @@ export type UserSettingsTabProps = {
   appLogDirPath: string;
   appLogDirectorySize: AppLogDirectorySizeInfo;
   ideDraft: Partial<Record<SupportedIdeKind, string>>;
+  detectedIdePaths: IdePathConfig;
   idePathsDirty: boolean;
   idePathsSaving: boolean;
   keyboardShortcuts: Record<KeyboardShortcutId, string>;
@@ -258,6 +268,7 @@ export const UserSettingsTab = ({
   appLogDirPath,
   appLogDirectorySize,
   ideDraft,
+  detectedIdePaths,
   idePathsDirty,
   idePathsSaving,
   keyboardShortcuts,
@@ -468,13 +479,12 @@ export const UserSettingsTab = ({
 
     {nativeActions ? <SettingsSection title="External editors">
       <SettingsRow
-        title="IDE executable paths"
+        title="Editors"
         description={
           <>
-            Point each IDE at its executable. On Windows use{" "}
-            <code className="rounded bg-[var(--ec-control)] px-1 py-0.5 font-mono text-[var(--ec-text)]">.exe</code>; on macOS choose the{" "}
-            <code className="rounded bg-[var(--ec-control)] px-1 py-0.5 font-mono text-[var(--ec-text)]">.app</code> bundle. Only configured editors
-            appear when opening a run workspace from the run page.
+            Installed editors are found on their own and offered where you open a project or run. Set a path for one that was not found: the{" "}
+            <code className="rounded bg-[var(--ec-control)] px-1 py-0.5 font-mono text-[var(--ec-text)]">.exe</code> on Windows, the{" "}
+            <code className="rounded bg-[var(--ec-control)] px-1 py-0.5 font-mono text-[var(--ec-text)]">.app</code> bundle on macOS.
           </>
         }
         align="start"
@@ -488,6 +498,7 @@ export const UserSettingsTab = ({
                   key={kind}
                   kind={kind}
                   value={value}
+                  detectedPath={detectedIdePaths[kind] ?? null}
                   saving={idePathsSaving}
                   onValueChange={(nextValue) => {
                     const next = { ...ideDraft };

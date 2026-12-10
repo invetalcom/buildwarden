@@ -400,6 +400,7 @@ const api: DesktopApi = {
   openExternalUrl: (url: string) => invoke(IPC_CHANNELS.openExternalUrl, url),
   reportRendererLog: (payload) => invoke(IPC_CHANNELS.reportRendererLog, payload),
   pickIdeExecutable: () => invoke(IPC_CHANNELS.pickIdeExecutable),
+  getDetectedIdePaths: () => invoke(IPC_CHANNELS.getDetectedIdePaths),
   openRunWorktreeInIde: (runId: string, ideKind: SupportedIdeKind) =>
     invoke(IPC_CHANNELS.openRunWorktreeInIde, runId, ideKind),
   openFolderInIde: (folderPath: string, ideKind: SupportedIdeKind) =>

@@ -14,7 +14,7 @@ const HOST_METHODS = new Set<Method>([
   "getSubscriptionLimits", "getSubscriptionLimitsAvailability", "useSubscriptionReset", "getTerminalSettings",
   "importSkill", "removeImportedSkill",
   "getNetworkProxySettings", "saveNetworkProxySettings", "getUsageCostReport", "countContextTokens", "getProviderCliUpdates", "checkProviderCliUpdates", "runProviderCliUpdate",
-  "getAppPaths", "getDetectedCodexInstallation", "getDetectedClaudeInstallation", "getDetectedCursorInstallation", "listIntegratedSkills", "getIntegratedSkillContent",
+  "getAppPaths", "getDetectedCodexInstallation", "getDetectedClaudeInstallation", "getDetectedCursorInstallation", "getDetectedIdePaths", "listIntegratedSkills", "getIntegratedSkillContent",
   "listHostDirectories", "checkProjectFolderGitStatus", "addProject", "addProviderAccount", "addModel", "listAvailableProviderModels", "listComposerCommands", "listAcpRegistryAgents",
   "createChat", "createRunSection", "setAppSetting", "pickProjectDirectory", "pickIdeExecutable", "openExternalUrl", "reportRendererLog",
   "getRemoteAccessStatus", "createRemoteAccessPairing", "listRemoteAccessSessions", "revokeRemoteAccessSession", "getDataRetentionCleanupImpact",

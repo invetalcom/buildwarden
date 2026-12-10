@@ -2303,6 +2303,7 @@ const bootstrap = async (): Promise<void> => {
     logError(payload.message, metadata);
   });
   ipcMain.handle(IPC_CHANNELS.pickIdeExecutable, () => controller.pickIdeExecutable());
+  ipcMain.handle(IPC_CHANNELS.getDetectedIdePaths, () => controller.getDetectedIdePaths());
   ipcMain.handle(IPC_CHANNELS.openRunWorktreeInIde, (_, runId: string, ideKind: unknown) =>
     controller.openRunWorktreeInIde(runId, parseSupportedIdeKind(ideKind)),
   );

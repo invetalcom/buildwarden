@@ -1,3 +1,4 @@
+import { useDetectedIdePaths } from "./lib/use-detected-ide-paths";
 import { useLatestRef } from "./lib/use-latest-ref";
 import { setVisibleInterval } from "./lib/visible-interval";
 import { createResponseOrderGate } from "./lib/response-order-gate";
@@ -1981,10 +1982,11 @@ export const App = () => {
   );
   const configuredChatModelOptions = configuredModelOptions.filter((model) => belongsToActiveInstance(model.id));
 
+  const detectedIdePaths = useDetectedIdePaths(settingsOpen);
   const configuredIdeKinds = useMemo(() => {
-    const cfg = parseIdePathConfig(snapshot.settings[APP_SETTING_KEYS.idePaths]);
-    return SUPPORTED_IDE_KINDS.filter((k) => (cfg[k]?.trim() ?? "").length > 0);
-  }, [snapshot.settings]);
+    const paths = { ...detectedIdePaths, ...parseIdePathConfig(snapshot.settings[APP_SETTING_KEYS.idePaths]) };
+    return SUPPORTED_IDE_KINDS.filter((kind) => Boolean(paths[kind]));
+  }, [detectedIdePaths, snapshot.settings]);
 
   const getShellApprovalTarget = useCallback(
     (request: ShellApprovalRequestState) =>
@@ -4945,6 +4947,7 @@ export const App = () => {
                   await loadSnapshot();
                 })
               }
+              detectedIdePaths={detectedIdePaths}
               onPickIdeExecutable={async () => (buildwarden ? buildwarden.pickIdeExecutable() : null)}
               integratedSkills={integratedSkillsCatalog}
               globallyDisabledIntegratedSkillIds={globallyDisabledIntegratedSkillIds}
