@@ -396,6 +396,23 @@ describe("run-scoped chats", () => {
     expect(db.getStandaloneChatTokenUsage()).toEqual({ inputTokens: 75, outputTokens: 25 });
   });
 
+  it("forgets the daily totals of past days when the data is reset", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(new Date(2026, 11, 9, 12));
+      const db = await makeDb();
+      const { run } = addRunFixture(db);
+      db.recordRunTokenUsage(run.id, 100, 20);
+      vi.setSystemTime(new Date(2026, 11, 10, 12));
+      expect(db.getSnapshot().tokenUsage?.days).toEqual([{ day: "2026-12-09", tokens: 120 }]);
+
+      await db.resetAndReinit();
+      expect(db.getSnapshot().tokenUsage?.days).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("stores provider, model, and token-category attribution for cost estimates", async () => {
     const db = await makeDb();
     const { project, provider, model, run } = addRunFixture(db);

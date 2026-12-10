@@ -752,6 +752,8 @@ export class BuildWardenDatabase {
 
     const databaseExisted = existsSync(this.filePath);
     mkdirSync(dirname(this.filePath), { recursive: true });
+    // A reset opens an empty file on the same object.
+    this.pastDailyTokenUsage = null;
     this.db = new DatabaseSync(this.filePath);
     try {
       // Match JavaScript's Unicode case folding while filtering history in SQL.
