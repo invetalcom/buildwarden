@@ -26,5 +26,7 @@ export const defaultRunCommitMessage = (run: SessionTitleFields & { prompt: stri
   if (subject.length <= COMMIT_SUBJECT_MAX_LENGTH) return subject;
   const cut = subject.slice(0, COMMIT_SUBJECT_MAX_LENGTH - 2);
   const lastSpace = cut.lastIndexOf(" ");
-  return `${(lastSpace > 0 ? cut.slice(0, lastSpace) : subject.slice(0, COMMIT_SUBJECT_MAX_LENGTH - 3)).trim()}...`;
+  // Without a space to cut at, the cut can fall inside an emoji; half of one is not valid text.
+  const start = lastSpace > 0 ? cut.slice(0, lastSpace) : subject.slice(0, COMMIT_SUBJECT_MAX_LENGTH - 3).replace(/[\uD800-\uDBFF]$/u, "");
+  return `${start.trim()}...`;
 };

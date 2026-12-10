@@ -43,6 +43,8 @@ describe("saved run and chat titles", () => {
     const long = defaultRunCommitMessage({ prompt: "Please rework the checkout page so that every basket total respects quantities and discounts" });
     expect(long).toBe("Please rework the checkout page so that every basket total respects...");
     expect(defaultRunCommitMessage({ prompt: "x".repeat(100) })).toHaveLength(72);
+    // The cut at 69 characters would keep half of this emoji.
+    expect(defaultRunCommitMessage({ prompt: `${"x".repeat(68)}\u{1F600}${"y".repeat(10)}` })).toBe(`${"x".repeat(68)}...`);
   });
 
   it("falls back to the session model for disabled or missing title overrides", async () => {
