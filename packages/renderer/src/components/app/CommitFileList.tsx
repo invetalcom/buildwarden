@@ -8,7 +8,7 @@ const loadError = (caught: unknown) => caught instanceof Error ? caught.message 
 
 const FileStats = ({ file }: { file: RunWorktreeDiffFileStat }) =>
   file.additions === null || file.deletions === null
-    ? <span className="shrink-0 text-[10px] text-[var(--ec-muted)]">binary</span>
+    ? <span className="shrink-0 text-[10px] text-[var(--ec-muted)]" title="A binary file, or one too large to count">no line count</span>
     : <span className="shrink-0 font-mono text-[10px] tabular-nums">
         <span className="text-[var(--ec-success)]">+{file.additions}</span> <span className="text-[var(--ec-danger)]">-{file.deletions}</span>
       </span>;

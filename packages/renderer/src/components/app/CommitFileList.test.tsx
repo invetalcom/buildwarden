@@ -28,7 +28,7 @@ it("lists the files a commit takes and warns when they may include the user's ow
   const worktree = await render(async () => ({ summary }));
   expect(worktree).toContain("2 files in this commit");
   expect(worktree).toContain("src/total.ts+4 -1");
-  expect(worktree).toContain("logo.pngbinary");
+  expect(worktree).toContain("logo.pngno line count");
   expect(worktree).not.toContain("your own uncommitted changes");
   expect(await render(async () => ({ summary }), "local")).toContain("your own uncommitted changes");
 });
