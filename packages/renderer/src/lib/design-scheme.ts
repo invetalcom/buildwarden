@@ -282,6 +282,8 @@ export const designSchemeCssVariables = (scheme: DesignScheme): Record<string, s
     "--bw-terminal-font-size": String(custom?.fonts?.terminalSize ?? DESIGN_DEFAULTS.terminalSize),
     "--bw-scale": String(custom?.layout?.scale ?? DESIGN_DEFAULTS.scale),
     "--bw-composer-width": `${String(custom?.layout?.composerWidth ?? DESIGN_DEFAULTS.composerWidth)}%`,
+    // A width the theme chose itself is not capped on wide screens.
+    "--bw-composer-cap": custom?.layout?.composerWidth === undefined ? "initial" : "100%",
     "--bw-composer-height": custom?.layout?.composerHeight === undefined ? "initial" : `${String(custom.layout.composerHeight)}px`,
     // The buttons sit in the log area, whose bottom edge is 12px above the prompt box.
     "--bw-run-dock-bottom": custom?.layout?.runDockGap === undefined ? "initial" : `${String(custom.layout.runDockGap - RUN_DOCK_BOX_SPACING)}px`,

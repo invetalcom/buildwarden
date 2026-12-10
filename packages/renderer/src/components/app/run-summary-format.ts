@@ -1,5 +1,8 @@
 import type { RunListItem } from "@buildwarden/shared";
 
+/** When a run last changed: its end once it has one. Every list shows this time, so they agree. */
+export const runActivityTime = (run: { finishedAt: string | null; updatedAt: string }): string => run.finishedAt ?? run.updatedAt;
+
 export const formatRunRelativeTime = (dateString: string | null) => {
   if (!dateString) return "just now";
   const diffMinutes = Math.max(0, Math.floor((Date.now() - new Date(dateString).getTime()) / 60000));

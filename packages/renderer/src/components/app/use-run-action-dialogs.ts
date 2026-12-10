@@ -1,10 +1,11 @@
 import { useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
-import type {
-  AppSnapshot,
-  ContinueRunInput,
-  DesktopApi,
-  RunPublishOptions,
-  RunListItem,
+import {
+  defaultRunCommitMessage,
+  type AppSnapshot,
+  type ContinueRunInput,
+  type DesktopApi,
+  type RunPublishOptions,
+  type RunListItem,
 } from "@buildwarden/shared";
 import { harnessTypeForProvider, isRunContinuable } from "./app-model";
 
@@ -38,10 +39,8 @@ const useCommitDialog = (deps: RunActionDialogDeps) => {
   const [commitSuggestBusy, setCommitSuggestBusy] = useState(false);
 
   const openCommitDialog = (run: RunListItem) => {
-    const normalizedPrompt = run.prompt.replace(/\s+/g, " ").trim();
-    const suggestedMessage = `buildwarden: ${normalizedPrompt.slice(0, 60) || "apply run changes"}${normalizedPrompt.length > 60 ? "..." : ""}`;
     setCommitDialogRun(run);
-    setCommitMessage(suggestedMessage);
+    setCommitMessage(defaultRunCommitMessage(run));
   };
 
   const closeCommitDialog = () => {

@@ -81,6 +81,13 @@ export type RunWorkspaceVcs = "git" | "folder";
 export type RunListVisibility = "default" | "for-later";
 export type RunKind = "standard" | "lab-implementation" | "loop-iteration" | "orchestration-task" | "automation" | "council-review";
 
+/**
+ * Whether the run waits for the user's answer. Only a live agent can take one: a question stays open in
+ * the history of a run that was stopped, or whose app closed, while it asked.
+ */
+export const isRunWaitingForInput = (run: { status: RunStatus; pendingUserInputRequest?: boolean | number }): boolean =>
+  Boolean(run.pendingUserInputRequest) && (run.status === "queued" || run.status === "preparing" || run.status === "running");
+
 /** Durable, lightweight history-derived fields used by run lists. */
 export interface RunListSummaryState {
   lastUserInputAt: string;

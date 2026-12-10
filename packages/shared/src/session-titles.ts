@@ -17,3 +17,14 @@ export const sessionTitle = (session: SessionTitleFields & { prompt: string }, f
   const seed = normalizeSessionTitle(prompt);
   return seed.length <= SESSION_TITLE_MAX_LENGTH ? seed : `${seed.slice(0, SESSION_TITLE_MAX_LENGTH - 1)}…`;
 };
+
+const COMMIT_SUBJECT_MAX_LENGTH = 72;
+
+/** Commit subject for a run until the user writes one: its title, cut at a word to fit a subject line. */
+export const defaultRunCommitMessage = (run: SessionTitleFields & { prompt: string }): string => {
+  const subject = normalizeSessionTitle(sessionTitle(run, "Apply run changes"));
+  if (subject.length <= COMMIT_SUBJECT_MAX_LENGTH) return subject;
+  const cut = subject.slice(0, COMMIT_SUBJECT_MAX_LENGTH - 2);
+  const lastSpace = cut.lastIndexOf(" ");
+  return `${(lastSpace > 0 ? cut.slice(0, lastSpace) : subject.slice(0, COMMIT_SUBJECT_MAX_LENGTH - 3)).trim()}...`;
+};

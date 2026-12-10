@@ -3225,6 +3225,21 @@ export class BuildWardenDatabase {
     }
   }
 
+  /** Closes the questions an earlier turn of the run left open; nothing can answer them any more. */
+  closeRunUserInputRequests(runId: string): void {
+    const open = this.all<{ id: string; metadataJson: string }>(
+      `select id, metadata_json as metadataJson from run_steps
+       where run_id = ? and event_type = 'user-input-requested'
+         and json_valid(metadata_json) and json_extract(metadata_json, '$.requestStatus') = 'opened'`,
+      [runId],
+    );
+    for (const step of open) {
+      this.updateRunStep(step.id, {
+        metadataJson: JSON.stringify({ ...this.parseJsonObject(step.metadataJson), requestStatus: "cancelled" }),
+      });
+    }
+  }
+
   addProject(input: ProjectInput & { baseBranch: string; resolvedName: string; kind?: ProjectRecord["kind"] }): ProjectRecord {
     const id = createId();
     const createdAt = nowIso();

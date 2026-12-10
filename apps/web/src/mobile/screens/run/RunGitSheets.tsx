@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
-import type { RunPublishOptions } from "@buildwarden/shared";
+import type { RunPublishOptions, RunWorkspaceType } from "@buildwarden/shared";
 import { Sparkles } from "lucide-react";
-import { Spinner } from "@buildwarden/renderer";
+import { CommitFileList, Spinner } from "@buildwarden/renderer";
 import { useMobileApp } from "../../data/mobile-app-context";
 import { useAction } from "../../data/use-action";
 import { errorMessage } from "../../lib/format";
@@ -14,7 +14,7 @@ import { Button, CenteredSpinner, InlineError, Input, Textarea } from "../../com
  * in a pinned footer above the safe-area inset.
  */
 
-export const CommitSheet = ({ runId, open, onClose, onDone }: { runId: string; open: boolean; onClose: () => void; onDone: () => Promise<void> }) => {
+export const CommitSheet = ({ runId, workspaceType, open, onClose, onDone }: { runId: string; workspaceType: RunWorkspaceType; open: boolean; onClose: () => void; onDone: () => Promise<void> }) => {
   const { client } = useMobileApp();
   const action = useAction();
   const [message, setMessage] = useState("");
@@ -53,6 +53,7 @@ export const CommitSheet = ({ runId, open, onClose, onDone }: { runId: string; o
           <Sparkles className="size-4" />
           Generate commit message
         </Button>
+        {open ? <CommitFileList runId={runId} workspaceType={workspaceType} client={client} /> : null}
       </div>
     </Sheet>
   );

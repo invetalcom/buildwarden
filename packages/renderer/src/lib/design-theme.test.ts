@@ -216,7 +216,7 @@ describe("more theme options", () => {
       expect(variables["--bw-statusbar-height"]).toBe("28px");
       expect(variables["--bw-terminal-font-size"]).toBe("12");
       // Unset groups hand over to the app's own fallback values.
-      for (const name of ["--bw-radius-controls", "--bw-radius-cards", "--bw-radius-sheet", "--bw-radius-dialogs", "--bw-transcript-width"]) expect(variables[name]).toBe("initial");
+      for (const name of ["--bw-radius-controls", "--bw-radius-cards", "--bw-radius-sheet", "--bw-radius-dialogs", "--bw-transcript-width", "--bw-composer-cap"]) expect(variables[name]).toBe("initial");
       if (preset.mode === "dark") expect(variables["--ec-shadow"]).toBe("rgba(0, 0, 0, 0.5)");
       else expect(variables["--ec-shadow"]).toMatch(/, 0\.18\)$/);
       expect(designCustomizationCss(preset.customization)).toBe("");

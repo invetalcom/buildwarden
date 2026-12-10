@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { BuildWardenDatabase } from "@buildwarden/db";
-import { APP_SETTING_KEYS, sessionTitle } from "@buildwarden/shared";
+import { APP_SETTING_KEYS, defaultRunCommitMessage, sessionTitle } from "@buildwarden/shared";
 import { SessionTitleService, type TitleGenerationInput } from "./session-titles";
 import { validateUtilityText } from "./utility-text-generation";
 
@@ -37,6 +37,14 @@ afterEach(async () => {
 });
 
 describe("saved run and chat titles", () => {
+  it("suggests the run's title as the commit subject, cut at a word", () => {
+    expect(defaultRunCommitMessage({ prompt: "Fix the basket" })).toBe("Fix the basket");
+    expect(defaultRunCommitMessage({ title: "Basket total", prompt: "Fix it" })).toBe("Basket total");
+    const long = defaultRunCommitMessage({ prompt: "Please rework the checkout page so that every basket total respects quantities and discounts" });
+    expect(long).toBe("Please rework the checkout page so that every basket total respects...");
+    expect(defaultRunCommitMessage({ prompt: "x".repeat(100) })).toHaveLength(72);
+  });
+
   it("falls back to the session model for disabled or missing title overrides", async () => {
     const { db, run, model, service, generate } = await fixture();
     const disabled = db.addModel({ providerAccountId: model.providerAccountId, modelId: "disabled", displayName: "Disabled", config: {}, capabilities: {}, enabled: false });

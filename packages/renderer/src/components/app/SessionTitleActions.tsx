@@ -39,7 +39,7 @@ export const SessionTitleActions = ({ kind, session, menu = false, onClose }: {
     finally { setBusy(false); }
   };
   return <>
-    <button type="button" title="Rename or regenerate title" aria-label={`Edit ${kind} title`}
+    <button type="button" role={menu ? "menuitem" : undefined} title="Rename or regenerate title" aria-label={`Edit ${kind} title`}
       className={menu ? "flex w-full items-center gap-2 rounded px-3 py-2 text-left text-xs hover:bg-[var(--ec-hover)]" : "app-detail-header-action shrink-0"}
       onClick={(event) => { event.stopPropagation(); setDraft(sessionTitle(session).slice(0, SESSION_TITLE_MAX_LENGTH)); setError(null); setOpen(true); }}>
       <Pencil className="size-3.5" aria-hidden />{menu ? "Rename or regenerate title" : null}

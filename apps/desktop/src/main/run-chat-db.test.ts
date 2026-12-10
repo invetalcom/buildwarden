@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { BuildWardenDatabase } from "@buildwarden/db";
+import { isRunWaitingForInput } from "@buildwarden/shared";
 
 const tempDirs: string[] = [];
 const dbs: BuildWardenDatabase[] = [];
@@ -174,6 +175,24 @@ describe("run-scoped chats", () => {
     } finally {
       prepare.mockRestore();
     }
+  });
+
+  it("waits for input only while the run is live, and not for questions of an earlier turn", async () => {
+    const db = await makeDb();
+    const { run } = addRunFixture(db);
+    const answered = db.appendRunStep(run.id, "user-input-requested", "Question", "Choose", '{"requestKind":"user-input","requestStatus":"resolved"}');
+    const open = db.appendRunStep(run.id, "user-input-requested", "Question", "Choose", '{"requestKind":"user-input","requestStatus":"opened"}');
+    db.updateRunStatus(run.id, "running");
+    expect(isRunWaitingForInput(db.getRun(run.id))).toBe(true);
+    db.updateRunStatus(run.id, "cancelled");
+    expect(isRunWaitingForInput(db.getRun(run.id))).toBe(false);
+
+    db.closeRunUserInputRequests(run.id);
+    db.updateRunStatus(run.id, "running");
+    expect(isRunWaitingForInput(db.getRun(run.id))).toBe(false);
+    const metadata = new Map(db.getRunSteps(run.id).map((step) => [step.id, JSON.parse(step.metadataJson) as unknown]));
+    expect(metadata.get(open.id)).toEqual({ requestKind: "user-input", requestStatus: "cancelled" });
+    expect(metadata.get(answered.id)).toEqual({ requestKind: "user-input", requestStatus: "resolved" });
   });
 
   it("backfills missing summaries once and invalidates edits across restart", async () => {

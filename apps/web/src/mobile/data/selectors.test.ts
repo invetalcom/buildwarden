@@ -80,8 +80,10 @@ describe("flattenRuns", () => {
 
 describe("needsAttention", () => {
   it("flags pending user input and orchestration escalations", () => {
-    expect(needsAttention(run({ id: "r", pendingUserInputRequest: true }))).toBe(true);
-    expect(needsAttention(run({ id: "r", pendingUserInputRequest: 2 }))).toBe(true);
+    expect(needsAttention(run({ id: "r", status: "running", pendingUserInputRequest: true }))).toBe(true);
+    expect(needsAttention(run({ id: "r", status: "running", pendingUserInputRequest: 1 }))).toBe(true);
+    // A stopped run keeps its question in the history, but nothing can answer it.
+    expect(needsAttention(run({ id: "r", status: "cancelled", pendingUserInputRequest: true }))).toBe(false);
     expect(needsAttention(run({ id: "r", orchestrationStatus: "attention" }))).toBe(true);
     expect(needsAttention(run({ id: "r" }))).toBe(false);
   });

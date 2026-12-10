@@ -1,5 +1,7 @@
 import { SessionTitleActions } from "./SessionTitleActions";
-import { parseAttentionInboxSettings } from "@buildwarden/shared";
+import { RunHeaderMenu } from "./RunHeaderMenu";
+import { useEscapeToClose } from "../../lib/use-escape-to-close";
+import { isRunWaitingForInput, parseAttentionInboxSettings } from "@buildwarden/shared";
 import { AttentionInbox } from "./AttentionInbox";
 import { SidebarUtilityButton } from "./SidebarUtilityButton";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type MouseEvent as ReactMouseEvent } from "react";
@@ -48,7 +50,7 @@ import { InstanceBadge, useInstanceContext } from "../../lib/instance-context";
 import { RunForgeBadge } from "./RunForgeBadge";
 import { AgentRunHoverCard } from "./AgentRunHoverCard";
 import { HoverCard } from "../ui/hover-card";
-import { formatRunDuration, formatRunRelativeTime } from "./run-summary-format";
+import { formatRunDuration, formatRunRelativeTime, runActivityTime } from "./run-summary-format";
 import { runHierarchyLabel, type RunHierarchyRow } from "./run-hierarchy";
 import { SidebarRunSections } from "./SidebarRunSections";
 import { RunHierarchyIndent, RunHierarchyToggle } from "./RunHierarchy";
@@ -293,6 +295,12 @@ const SidebarComponent = ({
   const canOpenRunContextMenu = menuCanStartRuns || canManageRunBookmarks || canMoveRunsForLater;
   const contextMenuRun = contextMenu ? projects.flatMap((entry) => [...entry.runs, ...entry.forLaterRuns, ...entry.orchestratedRuns]).find((run) => run.id === contextMenu.runId) : undefined;
   const contextMenuRef = useRef<HTMLDivElement>(null);
+  const closeContextMenu = () => {
+    contextMenu?.trigger.focus({ preventScroll: true });
+    setContextMenu(null);
+  };
+  useEscapeToClose(contextMenu !== null && canOpenRunContextMenu, closeContextMenu);
+  useEscapeToClose(projectMenuOpen, () => setProjectMenuOpen(false));
   const [isResizing, setIsResizing] = useState(false);
   const projectMenuRef = useRef<HTMLDivElement>(null);
   const sidebarRef = useRef<HTMLElement>(null);
@@ -454,7 +462,7 @@ const SidebarComponent = ({
     const { run, depth, descendantCount, expanded } = row;
     const runTags = tagsByRunId.get(run.id) ?? [];
     const highlighted = highlightedRunId === run.id;
-    const waitingForInput = run.pendingUserInputRequest === true || run.pendingUserInputRequest === 1;
+    const waitingForInput = isRunWaitingForInput(run);
     const displayStatus = resolveRunDisplayStatus(run.status, run.orchestrationStatus);
     const showProjectLabel = showProjectName && depth === 0;
     const trigger = (
@@ -507,7 +515,7 @@ const SidebarComponent = ({
           ) : null}
           {/* The provider mark matches the line box, so it adds no row height. */}
           <ProviderBrandIcon harnessType={run.harnessType} providerType={providerTypeByAccountId.get(run.providerAccountId)} className="size-3 shrink-0" />
-          <span className="truncate">{formatRunRelativeTime(run.finishedAt ?? run.updatedAt)}</span>
+          <span className="truncate">{formatRunRelativeTime(runActivityTime(run))}</span>
           <span className="size-1 shrink-0 rounded-full bg-[var(--ec-faint)]" />
           <span className="shrink-0">{formatRunDuration(run)}</span>
           {runTags.length > 0 ? <span className="min-w-0 truncate font-sans text-[var(--ec-accent)]" title={runTags.join(", ")}>
@@ -784,14 +792,16 @@ const SidebarComponent = ({
                 }}
                 role="presentation"
               />
-              <div
-                ref={contextMenuRef}
+              <RunHeaderMenu
+                label="Run actions"
+                onClose={closeContextMenu}
+                menuRef={contextMenuRef}
                 className="fixed z-[30001] w-max min-w-[min(11rem,calc(100vw-16px))] max-w-[calc(100vw-16px)] max-h-[calc(100vh-16px)] overflow-y-auto glass-popover py-1"
                 style={{ left: contextMenu.x, top: contextMenu.y }}
               >
                 {contextMenuRun ? <SessionTitleActions kind="run" session={contextMenuRun} menu onClose={() => setContextMenu(null)} /> : null}
                 {canMoveRunsForLater && runOrganization !== undefined ? (
-                  <button type="button" className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-[var(--ec-text)] hover:bg-[var(--ec-hover)]"
+                  <button type="button" role="menuitem" className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-[var(--ec-text)] hover:bg-[var(--ec-hover)] focus-visible:bg-[var(--ec-hover)] focus-visible:outline-none"
                     onClick={() => { setOrganizeRun({ id: contextMenu.runId, trigger: contextMenu.trigger }); setContextMenu(null); }}>
                     <FolderGit2 className="size-3.5" />Move to section / edit tags
                   </button>
@@ -799,7 +809,7 @@ const SidebarComponent = ({
                 {menuCanStartRuns ? (
                   <button
                     className={cn(
-                      "flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-[var(--ec-text)] hover:bg-[var(--ec-hover)]",
+                      "flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-[var(--ec-text)] hover:bg-[var(--ec-hover)] focus-visible:bg-[var(--ec-hover)] focus-visible:outline-none",
                       ACTIVE_RUN_STATUSES.has(contextMenu.runStatus) && "cursor-not-allowed opacity-50 hover:bg-transparent",
                     )}
                     disabled={ACTIVE_RUN_STATUSES.has(contextMenu.runStatus)}
@@ -808,6 +818,7 @@ const SidebarComponent = ({
                       setContextMenu(null);
                     }}
                     type="button"
+                    role="menuitem"
                   >
                     <Bot className="size-3.5" />
                     Fork (fresh context)
@@ -815,24 +826,26 @@ const SidebarComponent = ({
                 ) : null}
                 {canManageRunBookmarks && bookmarkedRunIds.has(contextMenu.runId) ? (
                   <button
-                    className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-[var(--ec-text)] hover:bg-[var(--ec-hover)]"
+                    className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-[var(--ec-text)] hover:bg-[var(--ec-hover)] focus-visible:bg-[var(--ec-hover)] focus-visible:outline-none"
                     onClick={() => {
                       onRemoveRunFromBookmarks(contextMenu.runId);
                       setContextMenu(null);
                     }}
                     type="button"
+                    role="menuitem"
                   >
                     <Bookmark className="size-3.5" />
                     Remove bookmark
                   </button>
                 ) : canManageRunBookmarks ? (
                   <button
-                    className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-[var(--ec-text)] hover:bg-[var(--ec-hover)]"
+                    className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-[var(--ec-text)] hover:bg-[var(--ec-hover)] focus-visible:bg-[var(--ec-hover)] focus-visible:outline-none"
                     onClick={() => {
                       onAddRunToBookmarks(contextMenu.projectId, contextMenu.runId);
                       setContextMenu(null);
                     }}
                     type="button"
+                    role="menuitem"
                   >
                     <Bookmark className="size-3.5" />
                     Add bookmark
@@ -840,12 +853,13 @@ const SidebarComponent = ({
                 ) : null}
                 {canMoveRunsForLater ? (
                   <button
-                    className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-[var(--ec-text)] hover:bg-[var(--ec-hover)]"
+                    className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-[var(--ec-text)] hover:bg-[var(--ec-hover)] focus-visible:bg-[var(--ec-hover)] focus-visible:outline-none"
                     onClick={() => {
                       onSetRunForLater(contextMenu.projectId, contextMenu.runId);
                       setContextMenu(null);
                     }}
                     type="button"
+                    role="menuitem"
                   >
                     <Archive className="size-3.5" />
                     Move for later
@@ -855,20 +869,21 @@ const SidebarComponent = ({
                   <>
                     <Separator className="my-1" />
                     <button
-                      className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-[var(--ec-danger)] hover:bg-[var(--ec-danger-soft)]"
+                      className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-[var(--ec-danger)] hover:bg-[var(--ec-danger-soft)] focus-visible:bg-[var(--ec-danger-soft)] focus-visible:outline-none"
                       disabled={pendingDeleteRunIds[contextMenu.runId]}
                       onClick={() => {
                         onDeleteRun(contextMenu.projectId, contextMenu.runId);
                         setContextMenu(null);
                       }}
                       type="button"
+                      role="menuitem"
                     >
                       <Trash2 className="size-3.5" />
                       Delete run
                     </button>
                   </>
                 ) : null}
-              </div>
+              </RunHeaderMenu>
             </>,
             document.body,
           )

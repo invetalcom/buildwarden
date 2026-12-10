@@ -546,7 +546,7 @@ export const RunDetailScreen = ({ runId, segment }: { runId: string; segment: Ru
         }}
       />
 
-      <CommitSheet runId={runId} open={gitSheet === "commit"} onClose={() => setGitSheet(null)} onDone={refreshAll} />
+      <CommitSheet runId={runId} workspaceType={detail.run.workspaceType} open={gitSheet === "commit"} onClose={() => setGitSheet(null)} onDone={refreshAll} />
 
       <LocalBranchSheet
         runId={runId}

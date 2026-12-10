@@ -173,6 +173,43 @@ const mountDraftPage = async (overrides: Partial<RunDetailPageProps> = {}, api: 
   return { client, container, render, hide: () => act(() => root.render(null)), cleanup: async () => { await act(async () => root.unmount()); container.remove(); } };
 };
 
+it("opens a changed file as a diff and closes the list of changed files", async () => {
+  vi.stubGlobal("matchMedia", vi.fn(() => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
+  const changed = detail({ diffSummary: {
+    files: [{ path: "src/App.tsx", previousPath: null, additions: 1, deletions: 0 }], totalFiles: 1, totalAdditions: 1, totalDeletions: 0,
+  } });
+  const page = await mountDraftPage({ showActivity: true }, {
+    getRunWorkspaceFile: vi.fn(async () => ({ path: "src/App.tsx", content: "change", sizeBytes: 6, line: null, unavailableReason: null })),
+  } as unknown as Partial<DesktopApi>);
+  const toggle = () => page.container.querySelector<HTMLButtonElement>('[aria-label$="changed files"]')!;
+  const views = () => [...page.container.querySelectorAll('[aria-label="File view"] button')].map((button) => `${button.textContent!}:${button.getAttribute("aria-pressed")!}`);
+  try {
+    await page.render(changed);
+    await act(async () => toggle().click());
+    expect(toggle().getAttribute("aria-expanded")).toBe("true");
+    await act(async () => { document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); });
+    expect(toggle().getAttribute("aria-expanded")).toBe("false");
+    await act(async () => toggle().click());
+    await act(async () => { document.body.dispatchEvent(new MouseEvent("mousedown", { bubbles: true })); });
+    expect(toggle().getAttribute("aria-expanded")).toBe("false");
+
+    await act(async () => toggle().click());
+    await act(async () => page.container.querySelector<HTMLButtonElement>('[title="Show the changes in src/App.tsx"]')!.click());
+    expect(toggle().getAttribute("aria-expanded")).toBe("false");
+    await vi.waitFor(() => expect(views()).toEqual(["Diff:true", "File:false"]), { timeout: 5_000 });
+    expect(page.container.querySelector('[role="tab"][aria-selected="true"]')!.textContent).toContain("App.tsx");
+
+    await clickText(page.container.querySelector("[aria-label=\"File view\"]")!, "File");
+    expect(views()).toEqual(["Diff:false", "File:true"]);
+    await act(async () => toggle().click());
+    await act(async () => page.container.querySelector<HTMLButtonElement>('[title="Show the changes in src/App.tsx"]')!.click());
+    expect(views()).toEqual(["Diff:true", "File:false"]);
+  } finally {
+    vi.unstubAllGlobals();
+    await page.cleanup();
+  }
+}, 15_000);
+
 it("keeps one Validate button while the pull request control comes and goes", async () => {
   const forgeRequest = {
     provider: "github" as const, number: 26, title: "Redesign cards", url: "https://github.com/acme/app/pull/26", state: "open" as const,

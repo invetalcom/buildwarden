@@ -1,5 +1,5 @@
 import { GitService } from "@buildwarden/git-service";
-import type { RunPublishOptions, RunPullRequestDraft } from "@buildwarden/shared";
+import { defaultRunCommitMessage, type RunPublishOptions, type RunPullRequestDraft } from "@buildwarden/shared";
 import { normalizeJsonResponse } from "../json-response";
 import { AppService } from "./app-service";
 import { MAX_DIFF_CHARS_FOR_REVIEW } from "./app-service-constants";
@@ -41,7 +41,7 @@ export class RunPullRequestService extends AppService<
         });
         return null;
       });
-    const defaultCommitMessage = this.services.runBranches.buildRunCommitMessage(run.prompt);
+    const defaultCommitMessage = defaultRunCommitMessage(run);
     const suggestedTitle = publishContext?.commits[0]?.subject || defaultCommitMessage;
 
     return {
@@ -257,8 +257,8 @@ export class RunPullRequestService extends AppService<
       : "(no committed source-branch changes yet; open changes will be committed before publishing)";
 
     const context = await this.services.modelText.resolveModelInvocationContext(run.modelId);
-    const defaultTitle = preferredTitle?.trim() || publishContext.commits[0]?.subject || this.services.runBranches.buildRunCommitMessage(run.prompt);
-    const defaultCommitMessage = this.services.runBranches.buildRunCommitMessage(run.prompt);
+    const defaultTitle = preferredTitle?.trim() || publishContext.commits[0]?.subject || defaultRunCommitMessage(run);
+    const defaultCommitMessage = defaultRunCommitMessage(run);
     const defaultDescription = this.buildRunPullRequestBody(project.name, run.prompt, trimmedTargetBranch);
     const prompt = [
       "Create a complete merge request / pull request draft for these code changes.",

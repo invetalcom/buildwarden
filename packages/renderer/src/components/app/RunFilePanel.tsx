@@ -1,10 +1,10 @@
-import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useState } from "react";
-import { Check, Copy, FileText, GitBranch, RefreshCw } from "lucide-react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { Check, Copy, FileText, RefreshCw } from "lucide-react";
 import { Spinner } from "../ui/motion";
 import type { RunWorktreeDiffSummary, RunWorkspaceFileReference, RunWorkspaceFileResult } from "@buildwarden/shared";
 import { useBuildWardenClient } from "../../lib/buildwarden-client";
 import { Button } from "../ui/button";
-import { TabList, TabPanel } from "../ui/tabs";
+import { SegmentedControl } from "../ui/segmented-control";
 import { RunDiffLoadError } from "./RunDiffLoadError";
 import { diffTextHasFilePath } from "./git-diff-detect";
 import { writeClipboardText } from "../../lib/clipboard";
@@ -26,7 +26,12 @@ const PanelModuleFallback = ({ label }: { label: string }) => (
   </div>
 );
 
-type FilePanelView = "file" | "diff";
+export type FilePanelView = "file" | "diff";
+
+const FILE_PANEL_VIEWS: ReadonlyArray<{ value: FilePanelView; label: string }> = [
+  { value: "diff", label: "Diff" },
+  { value: "file", label: "File" },
+];
 
 const normalizeFilePath = (value: string) => value.replace(/\\/g, "/").replace(/^a\//, "").replace(/^b\//, "").replace(/^\.\//, "");
 
@@ -195,6 +200,8 @@ const FilePanelBody = ({
 export interface RunFilePanelProps {
   runId: string;
   target: RunWorkspaceFileReference;
+  /** What opens first; a new `target` opens it again. */
+  initialView?: FilePanelView;
   diffText: string;
   diffPending: boolean;
   diffLoaded: boolean;
@@ -206,6 +213,7 @@ export interface RunFilePanelProps {
 export const RunFilePanel = ({
   runId,
   target,
+  initialView = "file",
   diffText,
   diffPending,
   diffLoaded,
@@ -214,8 +222,7 @@ export const RunFilePanel = ({
   onRequestDiff,
 }: RunFilePanelProps) => {
   const buildwarden = useBuildWardenClient();
-  const [view, setView] = useState<FilePanelView>("file");
-  const tabsId = useId();
+  const [selectedView, setSelectedView] = useState<FilePanelView>(initialView);
   const [reloadKey, setReloadKey] = useState(0);
   const [result, setResult] = useState<RunWorkspaceFileResult | null>(null);
   const [loading, setLoading] = useState(false);
@@ -231,21 +238,20 @@ export const RunFilePanel = ({
     }
     return diffLoaded && loadedDiffHasFile(diffText, displayPath);
   }, [diffLoaded, diffSummary, diffText, displayPath]);
-  const canShowDiffTab = hasFileDiff;
+  // A deleted file has nothing but its diff to show.
+  const deleted = hasFileDiff && result?.unavailableReason === "not-found";
+  const view: FilePanelView = hasFileDiff && (deleted || selectedView === "diff") ? "diff" : "file";
   const message = unavailableMessage(result, loading, error);
 
   useEffect(() => {
-    setView("file");
+    setSelectedView(initialView);
+  }, [initialView, runId, target]);
+
+  useEffect(() => {
     setResult(null);
     setError(null);
     setCopied(false);
   }, [runId, inputPath]);
-
-  useEffect(() => {
-    if (!canShowDiffTab && view === "diff") {
-      setView("file");
-    }
-  }, [canShowDiffTab, view]);
 
   useEffect(() => {
     if (view === "diff" && !diffLoaded && !diffPending) onRequestDiff(runId);
@@ -299,12 +305,13 @@ export const RunFilePanel = ({
               {displayPath}
             </p>
             <p className="truncate text-[10px] text-[var(--ec-muted)]">
-              {result?.sizeBytes != null ? formatBytes(result.sizeBytes) : "Run workspace file"}
-              {result?.line ? ` - line ${String(result.line)}` : ""}
+              {deleted ? "Deleted" : result?.sizeBytes != null ? formatBytes(result.sizeBytes) : "Run workspace file"}
+              {view === "file" && result?.line ? ` - line ${String(result.line)}` : ""}
             </p>
           </div>
         </div>
         <div className="flex shrink-0 items-center gap-1">
+          {hasFileDiff && !deleted ? <SegmentedControl label="File view" options={FILE_PANEL_VIEWS} value={view} onChange={setSelectedView} className="mr-1" /> : null}
           <Button
             type="button"
             variant="ghost"
@@ -331,24 +338,10 @@ export const RunFilePanel = ({
         </div>
       </div>
 
-      <TabList
-        label="File views"
-        idBase={tabsId}
-        className="px-1"
-        value={view}
-        onChange={(next) => {
-          setView(next);
-          if (next === "diff" && !diffLoaded && !diffPending) onRequestDiff(runId);
-        }}
-        items={[
-          { value: "file", label: "File", icon: <FileText className="h-3.5 w-3.5" aria-hidden /> },
-          ...(canShowDiffTab ? [{ value: "diff" as const, label: "Diff", icon: <GitBranch className="h-3.5 w-3.5" aria-hidden /> }] : []),
-        ]}
-      />
-      <TabPanel id={`${tabsId}-panel-${view}`} labelledBy={`${tabsId}-tab-${view}`} className="mx-1 mb-1 flex flex-1 flex-col overflow-hidden">
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
         {view === "diff" ? <RunDiffLoadError error={diffLoadError} hasPatch={Boolean(diffText.trim())} pending={diffPending}
           onRetry={() => onRequestDiff(runId)} /> : null}
-        <div className="min-h-0 flex-1 overflow-hidden p-2">
+        <div className="min-h-0 flex-1 overflow-hidden px-2 pb-2">
           <FilePanelBody
             view={view}
             loading={loading}
@@ -359,7 +352,7 @@ export const RunFilePanel = ({
             displayPath={displayPath}
           />
         </div>
-      </TabPanel>
+      </div>
     </div>
   );
 };

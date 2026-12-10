@@ -9,6 +9,8 @@ import { DialogField, DialogOverlay, DialogSurface } from "../ui/dialog-surface"
 import { Input } from "../ui/input";
 import { Select } from "../ui/select";
 import { Textarea } from "../ui/textarea";
+import { useOptionalBuildWardenClient } from "../../lib/buildwarden-client";
+import { CommitFileList } from "./CommitFileList";
 import type { ConfirmDialogState } from "./app-model";
 
 type RunModelOption = {
@@ -73,6 +75,7 @@ interface RunActionDialogsProps {
 }
 
 const CommitDialog = (props: RunActionDialogsProps) => {
+  const client = useOptionalBuildWardenClient();
   const run = props.commitDialogRun;
   if (!run) return null;
   return (
@@ -80,7 +83,7 @@ const CommitDialog = (props: RunActionDialogsProps) => {
       <DialogSurface
         icon={<GitCommitHorizontal className="size-4" />}
         title="Create commit"
-        description={<>Commit this run&apos;s {run.workspaceType === "local" ? "local repository" : "worktree"} changes on <span className="font-mono text-[var(--ec-text)]">{run.branchName}</span>.</>}
+        description={<>Commit all uncommitted changes in {run.workspaceType === "local" ? "the project folder" : "this run\u2019s worktree"} on <span className="font-mono text-[var(--ec-text)]">{run.branchName}</span>.</>}
         onClose={props.onCloseCommitDialog}
         footerStart={<span className="text-[11px] text-[var(--ec-faint)]">Ctrl+Enter (Cmd+Enter on Mac) to commit.</span>}
         footer={<>
@@ -88,11 +91,14 @@ const CommitDialog = (props: RunActionDialogsProps) => {
           <Button size="sm" onClick={props.onSubmitCommitRun} disabled={props.busy || !props.commitMessage.trim()}>Create commit</Button>
         </>}
       >
+        <div className="space-y-3">
         <div className="relative">
-          <Textarea className="min-h-32 resize-y pr-10 font-mono text-[13px] leading-relaxed" value={props.commitMessage} onChange={(event) => props.onCommitMessageChange(event.target.value)} placeholder={`Message (Ctrl+Enter to commit on "${run.branchName}")`} autoFocus rows={6} spellCheck={false} />
+          <Textarea className="min-h-24 resize-y pr-10 font-mono text-[13px] leading-relaxed" value={props.commitMessage} onChange={(event) => props.onCommitMessageChange(event.target.value)} placeholder={`Message (Ctrl+Enter to commit on "${run.branchName}")`} autoFocus rows={4} spellCheck={false} />
           <button type="button" className="absolute right-1.5 top-1.5 rounded-md p-1.5 text-[var(--ec-muted)] transition hover:bg-[var(--ec-hover)] hover:text-[var(--ec-accent)] disabled:cursor-not-allowed disabled:opacity-50" title="Generate commit message with AI" aria-label="Generate commit message with AI" disabled={props.busy || props.commitSuggestBusy} onClick={props.onSuggestCommitMessage}>
             {props.commitSuggestBusy ? <Spinner className="h-4 w-4" aria-hidden /> : <Sparkles className="h-4 w-4" aria-hidden />}
           </button>
+        </div>
+        {client ? <CommitFileList runId={run.id} workspaceType={run.workspaceType} client={client} /> : null}
         </div>
       </DialogSurface>
     </DialogOverlay>
