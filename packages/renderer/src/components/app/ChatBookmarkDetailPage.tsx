@@ -1,3 +1,4 @@
+import { APP_LOCALE } from "@buildwarden/shared";
 import { sessionTitle } from "@buildwarden/shared";
 import { useMemo, useRef } from "react";
 import { type ChatBookmarkRecord, type ModelRecord } from "@buildwarden/shared";
@@ -34,7 +35,7 @@ export const ChatBookmarkDetailPage = ({ bookmark, models, onBack, onOpenOrigina
           <RelativeTime
             value={bookmark.bookmarkedAt}
             prefix="saved"
-            tooltip={`Bookmarked ${new Date(bookmark.bookmarkedAt).toLocaleString()} · chat started ${new Date(bookmark.chatCreatedAt).toLocaleString()}`}
+            tooltip={`Bookmarked ${new Date(bookmark.bookmarkedAt).toLocaleString(APP_LOCALE)} · chat started ${new Date(bookmark.chatCreatedAt).toLocaleString(APP_LOCALE)}`}
           />,
         ]}
         actions={<OpenOriginalButton kind="chat" onOpen={onOpenOriginal} resolved={originalResolved} />}

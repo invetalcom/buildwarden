@@ -1,3 +1,4 @@
+import { APP_LOCALE } from "@buildwarden/shared";
 import { useState } from "react";
 import { GitPullRequest, GitPullRequestDraft } from "lucide-react";
 import type { OpenExternalUrlResult, PrWatchView, RunForgeRequestSummary } from "@buildwarden/shared";
@@ -26,7 +27,7 @@ export function RunForgeBadge({ request, watch, onOpen }: {
     request.statusLastSyncedAt === null ? "Detailed status not checked" : runForgeReadinessLabel[request.readiness],
     request.statusLastSyncedAt === null ? null : `${String(request.checks.completed)}/${String(request.checks.total)} checks`,
     request.stale ? "Status may be outdated" : null,
-    `Refreshed ${new Date(request.lastSyncedAt).toLocaleString()}`,
+    `Refreshed ${new Date(request.lastSyncedAt).toLocaleString(APP_LOCALE)}`,
     watchLabel,
     error,
   ].filter(Boolean).join(" · ");

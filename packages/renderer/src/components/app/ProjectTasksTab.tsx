@@ -1,3 +1,4 @@
+import { APP_LOCALE } from "@buildwarden/shared";
 import { confirmAction, notifyError } from "../../lib/app-dialogs";
 import { appendChatAttachmentFiles, CHAT_ATTACHMENT_LIMITS, type ChatAttachmentPayload, type ProjectTaskInput, type ProjectTaskRecord, type ProjectTaskStatus, type ProjectTaskSummary, type ProviderType, type UnifiedProviderFamily, type UpdateProjectTaskInput } from "@buildwarden/shared";
 import { Check, ExternalLink, Eye, GripVertical, ListTodo, Paperclip, Pencil, Play, Plus, RefreshCw, Trash2, X } from "lucide-react";
@@ -259,7 +260,7 @@ const TaskViewDialog = ({ task, busy, hasModels, canManageTasks, canStartRuns, o
               <p className="text-[10px] font-medium text-[var(--ec-muted)]">{lane?.label}</p>
             </div>
             <h3 id="view-task-title" className="mt-2 break-words text-lg font-semibold leading-7 text-[var(--ec-text)]">{task.title}</h3>
-            <p className="mt-1 text-[11px] text-[var(--ec-muted)]">Updated {new Date(task.updatedAt).toLocaleString()}</p>
+            <p className="mt-1 text-[11px] text-[var(--ec-muted)]">Updated {new Date(task.updatedAt).toLocaleString(APP_LOCALE)}</p>
           </div>
           <Button type="button" variant="ghost" size="sm" className="h-8 w-8 shrink-0 p-0" title="Close" aria-label="Close task details" onClick={onClose}><X className="h-4 w-4" /></Button>
         </div>

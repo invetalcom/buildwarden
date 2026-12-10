@@ -1,3 +1,4 @@
+import { APP_LOCALE } from "@buildwarden/shared";
 import { useLatestRef } from "@buildwarden/renderer/logic";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type {
@@ -31,7 +32,7 @@ import { RichText } from "../../components/RichText";
 
 type Confirmation = { type: "merge"; method: RunForgeMergeMethod } | { type: "close" } | null;
 
-const formatDate = (value: string | null) => value ? new Date(value).toLocaleString() : "Unknown";
+const formatDate = (value: string | null) => value ? new Date(value).toLocaleString(APP_LOCALE) : "Unknown";
 
 const Disclosure = ({ title, badge, children, open = false, onToggle }: {
   title: string;

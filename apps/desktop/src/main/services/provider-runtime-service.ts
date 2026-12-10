@@ -1,3 +1,4 @@
+import { APP_LOCALE } from "@buildwarden/shared";
 import { spawn } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
@@ -438,7 +439,7 @@ export class ProviderRuntimeService extends AppService<"activeWorkers" | "provid
         undefined,
       );
     if (!exhausted) return null;
-    const reset = exhausted.resetsAt ? `, resets ${new Date(exhausted.resetsAt).toLocaleString()}` : "";
+    const reset = exhausted.resetsAt ? `, resets ${new Date(exhausted.resetsAt).toLocaleString(APP_LOCALE)}` : "";
     return { reason: `${exhausted.label} usage limit reached${reset}`, resetsAt: exhausted.resetsAt ?? null };
   }
 }

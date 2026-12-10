@@ -1,3 +1,4 @@
+import { APP_LOCALE } from "@buildwarden/shared";
 import { useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { HOME_CHART_METRICS, HOME_CHART_RANGES, type HomeChartMetric, type HomeChartRange } from "@buildwarden/shared";
 import { cn } from "../../lib/cn";
@@ -21,7 +22,7 @@ const METRIC_VIEWS: Record<HomeChartMetric, {
 
 const RANGE_OPTIONS = HOME_CHART_RANGES.map((range) => ({ value: range, label: `${String(range)}d` }));
 
-const formatDay = (date: Date) => date.toLocaleDateString([], { weekday: "short", day: "2-digit", month: "2-digit" });
+const formatDay = (date: Date) => date.toLocaleDateString(APP_LOCALE, { weekday: "short", day: "numeric", month: "short" });
 
 /** Width of a lane's label column plus the gap to its bars; the tooltip and the axis line up with it. */
 const GUTTER = "6rem";

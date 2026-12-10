@@ -1,3 +1,4 @@
+import { APP_LOCALE } from "@buildwarden/shared";
 import { statusLabel } from "./run-display-status";
 import { sessionTitle } from "@buildwarden/shared";
 import type { AppSnapshot, ChatRecord, RunListItem } from "@buildwarden/shared";
@@ -188,7 +189,7 @@ const buildRecentChatItems = (deps: CommandPaletteItemDeps): CommandPaletteItem[
     .map((chat) => ({
       id: `chat-${chat.id}`,
       title: sessionTitle(chat),
-      subtitle: `Chat - ${statusLabel(chat.status)} - ${new Date(chat.createdAt).toLocaleString()}`,
+      subtitle: `Chat - ${statusLabel(chat.status)} - ${new Date(chat.createdAt).toLocaleString(APP_LOCALE)}`,
       section: "Chat",
       icon: MessageSquareText,
       keywords: [chat.prompt, chat.id, chat.status],

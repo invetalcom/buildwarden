@@ -1,3 +1,4 @@
+import { APP_LOCALE } from "@buildwarden/shared";
 import { branchSelectOptions } from "../../lib/branch-options";
 import { confirmAction } from "../../lib/app-dialogs";
 import type {
@@ -376,7 +377,7 @@ const LoopListRow = ({ item, onSelect }: { item: ProjectLoopListItem; onSelect: 
           {merged}/{iterations.length || "?"} merged
         </span>
         <span className="font-mono">{loop.baseBranch}</span>
-        <span>{new Date(loop.createdAt).toLocaleDateString()}</span>
+        <span>{new Date(loop.createdAt).toLocaleDateString(APP_LOCALE)}</span>
       </div>
     </button>
   );
@@ -658,7 +659,7 @@ const LoopDetailHeader = ({ loop, busy, actionPending, error, mergedCount, itera
           <span>Before each PR: {[loop.councilBeforePr ? "council review" : "", loop.verifyBeforePr ? "verification" : ""].filter(Boolean).join(", ")}</span>
         ) : null}
         <span>{mergedCount}/{iterationCount || "?"} PRs merged</span>
-        <span>{new Date(loop.createdAt).toLocaleString()}</span>
+        <span>{new Date(loop.createdAt).toLocaleString(APP_LOCALE)}</span>
       </div>
       <p className="mt-2 whitespace-pre-wrap break-words rounded-lg border border-[var(--ec-border)] bg-[var(--ec-panel)] px-2.5 py-1.5 text-xs text-[var(--ec-muted)]">{loop.prompt}</p>
       {loop.planSummary && <p className="mt-2 text-xs text-[var(--ec-muted)]">{loop.planSummary}</p>}
@@ -884,7 +885,7 @@ const LoopDetailView = ({
                     <span className="truncate">{event.label}</span>
                   </span>
                   <span className="shrink-0 font-normal normal-case tracking-normal text-[var(--ec-faint)]">
-                    {new Date(event.createdAt).toLocaleString()}
+                    {new Date(event.createdAt).toLocaleString(APP_LOCALE)}
                   </span>
                 </div>
                 <div className="whitespace-pre-wrap break-words text-xs text-[var(--ec-text)]">{event.content}</div>

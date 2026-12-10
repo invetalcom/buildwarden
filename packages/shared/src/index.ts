@@ -1,4 +1,5 @@
 export * from "./session-titles";
+export * from "./app-locale";
 export * from "./remote-error";
 export * from "./design-theme";
 export * from "./design-scheme";

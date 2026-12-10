@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { APP_LOCALE } from "@buildwarden/shared";
 import { dateTimeFormat, formatDate, formatDateTime, formatNumber, formatTime, LIST_DATE, LIST_TIME } from "./locale-format";
 
 describe("locale formatting", () => {
@@ -6,12 +7,12 @@ describe("locale formatting", () => {
   const date = new Date(value);
 
   it("gives the same text as the built-in locale methods", () => {
-    expect(formatTime(value)).toBe(date.toLocaleTimeString());
-    expect(formatDateTime(value)).toBe(date.toLocaleString());
-    expect(formatDate(value)).toBe(date.toLocaleDateString());
-    expect(formatDate(date, LIST_DATE)).toBe(date.toLocaleDateString(undefined, LIST_DATE));
-    expect(formatDate(date, LIST_TIME)).toBe(date.toLocaleTimeString(undefined, LIST_TIME));
-    expect(formatNumber(1234567.5)).toBe((1234567.5).toLocaleString());
+    expect(formatTime(value)).toBe(date.toLocaleTimeString(APP_LOCALE));
+    expect(formatDateTime(value)).toBe(date.toLocaleString(APP_LOCALE));
+    expect(formatDate(value)).toBe(date.toLocaleDateString(APP_LOCALE));
+    expect(formatDate(date, LIST_DATE)).toBe(date.toLocaleDateString(APP_LOCALE, LIST_DATE));
+    expect(formatDate(date, LIST_TIME)).toBe(date.toLocaleTimeString(APP_LOCALE, LIST_TIME));
+    expect(formatNumber(1234567.5)).toBe((1234567.5).toLocaleString(APP_LOCALE));
   });
 
   it("reuses one formatter per set of options", () => {
@@ -28,7 +29,7 @@ describe("locale formatting", () => {
       process.env.TZ = before.resolvedOptions().timeZone === "Asia/Kolkata" ? "America/New_York" : "Asia/Kolkata";
       expect(dateTimeFormat({ hour: "2-digit", minute: "2-digit" })).toBe(before);
       vi.setSystemTime(Date.now() + 60_000);
-      expect(formatDate(date, LIST_TIME)).toBe(date.toLocaleTimeString(undefined, LIST_TIME));
+      expect(formatDate(date, LIST_TIME)).toBe(date.toLocaleTimeString(APP_LOCALE, LIST_TIME));
       expect(dateTimeFormat({ hour: "2-digit", minute: "2-digit" })).not.toBe(before);
     } finally {
       vi.useRealTimers();

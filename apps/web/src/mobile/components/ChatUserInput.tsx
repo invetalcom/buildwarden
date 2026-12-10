@@ -1,3 +1,4 @@
+import { APP_LOCALE } from "@buildwarden/shared";
 import type { ChatStepRecord } from "@buildwarden/shared";
 import { BuildWardenClientProvider, RunUserInputRequestCard } from "@buildwarden/renderer/response-content";
 import { readUserInputAnswers, readUserInputQuestions } from "@buildwarden/renderer/logic";
@@ -12,7 +13,7 @@ export function ChatUserInput({ step, active }: { step: ChatStepRecord; active: 
   if (!questions.length || typeof requestId !== "string") return null;
   return <div className="mx-3 my-2"><BuildWardenClientProvider client={client}>
     <RunUserInputRequestCard key={requestId} runId={step.chatId} requestId={requestId}
-      title={step.title} content={step.content} timestamp={new Date(step.createdAt).toLocaleTimeString()}
+      title={step.title} content={step.content} timestamp={new Date(step.createdAt).toLocaleTimeString(APP_LOCALE)}
       questions={questions} answers={readUserInputAnswers(metadata)} resolved={metadata.requestStatus === "resolved"}
       closed={!active || metadata.requestStatus !== "opened"}
       disabled={!client.capabilities.chatMutations}

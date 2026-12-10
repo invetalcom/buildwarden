@@ -1,3 +1,4 @@
+import { APP_LOCALE } from "@buildwarden/shared";
 import { statusLabel } from "./run-display-status";
 import {
   extractAttachmentNamesFromMetadata,
@@ -168,7 +169,7 @@ export const ChatTranscriptEntryView = ({ item, metadata, showLoading, copied, o
   onCiteResponse?: (citation: ResponseCitation) => void;
 }) => {
   const client = useBuildWardenClient();
-  const timestamp = new Date(item.createdAt).toLocaleTimeString();
+  const timestamp = new Date(item.createdAt).toLocaleTimeString(APP_LOCALE);
   const questions = readUserInputQuestions(metadata);
   const requestId = metadata.userInputRequestId;
   if (item.eventType === "user-input-requested" && questions.length && typeof requestId === "string") {

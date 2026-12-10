@@ -1,3 +1,4 @@
+import { APP_LOCALE } from "@buildwarden/shared";
 import type { AppSnapshot, ProviderAccountRecord, RunListItem, TokenUsageTotals } from "@buildwarden/shared";
 import { isRunDisplayStatusActive, resolveRunDisplayStatus, type RunDisplayStatus } from "./run-display-status";
 
@@ -33,12 +34,12 @@ export const successRate = (counts: RunOutcomeCounts): number | null => {
   return finished > 0 ? counts.completed / finished : null;
 };
 
-const compactNumberFormat = new Intl.NumberFormat(undefined, { notation: "compact", maximumFractionDigits: 1 });
+const compactNumberFormat = new Intl.NumberFormat(APP_LOCALE, { notation: "compact", maximumFractionDigits: 1 });
 
-export const formatFullNumber = (value: number) => value.toLocaleString();
+export const formatFullNumber = (value: number) => value.toLocaleString(APP_LOCALE);
 
 export const formatCompactNumber = (value: number) =>
-  Math.abs(value) < 10_000 ? value.toLocaleString() : compactNumberFormat.format(value);
+  Math.abs(value) < 10_000 ? value.toLocaleString(APP_LOCALE) : compactNumberFormat.format(value);
 
 const localDayKey = (date: Date) =>
   `${String(date.getFullYear())}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;

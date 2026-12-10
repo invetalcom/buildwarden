@@ -1,3 +1,4 @@
+import { APP_LOCALE } from "@buildwarden/shared";
 import type {
   CodebaseMoodInsightData,
   CuriosityModeInsightData,
@@ -30,7 +31,7 @@ export const parseProjectInsightData = <T extends ProjectInsightData>(record: Pr
   }
 };
 
-export const formatGeneratedAt = (value: string | undefined) => (value ? new Date(value).toLocaleString() : "Not generated yet");
+export const formatGeneratedAt = (value: string | undefined) => (value ? new Date(value).toLocaleString(APP_LOCALE) : "Not generated yet");
 
 export type {
   CodebaseMoodInsightData,

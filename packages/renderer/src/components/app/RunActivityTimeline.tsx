@@ -1,3 +1,4 @@
+import { APP_LOCALE } from "@buildwarden/shared";
 import { useLatestRef } from "../../lib/use-latest-ref";
 import { ResponseCitationContext } from "../../lib/response-citation-context";
 import { revealRenderedResponse, type ResponseCitation } from "../../lib/response-citation";
@@ -210,7 +211,7 @@ const ActivityEntryView = ({ entry, context }: Readonly<{ entry: ActivityEntry; 
       <AgentLogRow
         tone="diff"
         label={`Diffs (${entry.items.length})`}
-        time={rowTime(latestTimestamp ? new Date(latestTimestamp).toLocaleTimeString() : null)}
+        time={rowTime(latestTimestamp ? new Date(latestTimestamp).toLocaleTimeString(APP_LOCALE) : null)}
       >
         <div className="agent-tool-stack agent-tool-stack--bare">
           {summarizedItems.map((item) => (
@@ -235,7 +236,7 @@ const ActivityEntryView = ({ entry, context }: Readonly<{ entry: ActivityEntry; 
       <AgentLogRow
         tone="tools"
         label={`Tools (${entry.items.length})`}
-        time={rowTime(latestTimestamp ? new Date(latestTimestamp).toLocaleTimeString() : null)}
+        time={rowTime(latestTimestamp ? new Date(latestTimestamp).toLocaleTimeString(APP_LOCALE) : null)}
       >
         <ActivityToolBatchGroup
           items={summarizedItems}

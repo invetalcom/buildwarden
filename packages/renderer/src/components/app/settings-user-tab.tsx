@@ -1,3 +1,4 @@
+import { APP_LOCALE } from "@buildwarden/shared";
 import { useLatestRef } from "../../lib/use-latest-ref";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import {
@@ -79,7 +80,7 @@ const idePathPlaceholder = (kind: SupportedIdeKind): string => {
 const formatLogDirectorySize = ({ totalBytes, fileCount, unreadableEntryCount }: AppLogDirectorySizeInfo): string => {
   const fileLabel = fileCount === 1 ? "file" : "files";
   const partialLabel = unreadableEntryCount > 0 ? " - partial" : "";
-  return `${formatByteSize(totalBytes)} - ${fileCount.toLocaleString()} ${fileLabel}${partialLabel}`;
+  return `${formatByteSize(totalBytes)} - ${fileCount.toLocaleString(APP_LOCALE)} ${fileLabel}${partialLabel}`;
 };
 
 const eventToKeyString = (event: KeyboardEvent): string => {

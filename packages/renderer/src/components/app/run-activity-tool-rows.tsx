@@ -1,3 +1,4 @@
+import { APP_LOCALE } from "@buildwarden/shared";
 import { useRef, useState } from "react";
 import { ToolResultImages } from "./ToolResultImages";
 import { ChevronDown, ChevronRight } from "lucide-react";
@@ -98,7 +99,7 @@ type ActivityToolBatchRowProps = {
 
 const ToolBatchMeta = ({ item }: Readonly<{ item: ToolBatchSummarizedRow }>) => (
   <div className="agent-tool-meta">
-    <span>{new Date(item.createdAt).toLocaleTimeString()}</span>
+    <span>{new Date(item.createdAt).toLocaleTimeString(APP_LOCALE)}</span>
     <span>{toolStatusLabel(item.failed, item.shellStreaming)}</span>
     {item.durationMs !== undefined ? <span>{(item.durationMs / 1000).toFixed(1)}s</span> : null}
     {item.toolCallId ? <span className="truncate">call {item.toolCallId}</span> : null}
@@ -235,7 +236,7 @@ const ToolBatchOutput = ({ item, preview }: Readonly<{ item: ToolBatchSummarized
             disabled={current?.status === "loading"}
             onClick={loadFullOutput}
           >
-            {current?.status === "loading" ? "Loading full output…" : `Show full output (+${omitted.omittedChars.toLocaleString()} characters)`}
+            {current?.status === "loading" ? "Loading full output…" : `Show full output (+${omitted.omittedChars.toLocaleString(APP_LOCALE)} characters)`}
           </button>
           {current?.status === "failed" ? <span className="text-[color:var(--ec-danger)]">{current.message}</span> : null}
           {current?.status === "loaded" ? <span>The step no longer exists.</span> : null}

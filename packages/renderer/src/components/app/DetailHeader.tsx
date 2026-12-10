@@ -1,3 +1,4 @@
+import { APP_LOCALE } from "@buildwarden/shared";
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import type { RunStatus } from "@buildwarden/shared";
 import { ArrowLeft, ArrowUpRight, Unlink } from "lucide-react";
@@ -20,7 +21,7 @@ export const RelativeTime = ({ value, prefix, tooltip }: { value: string; prefix
     return () => window.clearInterval(timer);
   }, []);
   return (
-    <time className="shrink-0" dateTime={value} title={tooltip ?? new Date(value).toLocaleString()}>
+    <time className="shrink-0" dateTime={value} title={tooltip ?? new Date(value).toLocaleString(APP_LOCALE)}>
       {prefix ? `${prefix} ` : null}{formatRunRelativeTime(value)}
     </time>
   );

@@ -1,3 +1,4 @@
+import { APP_LOCALE } from "@buildwarden/shared";
 import { branchSelectOptions } from "../../lib/branch-options";
 import type { ProjectLabEventRecord, ProjectLabMode, ProjectLabSettings, ProjectSnapshot, ProviderType, UnifiedProviderFamily } from "@buildwarden/shared";
 import { Bot, ChevronDown, ChevronRight, ExternalLink, FileText, Rocket, ShieldCheck, Sparkles, Trash2 } from "lucide-react";
@@ -189,7 +190,7 @@ const ProjectLabRunCard = ({ detail, expanded, canDelete, onToggle, onDelete, on
                   {event.role === "implementation" && <Rocket className="h-3.5 w-3.5 text-[var(--ec-info)]" />}
                   <span className="truncate">{event.label}</span>
                 </span>
-                <span className="shrink-0 font-normal normal-case tracking-normal text-[var(--ec-faint)]">{new Date(event.createdAt).toLocaleString()}</span>
+                <span className="shrink-0 font-normal normal-case tracking-normal text-[var(--ec-faint)]">{new Date(event.createdAt).toLocaleString(APP_LOCALE)}</span>
               </div>
               <div className="text-[var(--ec-text)]">{renderLabText(event.content)}</div>
             </div>

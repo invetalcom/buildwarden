@@ -1,3 +1,4 @@
+import { APP_LOCALE } from "@buildwarden/shared";
 import { useMemo, useRef, useState, type RefObject } from "react";
 import type { RunTokenUsage } from "@buildwarden/shared";
 import { AnchorDropdownPortal } from "./anchor-dropdown-portal";
@@ -17,7 +18,7 @@ const formatCompactNumber = (value: number) => {
   if (value >= 1_000) {
     return `${(value / 1_000).toFixed(value >= 10_000 ? 0 : 1)}k`;
   }
-  return value.toLocaleString();
+  return value.toLocaleString(APP_LOCALE);
 };
 
 const tokenCenterTextClass = (length: number) => {
@@ -93,7 +94,7 @@ const TokenMetricRow = ({ colorClass, label, value }: { colorClass: string; labe
 const OptionalTokenMetric = ({ label, value }: { label: string; value?: number }) => value ? (
   <div className="flex items-center justify-between gap-3 text-[var(--ec-muted)]">
     <span>{label}</span>
-    <span className="tabular-nums">{value.toLocaleString()}</span>
+    <span className="tabular-nums">{value.toLocaleString(APP_LOCALE)}</span>
   </div>
 ) : null;
 
@@ -110,19 +111,19 @@ const TokenUsagePopover = ({ metrics, usage, open, anchorRef, onClose, above = f
     className="pointer-events-none glass-popover p-3 text-left font-sans text-[var(--ec-text)]">
     <p className="text-[11px] font-medium text-[var(--ec-faint)]">Token Usage</p>
     {metrics.contextUsed === undefined ? (
-      <p className="mt-2 text-sm font-semibold text-[var(--ec-text)]">{metrics.processedTotal.toLocaleString()} processed</p>
+      <p className="mt-2 text-sm font-semibold text-[var(--ec-text)]">{metrics.processedTotal.toLocaleString(APP_LOCALE)} processed</p>
     ) : (
       <p className="mt-2 text-sm font-semibold text-[var(--ec-text)]">
-        {metrics.contextUsed.toLocaleString()}
-        {metrics.maxTokens ? ` / ${metrics.maxTokens.toLocaleString()}` : ""} context used
+        {metrics.contextUsed.toLocaleString(APP_LOCALE)}
+        {metrics.maxTokens ? ` / ${metrics.maxTokens.toLocaleString(APP_LOCALE)}` : ""} context used
       </p>
     )}
     {metrics.contextUsed !== undefined && metrics.processedTotal > metrics.contextUsed && (
-      <p className="mt-1 text-xs text-[var(--ec-muted)]">Total processed: {metrics.processedTotal.toLocaleString()} tokens</p>
+      <p className="mt-1 text-xs text-[var(--ec-muted)]">Total processed: {metrics.processedTotal.toLocaleString(APP_LOCALE)} tokens</p>
     )}
     <div className="mt-3 space-y-2 text-xs">
-      <TokenMetricRow colorClass="bg-[var(--ec-accent)]" label="Input" value={`${metrics.processedInputTokens.toLocaleString()} (${String(metrics.inputPercent)}%)`} />
-      <TokenMetricRow colorClass="bg-[var(--ec-success)]" label="Output" value={`${metrics.processedOutputTokens.toLocaleString()} (${String(metrics.outputPercent)}%)`} />
+      <TokenMetricRow colorClass="bg-[var(--ec-accent)]" label="Input" value={`${metrics.processedInputTokens.toLocaleString(APP_LOCALE)} (${String(metrics.inputPercent)}%)`} />
+      <TokenMetricRow colorClass="bg-[var(--ec-success)]" label="Output" value={`${metrics.processedOutputTokens.toLocaleString(APP_LOCALE)} (${String(metrics.outputPercent)}%)`} />
       <OptionalTokenMetric label="Cached read" value={usage?.cachedInputTokens} />
       <OptionalTokenMetric label="Cache write" value={usage?.cacheCreationInputTokens} />
       <OptionalTokenMetric label="Reasoning" value={usage?.reasoningTokens} />
@@ -142,7 +143,7 @@ export const RunTokenBadge = ({ inputTokens, outputTokens, usage, variant = "rin
       <div ref={anchorRef} className="relative shrink-0" onMouseEnter={() => setOpen(true)} onMouseLeave={() => setOpen(false)}>
         <button type="button" data-ui="statusbar-item" onFocus={() => setOpen(true)} onBlur={() => setOpen(false)} title="Run token usage">
           <span className="sr-only">
-            Token usage: {metrics.displayTotal.toLocaleString()} shown, {metrics.processedInputTokens.toLocaleString()} input, {metrics.processedOutputTokens.toLocaleString()} output
+            Token usage: {metrics.displayTotal.toLocaleString(APP_LOCALE)} shown, {metrics.processedInputTokens.toLocaleString(APP_LOCALE)} input, {metrics.processedOutputTokens.toLocaleString(APP_LOCALE)} output
           </span>
           <span aria-hidden className="tabular-nums">{metrics.totalCompact} tok</span>
         </button>
@@ -161,7 +162,7 @@ export const RunTokenBadge = ({ inputTokens, outputTokens, usage, variant = "rin
         title="Run token usage"
       >
         <span className="sr-only">
-          Token usage: {metrics.displayTotal.toLocaleString()} shown, {metrics.processedInputTokens.toLocaleString()} input, {metrics.processedOutputTokens.toLocaleString()} output
+          Token usage: {metrics.displayTotal.toLocaleString(APP_LOCALE)} shown, {metrics.processedInputTokens.toLocaleString(APP_LOCALE)} input, {metrics.processedOutputTokens.toLocaleString(APP_LOCALE)} output
         </span>
         <TokenRing metrics={metrics} />
         <span className={`relative z-[1] whitespace-nowrap leading-none tabular-nums ${centerTextClass}`}>

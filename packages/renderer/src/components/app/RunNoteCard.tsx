@@ -1,3 +1,4 @@
+import { APP_LOCALE } from "@buildwarden/shared";
 import type { RunNoteRecord, RunNoteStatus } from "@buildwarden/shared";
 import { Check, Pencil, Plus, StickyNote, Trash2, X } from "lucide-react";
 import { Spinner } from "../ui/motion";
@@ -31,7 +32,7 @@ function RunNoteCard({
 }>) {
   const isClosed = note.status === "closed";
   const trimmedEditDraft = editDraft.trim();
-  const createdLabel = new Date(note.createdAt).toLocaleString();
+  const createdLabel = new Date(note.createdAt).toLocaleString(APP_LOCALE);
   return (
     <div
       className={cn(

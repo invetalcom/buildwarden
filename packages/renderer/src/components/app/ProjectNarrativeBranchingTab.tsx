@@ -1,3 +1,4 @@
+import { APP_LOCALE } from "@buildwarden/shared";
 import type { ProjectInsightKind, ProjectSnapshot } from "@buildwarden/shared";
 import { GitBranch, Milestone } from "lucide-react";
 import { Spinner } from "../ui/motion";
@@ -89,7 +90,7 @@ export const ProjectNarrativeBranchingTab = ({ project, onGenerateInsight, onSel
                 >
                   <p className="text-sm text-[var(--ec-text)]">{entry.title}</p>
                   <p className="mt-1 text-xs text-[var(--ec-muted)]">
-                    {entry.branchName} - {entry.status} - {new Date(entry.createdAt).toLocaleString()}
+                    {entry.branchName} - {entry.status} - {new Date(entry.createdAt).toLocaleString(APP_LOCALE)}
                   </p>
                 </button>
               ))}

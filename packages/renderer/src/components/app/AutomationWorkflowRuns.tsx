@@ -1,3 +1,4 @@
+import { APP_LOCALE } from "@buildwarden/shared";
 import { useState } from "react";
 import {
   AUTOMATION_PROMPT_STEP_ID,
@@ -62,7 +63,7 @@ const QuestionAnswer = ({ workflow, state, disabled, onAnswer }: {
             onClick={() => onAnswer(choice, reason)}>{choice}</Button>
         ))}
       </div>
-      {question.expiresAt ? <p className="mt-1 text-[10px] text-[var(--ec-faint)]">Open until {new Date(question.expiresAt).toLocaleString()}</p> : null}
+      {question.expiresAt ? <p className="mt-1 text-[10px] text-[var(--ec-faint)]">Open until {new Date(question.expiresAt).toLocaleString(APP_LOCALE)}</p> : null}
     </div>
   );
 };

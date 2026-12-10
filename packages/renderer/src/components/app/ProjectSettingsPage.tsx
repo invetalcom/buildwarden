@@ -1,3 +1,4 @@
+import { APP_LOCALE } from "@buildwarden/shared";
 import { Select } from "../ui/select";
 import { branchSelectOptions } from "../../lib/branch-options";
 import { notifyError } from "../../lib/app-dialogs";
@@ -235,12 +236,12 @@ export const ProjectSettingsPage = ({
   const activeSkillCount = activeIntegratedSkillIds.length;
   let branchChoices: string[] = [];
   if (!isFolderProject) branchChoices = availableBranches.filter(Boolean);
-  const formatTokens = (value: number) => value.toLocaleString();
+  const formatTokens = (value: number) => value.toLocaleString(APP_LOCALE);
   const outcomeSummary = `${projectRunStats.completed} done / ${projectRunStats.failed} failed / ${projectRunStats.cancelled} stopped`;
   const totalRunsLabel =
     projectRunStats.active > 0
-      ? `${projectRunStats.total.toLocaleString()} (${projectRunStats.active.toLocaleString()} active)`
-      : projectRunStats.total.toLocaleString();
+      ? `${projectRunStats.total.toLocaleString(APP_LOCALE)} (${projectRunStats.active.toLocaleString(APP_LOCALE)} active)`
+      : projectRunStats.total.toLocaleString(APP_LOCALE);
   const [forgeStatus, setForgeStatus] = useState<ProjectForgeAuthStatus | null>(null);
   let forgeProviderLabel = "Detecting";
   if (forgeStatus?.provider === "github") forgeProviderLabel = "GitHub";

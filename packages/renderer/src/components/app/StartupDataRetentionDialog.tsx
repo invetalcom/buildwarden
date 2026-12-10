@@ -1,3 +1,4 @@
+import { APP_LOCALE } from "@buildwarden/shared";
 import type { DataRetentionCleanupImpact } from "@buildwarden/shared";
 import { Database, ShieldCheck, Trash2 } from "lucide-react";
 import { Spinner } from "../ui/motion";
@@ -66,7 +67,7 @@ export const StartupDataRetentionDialog = ({ state, onConfirm, onSkip, onRetry }
   }
 
   const deleting = state.status === "deleting";
-  const cutoffLabel = new Date(state.impact.cutoffAt).toLocaleDateString();
+  const cutoffLabel = new Date(state.impact.cutoffAt).toLocaleDateString(APP_LOCALE);
   return (
     <Card data-ui="dialog" className="app-dialog w-full max-w-xl overflow-hidden p-0">
       <div className="px-6 pt-6 pb-4">
@@ -87,7 +88,7 @@ export const StartupDataRetentionDialog = ({ state, onConfirm, onSkip, onRetry }
         {impactRows(state.impact).map((item) => (
           <div key={item.label} className="flex items-center justify-between border-b border-[var(--ec-border)] py-2.5 last:border-b-0">
             <span className="text-sm text-[var(--ec-muted)]">{item.label}</span>
-            <span className="font-mono text-sm font-semibold tabular-nums text-[var(--ec-text)]">{item.count.toLocaleString()}</span>
+            <span className="font-mono text-sm font-semibold tabular-nums text-[var(--ec-text)]">{item.count.toLocaleString(APP_LOCALE)}</span>
           </div>
         ))}
       </div>

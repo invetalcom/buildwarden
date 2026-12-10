@@ -1,3 +1,4 @@
+import { APP_LOCALE } from "@buildwarden/shared";
 import type { RunListItem } from "@buildwarden/shared";
 
 /** "3m", "5h", "2d" — compact enough for a list row on a 360px screen. */
@@ -13,13 +14,13 @@ export const relativeTime = (iso: string | null | undefined, now = Date.now()): 
   if (hours < 24) return `${hours}h`;
   const days = Math.round(hours / 24);
   if (days < 30) return `${days}d`;
-  return new Date(timestamp).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  return new Date(timestamp).toLocaleDateString(APP_LOCALE, { month: "short", day: "numeric" });
 };
 
 export const absoluteTime = (iso: string | null | undefined): string => {
   if (!iso) return "—";
   const timestamp = new Date(iso).getTime();
-  return Number.isFinite(timestamp) ? new Date(timestamp).toLocaleString() : "—";
+  return Number.isFinite(timestamp) ? new Date(timestamp).toLocaleString(APP_LOCALE) : "—";
 };
 
 export const compactNumber = (value: number): string => {

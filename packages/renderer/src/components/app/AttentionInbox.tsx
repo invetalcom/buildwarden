@@ -1,3 +1,4 @@
+import { APP_LOCALE } from "@buildwarden/shared";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Ban, Bell, Check, CheckCheck, CircleArrowUp, CircleCheck, CircleX, Inbox, MessageCircleQuestion, RefreshCw, Search, ShieldAlert, X, type LucideIcon } from "lucide-react";
@@ -192,7 +193,7 @@ export const AttentionInbox = ({ client, onOpenRun, compact = false, triggerVari
           const body = <>
             <span className="flex items-baseline gap-2">
               <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-[var(--ec-text)]">{item.title}</span>
-              <time dateTime={item.createdAt} title={new Date(item.createdAt).toLocaleString()} className="shrink-0 text-[10px] text-[var(--ec-faint)]">{formatRunRelativeTime(item.createdAt)}</time>
+              <time dateTime={item.createdAt} title={new Date(item.createdAt).toLocaleString(APP_LOCALE)} className="shrink-0 text-[10px] text-[var(--ec-faint)]">{formatRunRelativeTime(item.createdAt)}</time>
             </span>
             {item.detail && <span className="line-clamp-2 whitespace-pre-wrap break-words text-xs leading-[1.125rem] text-[var(--ec-muted)]">{item.detail}</span>}
             <span className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[10px] text-[var(--ec-faint)]">

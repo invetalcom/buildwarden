@@ -1,3 +1,4 @@
+import { APP_LOCALE } from "@buildwarden/shared";
 import { Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   APP_SETTING_KEYS,
@@ -468,7 +469,7 @@ export const LandingPage = ({
                       className="size-4 shrink-0"
                     />
                     <span className="min-w-0 flex-1 truncate text-sm font-medium text-[var(--ec-text)]" title={label}>{label}</span>
-                    <span className="min-w-0 max-w-[55%] shrink-0 truncate text-xs text-[var(--ec-muted)]" title={new Date(run.createdAt).toLocaleString()}>
+                    <span className="min-w-0 max-w-[55%] shrink-0 truncate text-xs text-[var(--ec-muted)]" title={new Date(run.createdAt).toLocaleString(APP_LOCALE)}>
                       {projectNames.get(run.projectId) ?? "Unknown project"} · {formatRunRelativeTime(run.createdAt)} · {formatRunDuration(run)}
                     </span>
                     <span className="flex shrink-0 items-center" title={RUN_DISPLAY_STATUS_LABELS[displayStatus]}>

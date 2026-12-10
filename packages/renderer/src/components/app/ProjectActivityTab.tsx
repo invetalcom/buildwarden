@@ -1,3 +1,4 @@
+import { APP_LOCALE } from "@buildwarden/shared";
 import type { ProjectActivityInsightData, ProjectInsightKind, ProjectSnapshot } from "@buildwarden/shared";
 import { Activity, CalendarDays, GitCommitHorizontal, RefreshCw, UsersRound } from "lucide-react";
 import { Spinner } from "../ui/motion";
@@ -20,8 +21,8 @@ interface ProjectActivityTabProps {
   onGenerateInsight: (kind: ProjectInsightKind, modelId?: string) => Promise<void>;
 }
 
-const numberFormatter = new Intl.NumberFormat();
-const compactNumberFormatter = new Intl.NumberFormat(undefined, { notation: "compact", maximumFractionDigits: 1 });
+const numberFormatter = new Intl.NumberFormat(APP_LOCALE);
+const compactNumberFormatter = new Intl.NumberFormat(APP_LOCALE, { notation: "compact", maximumFractionDigits: 1 });
 
 const formatNumber = (value: number): string => numberFormatter.format(value);
 const formatCompactNumber = (value: number): string => compactNumberFormatter.format(value);

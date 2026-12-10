@@ -1,3 +1,4 @@
+import { APP_LOCALE } from "@buildwarden/shared";
 import type {
   ProviderType,
   UsageBucketSize,
@@ -39,7 +40,7 @@ export const USAGE_BREAKDOWN_OPTIONS: ReadonlyArray<{ value: UsageBreakdown; lab
 export const formatUsd = (value: number): string => {
   if (value === 0) return "$0.00";
   if (Math.abs(value) < 0.01) return value < 0 ? "−<$0.01" : "<$0.01";
-  return value.toLocaleString(undefined, { style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return value.toLocaleString(APP_LOCALE, { style: "currency", currency: "USD", currencyDisplay: "narrowSymbol", minimumFractionDigits: 2, maximumFractionDigits: 2 });
 };
 
 /** Axis-friendly money: no cents once values reach whole dollars. */

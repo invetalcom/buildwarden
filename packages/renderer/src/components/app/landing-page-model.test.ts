@@ -113,7 +113,7 @@ describe("landing page model", () => {
   });
 
   it("keeps small numbers exact and compacts large ones", () => {
-    expect(formatCompactNumber(9_999)).toBe((9_999).toLocaleString());
+    expect(formatCompactNumber(9_999)).toBe("9,999");
     expect(formatCompactNumber(67_382_115)).not.toContain("67,382");
   });
 });

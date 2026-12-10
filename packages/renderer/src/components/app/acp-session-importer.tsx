@@ -1,3 +1,4 @@
+import { APP_LOCALE } from "@buildwarden/shared";
 import { useState } from "react";
 import type { AcpAgentSessionSummary, AppSnapshot } from "@buildwarden/shared";
 import { useOptionalBuildWardenClient } from "../../lib/buildwarden-client";
@@ -7,7 +8,7 @@ import { Select } from "../ui/select";
 const formatUpdatedAt = (value: string | null): string => {
   if (!value) return "";
   const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleString(APP_LOCALE);
 };
 
 /**
