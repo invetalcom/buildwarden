@@ -349,7 +349,9 @@ export const LandingPage = ({
   const costTotals = useMemo(() => (costReport ? buildUsageAnalytics(costReport) : null), [costReport]);
   // Hosts report days for this range; anything else cannot be laid over the chart's days.
   const dailyUsage = useMemo(() => (costReport?.bucketSize === "day" ? buildUsageBucketTotals(costReport) : null), [costReport]);
-  const chartDays = useMemo(() => buildHomeChartDays(allRuns, chart.range, dailyUsage), [allRuns, chart.range, dailyUsage]);
+  const recordedDays = snapshot.tokenUsage?.days;
+  const tokensByDay = useMemo(() => (recordedDays ? new Map(recordedDays.map((entry) => [entry.day, entry.tokens])) : null), [recordedDays]);
+  const chartDays = useMemo(() => buildHomeChartDays(allRuns, chart.range, dailyUsage, tokensByDay), [allRuns, chart.range, dailyUsage, tokensByDay]);
   const chartMetrics: HomeChartMetric[] = costSummary ? ["runs", "tokens", "cost"] : ["runs", "tokens"];
 
   // Provider usage follows the chart's range, so both describe the same window.

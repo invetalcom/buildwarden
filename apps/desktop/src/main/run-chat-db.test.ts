@@ -388,6 +388,7 @@ describe("run-scoped chats", () => {
     const standalone = db.createChat(provider.id, model.id, "Standalone question");
 
     db.recordChatTokenUsage(standalone.id, null, 75, 25);
+    expect(db.getSnapshot().tokenUsage?.days?.map((entry) => entry.tokens)).toEqual([100]);
 
     expect(db.getStandaloneChatTokenUsage()).toEqual({ inputTokens: 75, outputTokens: 25 });
     expect(db.getTokenUsageSince("2000-01-01T00:00:00.000Z")).toEqual({ inputTokens: 75, outputTokens: 25 });

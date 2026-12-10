@@ -4199,6 +4199,11 @@ export interface AppSnapshot {
     standaloneChats: TokenUsageTotals;
     today: TokenUsageTotals;
     /**
+     * Tokens per local calendar day (`YYYY-MM-DD`) of the last {@link TOKEN_USAGE_DAY_WINDOW} days,
+     * runs and chats together. Days without usage are left out. Missing on older hosts.
+     */
+    days?: Array<{ day: string; tokens: number }>;
+    /**
      * Mirrors {@link APP_SETTING_KEYS.usageCostTrackingEnabled}. Remote sessions without the admin
      * scope never receive host settings, so this is how they learn whether the dashboard is on.
      */
@@ -4220,6 +4225,9 @@ export const expandRemoteSnapshot = (snapshot: NonNullable<RemoteSnapshotUpdate[
   ...snapshot,
   projects: snapshot.projects.map((project) => ({ ...project, ...deriveProjectRunLists(project.runs) })),
 });
+
+/** How far back `AppSnapshot.tokenUsage.days` goes; covers the longest range of the Home chart. */
+export const TOKEN_USAGE_DAY_WINDOW = 30;
 
 export interface TokenUsageTotals {
   inputTokens: number;

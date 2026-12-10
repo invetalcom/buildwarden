@@ -106,14 +106,16 @@ export interface HomeChartDay {
 
 /**
  * Runs, tokens and cost per local day for the trailing `days` window, oldest first. Runs always
- * come from the run list. While `usage` is given (the cost report's totals per day), tokens and
- * cost both come from it, so the two lanes describe the same usage; otherwise tokens are the sum
- * over the runs created that day and cost is unknown.
+ * come from the run list, cost from `usage` (the cost report's totals per day). Tokens are what the
+ * host recorded that day for runs and chats (`tokensByDay`), the same source as the "today" figure,
+ * so the two agree whether cost is tracked or not. Older hosts send no such days; then tokens come
+ * from the cost report, or else from the runs created that day.
  */
 export const buildHomeChartDays = (
   runs: ReadonlyArray<RunListItem>,
   days: number,
   usage: ReadonlyMap<string, { costUsd: number; tokens: number }> | null,
+  tokensByDay: ReadonlyMap<string, number> | null,
   now = new Date(),
 ): HomeChartDay[] =>
   buildDailyRunActivity(runs, days, now).map((day) => {
@@ -123,7 +125,7 @@ export const buildHomeChartDays = (
       date: day.date,
       runs: day.total,
       failedRuns: day.failed,
-      tokens: usage ? ledger?.tokens ?? 0 : day.tokens,
+      tokens: tokensByDay ? tokensByDay.get(day.key) ?? 0 : usage ? ledger?.tokens ?? 0 : day.tokens,
       cost: usage ? ledger?.costUsd ?? 0 : null,
     };
   });
