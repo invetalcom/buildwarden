@@ -789,12 +789,13 @@ const renderUntrackedDiffSections = async (worktreePath: string, filePaths: read
  * GIT_OPTIONAL_LOCKS=0. `diff-files` covers unstaged changes and `diff-index --cached` staged ones.
  */
 const unstagedDiffArgs = (...options: string[]): string[] => ["diff-files", ...options];
-const stagedDiffArgs = async (git: SimpleGit, ...options: string[]): Promise<string[]> => {
+/** The last commit, or the empty tree in a repository without commits. */
+const diffBase = async (git: SimpleGit): Promise<string> => {
   const hasHead = Boolean((await runGitRaw(git, ["rev-parse", "--verify", "--quiet", "HEAD"]).catch(() => "")).trim());
-  // A repository without commits compares the index against the empty tree.
-  const base = hasHead ? "HEAD" : (await runGitRaw(git, ["hash-object", "-t", "tree", "/dev/null"])).trim();
-  return ["diff-index", "--cached", ...options, base, "--"];
+  return hasHead ? "HEAD" : (await runGitRaw(git, ["hash-object", "-t", "tree", "/dev/null"])).trim();
 };
+const stagedDiffArgs = async (git: SimpleGit, ...options: string[]): Promise<string[]> =>
+  ["diff-index", "--cached", ...options, await diffBase(git), "--"];
 
 const parseNumstatValue = (value: string): number | null => (value === "-" ? null : Number.parseInt(value, 10) || 0);
 
@@ -842,17 +843,19 @@ const mergeNumstatFiles = (groups: readonly RunWorktreeDiffFileStat[][]): RunWor
   };
 };
 
-/** Changed-file statistics without constructing a complete unified patch. */
+/**
+ * Changed-file statistics without constructing a complete unified patch. They compare the files with the
+ * last commit, as a commit of everything would: an edit that was staged and then taken back is no change.
+ */
 export async function computeWorktreeDiffSummary(worktreePath: string): Promise<RunWorktreeDiffSummary> {
   const git = createWorktreeDiffGit(worktreePath);
-  const [status, unstagedOutput, stagedOutput] = await Promise.all([
+  const [status, trackedOutput] = await Promise.all([
     git.status(),
-    runGitRaw(git, unstagedDiffArgs("--numstat", "-z", "--find-renames")),
-    stagedDiffArgs(git, "--numstat", "-z", "--find-renames").then((args) => runGitRaw(git, args)),
+    diffBase(git).then((base) => runGitRaw(git, ["diff-index", "--numstat", "-z", "--find-renames", base, "--"])),
   ]);
   const untracked = (await mapWithConcurrency(status.not_added, 16, (filePath) => summarizeUntrackedFile(worktreePath, filePath)))
     .filter((stat): stat is RunWorktreeDiffFileStat => stat !== null);
-  return mergeNumstatFiles([parseNumstat(unstagedOutput), parseNumstat(stagedOutput), untracked]);
+  return mergeNumstatFiles([parseNumstat(trackedOutput), untracked]);
 }
 
 /**

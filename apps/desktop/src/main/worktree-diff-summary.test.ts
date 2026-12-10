@@ -28,7 +28,7 @@ afterEach(async () => {
 });
 
 describe("worktree diff summary", () => {
-  it("merges staged and unstaged counts and reports untracked binary files", async () => {
+  it("counts staged and unstaged edits and reports untracked binary files", async () => {
     const { repoPath, git } = await createRepository();
     await appendFile(join(repoPath, "app.ts"), "export const staged = true;\n", "utf8");
     await git.add("app.ts");
@@ -47,6 +47,21 @@ describe("worktree diff summary", () => {
     expect(fullDiff).toContain("export const staged = true;");
     expect(fullDiff).toContain("export const unstaged = true;");
     expect(fullDiff).toContain("new file");
+  });
+
+  it("leaves out staged edits that were taken back, as a commit of everything does", async () => {
+    const { repoPath, git } = await createRepository();
+    await appendFile(join(repoPath, "app.ts"), "export const staged = true;\n", "utf8");
+    await writeFile(join(repoPath, "staged-new.ts"), "export {};\n", "utf8");
+    await git.add(["app.ts", "staged-new.ts"]);
+    await writeFile(join(repoPath, "app.ts"), "export const value = 1;\n", "utf8");
+    await rm(join(repoPath, "staged-new.ts"));
+    await writeFile(join(repoPath, "old.ts"), "export const renamed = false;\n", "utf8");
+
+    const summary = await computeWorktreeDiffSummary(repoPath);
+    expect(summary).toEqual({ files: [{ path: "old.ts", additions: 1, deletions: 1 }], totalFiles: 1, totalAdditions: 1, totalDeletions: 1 });
+    await git.add(["-A"]);
+    expect((await git.diff(["--cached", "--name-only"])).trim()).toBe("old.ts");
   });
 
   it("preserves previous and current paths for staged renames", async () => {
