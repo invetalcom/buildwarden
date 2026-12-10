@@ -2,6 +2,7 @@ import { useId, useMemo, useState, type KeyboardEvent } from "react";
 import { Check, GitBranch, Search } from "lucide-react";
 import { cn } from "../../lib/cn";
 import { orderBranchNames } from "../../lib/branch-options";
+import { Input } from "../ui/input";
 import { useActiveOption } from "../ui/use-active-option";
 
 /** Shorter lists are read at a glance and need no filter. */
@@ -46,14 +47,14 @@ export const BranchPickerList = ({ branches, selected, onSelect, disabled = fals
       {filterable ? (
         <div className="relative">
           <Search className="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-[var(--ec-faint)]" aria-hidden />
-          <input
+          <Input
             type="search"
             value={query}
             placeholder={`Filter ${String(branches.length)} branches`}
             aria-label={`Filter ${label.toLowerCase()}`}
             aria-controls={listId}
             aria-activedescendant={visible.length > 0 ? optionId(activeIndex) : undefined}
-            className="h-7 w-full rounded-md border border-[var(--ec-border)] bg-[var(--ec-input)] pl-7 pr-2 text-xs text-[var(--ec-text)] outline-none placeholder:text-[var(--ec-faint)] focus:border-[var(--ec-accent-ring)]"
+            className="h-7 pl-7 pr-2 text-xs"
             onChange={(event) => {
               setQuery(event.target.value);
               // -1 highlights the first match.
