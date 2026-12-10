@@ -174,7 +174,8 @@ export const ChatTranscriptEntryView = ({ item, metadata, showLoading, copied, o
     return <RunUserInputRequestCard key={requestId} runId={chatId ?? ""} requestId={requestId}
       title={item.title} content={item.content} timestamp={timestamp} questions={questions}
       answers={readUserInputAnswers(metadata)} resolved={metadata.requestStatus === "resolved"}
-      disabled={!canAnswer || !chatId || metadata.requestStatus !== "opened" || !client.capabilities.chatMutations}
+      closed={!canAnswer || !chatId || metadata.requestStatus !== "opened"}
+      disabled={!client.capabilities.chatMutations}
       onSubmitAnswers={(answers) => client.respondToChatUserInput(chatId!, requestId, answers)} />;
   }
   const props = { item, metadata, timestamp };

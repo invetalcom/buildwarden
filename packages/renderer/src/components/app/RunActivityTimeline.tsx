@@ -29,6 +29,7 @@ import {
   getLatestPlanDecisionText,
   getToolBatchStableId,
   isRunCancellationStep,
+  readUserInputQuestions,
   shouldAutoCollapseReasoning,
   type ActivityEntry,
   type RunActivityRun,
@@ -93,6 +94,11 @@ const estimateSingleEntrySize = (
     error: 120,
   };
   if (isRunCancellationStep(entry.step)) return fixedSizes.status!;
+  // A settled question is collapsed to its answers.
+  if (entry.step.eventType === "user-input-requested" && entry.metadata.requestStatus !== "opened") {
+    const questionCount = readUserInputQuestions(entry.metadata).length;
+    if (questionCount > 0) return 40 + (questionCount > 1 ? questionCount * 18 : 0);
+  }
   const fixedSize = fixedSizes[entry.step.eventType];
   if (fixedSize !== undefined) return fixedSize;
 

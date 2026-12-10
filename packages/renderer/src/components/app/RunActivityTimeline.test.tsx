@@ -112,7 +112,9 @@ describe("run activity timeline shaping", () => {
     );
 
     expect(markup).toContain("Implemented the change");
-    expect(markup).toContain("Which scope?");
+    // The run is over, so its question is collapsed to a line.
+    expect(markup).toContain("Not answered");
+    expect(markup).toContain("Scope");
     expect(markup).toContain("pnpm test");
     expect(markup).toContain("Failure detail");
   });

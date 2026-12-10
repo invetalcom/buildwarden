@@ -271,10 +271,9 @@ type UserInputRequest = {
 
 const readUserInputRequest = (
   entry: Extract<ActivityEntry, { kind: "single" }>,
-  context: ActivityRenderContext,
   requestKind: string,
 ): UserInputRequest | null => {
-  if (context.readOnly || requestKind !== "user-input") return null;
+  if (requestKind !== "user-input") return null;
   const requestId = firstMetadataString(entry.metadata.userInputRequestId, entry.metadata.requestId);
   const questions = readUserInputQuestions(entry.metadata);
   return requestId && questions.length > 0 ? { requestId, questions } : null;
@@ -300,7 +299,9 @@ const UserInputRequestActivityEntry = ({
     questions={request.questions}
     answers={readUserInputAnswers(entry.metadata)}
     resolved={resolved}
-    disabled={context.busy || !context.isRunActive}
+    closed={context.readOnly || !context.isRunActive || entry.metadata.requestStatus === "cancelled"}
+    answeredByCoordinator={entry.metadata.answeredBy === "coordinator"}
+    disabled={context.busy}
     onSubmitAnswers={context.onSubmitUserInputAnswers ? (answers) => context.onSubmitUserInputAnswers?.(context.run, request.requestId, answers) : undefined}
   />
 );
@@ -366,7 +367,7 @@ const renderRequestActivityEntry = (entry: Extract<ActivityEntry, { kind: "singl
   const fallbackRequestKind = entry.step.eventType.startsWith("approval") ? "approval" : "user-input";
   const requestKind = firstMetadataString(entry.metadata.requestKind) ?? fallbackRequestKind;
   const resolved = entry.step.eventType === "approval-resolved" || entry.metadata.requestStatus === "resolved";
-  const userInputRequest = readUserInputRequest(entry, context, requestKind);
+  const userInputRequest = readUserInputRequest(entry, requestKind);
   return (
     <AgentLogRow tone="request" label="Request" time={context.rowTime(new Date(entry.step.createdAt).toLocaleTimeString())}>
       {userInputRequest

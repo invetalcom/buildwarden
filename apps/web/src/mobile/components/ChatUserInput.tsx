@@ -14,7 +14,8 @@ export function ChatUserInput({ step, active }: { step: ChatStepRecord; active: 
     <RunUserInputRequestCard key={requestId} runId={step.chatId} requestId={requestId}
       title={step.title} content={step.content} timestamp={new Date(step.createdAt).toLocaleTimeString()}
       questions={questions} answers={readUserInputAnswers(metadata)} resolved={metadata.requestStatus === "resolved"}
-      disabled={!active || metadata.requestStatus !== "opened" || !client.capabilities.chatMutations}
+      closed={!active || metadata.requestStatus !== "opened"}
+      disabled={!client.capabilities.chatMutations}
       onSubmitAnswers={(answers) => client.respondToChatUserInput(step.chatId, requestId, answers)} />
   </BuildWardenClientProvider></div>;
 }

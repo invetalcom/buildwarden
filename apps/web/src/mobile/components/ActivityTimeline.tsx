@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import { LoadingBar, Spinner, ToolResultImages } from "@buildwarden/renderer";
-import { BuildWardenClientProvider, CouncilAppliedFindings, useOptionalBuildWardenClient, VisualReplyView } from "@buildwarden/renderer/response-content";
+import { AnsweredQuestions, BuildWardenClientProvider, CouncilAppliedFindings, useOptionalBuildWardenClient, VisualReplyView } from "@buildwarden/renderer/response-content";
 import type { BuildWardenClient } from "@buildwarden/renderer";
 import { readVisualReplyMetadata } from "@buildwarden/shared";
 import { ResponseCitationActions, ResponseCitationContext, revealRenderedResponse, type ResponseCitation } from "@buildwarden/renderer/response-content";
@@ -18,6 +18,8 @@ import {
   buildActivityEntries,
   describeActivityDetail,
   describeToolTarget,
+  readUserInputAnswers,
+  readUserInputQuestions,
   toolLabel,
   withoutWorkspaceCd,
   workspaceRelativePath,
@@ -140,6 +142,23 @@ const SingleRowView = ({
         <Info className="size-3 shrink-0" />
         <span className="truncate">{step.title}</span>
         <span className="ml-auto shrink-0">{relativeTime(step.createdAt)}</span>
+      </div>
+    );
+  }
+
+  // A question still waiting for its answer is asked in the card above the composer.
+  const questions = step.eventType === "user-input-requested" && metadata.requestStatus === "resolved" ? readUserInputQuestions(metadata) : [];
+  if (questions.length > 0) {
+    return (
+      <div className="px-3 py-1">
+        <AnsweredQuestions
+          requestId={step.id}
+          questions={questions}
+          answers={readUserInputAnswers(metadata)}
+          answered
+          byCoordinator={metadata.answeredBy === "coordinator"}
+          timestamp={relativeTime(step.createdAt)}
+        />
       </div>
     );
   }
