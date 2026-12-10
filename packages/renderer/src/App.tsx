@@ -121,6 +121,7 @@ type RunFollowUpRequestOptions = RunFollowUpOptions & { mode: RunListItem["mode"
 const AllRunsPage = lazy(() => import("./components/app/AllRunsPage").then((m) => ({ default: m.AllRunsPage })));
 const BookmarkDetailPage = lazy(() => import("./components/app/BookmarkDetailPage").then((m) => ({ default: m.BookmarkDetailPage })));
 import { AppTitleBar, TitleBarButton } from "./components/app/AppTitleBar";
+import { promptTitle } from "./components/app/run-summary-format";
 import { AppStatusBar } from "./components/app/AppStatusBar";
 import { StatusBarSlotsProvider } from "./lib/status-bar";
 import { StatusBarSlotsContext } from "./lib/status-bar-slots";
@@ -5432,12 +5433,15 @@ export const App = () => {
   // True while the title bar names the open run; the run page then drops its own copy of the title.
   const titleBarNamesRun = showCustomWindowsTitleBar && !settingsOpen && !landingSelected && !allRunsSelected && !chatsSelected && !bookmarksSelected
     && isAgentRunDetailView && Boolean(selectedRun);
+  const openChat = selectedChat && chatDetail?.chat.id === selectedChat.id ? chatDetail.chat : null;
   const titleBarTitle = (
     <>
       {selectedProject && !settingsOpen && !landingSelected && !allRunsSelected && !chatsSelected && !bookmarksSelected ? (
         <><span>{selectedProject.project.name}</span><span className="px-1.5 text-[var(--ec-faint)]">/</span></>
       ) : null}
-      <span className="text-[var(--ec-text)]">{pageTitle}</span>
+      {chatsSelected && !settingsOpen && openChat ? (
+        <><span>{pageTitle}</span><span className="px-1.5 text-[var(--ec-faint)]">/</span><span className="text-[var(--ec-text)]">{promptTitle(sessionTitle(openChat), "Untitled chat")}</span></>
+      ) : <span className="text-[var(--ec-text)]">{pageTitle}</span>}
     </>
   );
 
