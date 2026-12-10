@@ -39,14 +39,15 @@ export interface LimitsProbe {
 }
 export const fingerprint = (value: string) => createHash("sha256").update(value).digest("hex");
 
+/** One target per local login behind the connected provider accounts. A CLI nobody connected is left out. */
 export function subscriptionTargets(providers: readonly ProviderAccountRecord[], resolveTarget: (target: LimitsTarget) => LimitsTarget | null = (target) => target): LimitsTarget[] {
   const targets: LimitsTarget[] = [];
   for (const providerType of ["codex-cli", "claude-code", "cursor-agent"] as const) {
     const candidates = providers.filter((p) => p.providerType === providerType);
     const seen = new Set<string>();
-    for (const p of [...candidates, null]) {
+    for (const p of candidates) {
       let config: Record<string, unknown> = {};
-      try { config = record(JSON.parse(p?.configJson ?? "{}")); } catch { /* Use provider defaults. */ }
+      try { config = record(JSON.parse(p.configJson ?? "{}")); } catch { /* Use provider defaults. */ }
       let home = providerType === "codex-cli" ? nonempty(config[PROVIDER_CONFIG_CODEX_HOME_PATH_KEY]) || process.env.CODEX_HOME || join(homedir(), ".codex")
         : providerType === "claude-code" ? process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude") : "cursor-login";
       if (providerType !== "cursor-agent") {
@@ -59,7 +60,7 @@ export function subscriptionTargets(providers: readonly ProviderAccountRecord[],
       const identity = process.platform === "win32" ? home.toLowerCase() : home;
       if (seen.has(identity)) continue;
       const key = providerType + ":" + fingerprint(identity);
-      const target = resolveTarget({ id: p?.id ?? providerType, key, providerType, label: p?.label ?? ({ "codex-cli": "Codex", "claude-code": "Claude", "cursor-agent": "Cursor" }[providerType]), config });
+      const target = resolveTarget({ id: p.id, key, providerType, label: p.label, config });
       if (!target) continue;
       seen.add(identity);
       targets.push(target);

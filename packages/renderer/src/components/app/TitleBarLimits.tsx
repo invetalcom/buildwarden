@@ -92,7 +92,7 @@ function LimitsPopover({ client, onClose, onOpenLimits, trigger, id, anchor }: {
   </dialog>, document.body);
 }
 
-/** Mounted only when an installed provider reports limits. The status bar variant shows the busiest window. */
+/** Mounted only when a connected provider reports limits. The status bar variant shows the busiest window. */
 export function TitleBarLimits({ client, onOpenLimits, variant = "titlebar" }: { client: BuildWardenClient; onOpenLimits: () => void; variant?: "titlebar" | "statusbar" }) {
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
