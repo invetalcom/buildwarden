@@ -262,13 +262,14 @@ export class CouncilRunService extends AppService<
     project: ProjectRecord,
     configuredWorktreeRoot: string | undefined,
   ): ReturnType<RunLifecycleService["prepareContinuationWorkspace"]> {
+    const label = `review ${parent.title ?? parent.prompt}`;
     const source = { ...parent, worktreePath: this.services.workspaceGuard.getEffectiveRunWorkspacePath(parent, project) };
     if (round.kind === "code" || existsSync(source.worktreePath)) {
-      return this.services.runLifecycle.prepareContinuationWorkspace(source, project, true, configuredWorktreeRoot, true);
+      return this.services.runLifecycle.prepareContinuationWorkspace(source, project, true, configuredWorktreeRoot, true, label);
     }
     // The run's workspace is gone, and its branch may be too. A text review only needs the project.
     const branchName = parent.workspaceVcs === "git" ? await this.services.runLifecycle.resolveWorktreeStartPoint(project, project.baseBranch) : parent.branchName;
-    return this.services.runLifecycle.prepareContinuationWorkspace({ ...source, branchName }, project, false, configuredWorktreeRoot, true);
+    return this.services.runLifecycle.prepareContinuationWorkspace({ ...source, branchName }, project, false, configuredWorktreeRoot, true, label);
   }
 
   private async startCouncilChild(

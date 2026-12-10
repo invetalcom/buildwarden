@@ -1,3 +1,5 @@
+import { Select } from "../ui/select";
+import { branchSelectOptions } from "../../lib/branch-options";
 import { notifyError } from "../../lib/app-dialogs";
 import { WorkspaceSetupProfiles } from "./WorkspaceSetupProfiles";
 import {
@@ -604,41 +606,20 @@ export const ProjectSettingsPage = ({
             <SettingsRow
               title="Base branch"
               description="Used for new worktrees, Project Lab, Loops, and as the default PR or merge target. Local runs still use the current checkout."
-              align="start"
             >
-              <div className={`${rowControlClass} min-w-0 overflow-hidden rounded-md border border-[var(--ec-border)] bg-[var(--ec-panel-soft)]`}>
-                <div className="flex items-center justify-between gap-3 border-b border-[var(--ec-border)] px-3 py-2">
-                  <div className="flex min-w-0 items-center gap-2 text-xs font-medium text-[var(--ec-text)]">
-                    <GitBranch className="size-3.5 shrink-0 text-[var(--ec-accent)]" />
-                    <span className="truncate">Base branch</span>
-                  </div>
-                  <span className="shrink-0 font-mono text-[11px] text-[var(--ec-faint)]">{branchChoices.length}</span>
-                </div>
-                <div className="app-scrollbar max-h-56 overflow-y-auto p-1.5">
-                  {branchChoices.map((branch) => {
-                    const selected = project.project.baseBranch === branch;
-                    return (
-                      <button
-                        key={branch}
-                        type="button"
-                        className={cn(
-                          "flex h-8 w-full items-center gap-2 rounded px-2 text-left font-mono text-xs transition",
-                          selected
-                            ? "bg-[var(--ec-accent-soft)] text-[var(--ec-text)]"
-                            : "text-[var(--ec-muted)] hover:bg-[var(--ec-hover)] hover:text-[var(--ec-text)]",
-                        )}
-                        disabled={busy || !canChangeBaseBranch}
-                        // App reports the failure in its error banner before rethrowing.
-                        onClick={() => void Promise.resolve(onProjectBaseBranchChange(branch)).catch(() => undefined)}
-                      >
-                        <GitBranch className="size-3.5 shrink-0" />
-                        <span className="truncate">{branch}</span>
-                        {selected ? <span className="ml-auto size-1.5 shrink-0 rounded-full bg-[var(--ec-accent)]" /> : null}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
+              <Select
+                className={rowControlClass}
+                triggerClassName="font-mono text-xs"
+                ariaLabel="Base branch"
+                value={project.project.baseBranch}
+                options={branchSelectOptions([project.project.baseBranch, ...branchChoices], project.project.baseBranch)}
+                disabled={busy || !canChangeBaseBranch}
+                searchable
+                searchPlaceholder={`Filter ${String(branchChoices.length)} branches`}
+                maxMenuHeightPx={320}
+                // App reports the failure in its error banner before rethrowing.
+                onValueChange={(branch) => void Promise.resolve(onProjectBaseBranchChange(branch)).catch(() => undefined)}
+              />
             </SettingsRow>
           ) : null}
 

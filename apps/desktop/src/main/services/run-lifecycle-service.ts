@@ -181,6 +181,7 @@ export class RunLifecycleService extends AppService<
           startPoint,
           configuredWorktreeRoot,
           workspaceSetupProfile?.dependencies !== "isolated",
+          displayPrompt,
         );
         branchName = gitWorkspace.branchName;
         worktreePath = gitWorkspace.worktreePath;
@@ -352,6 +353,7 @@ export class RunLifecycleService extends AppService<
           input.includeWorkspaceChanges !== false,
           configuredWorktreeRoot,
           workspaceSetupProfile?.dependencies !== "isolated",
+          userText,
         );
       },
     );
@@ -472,6 +474,7 @@ export class RunLifecycleService extends AppService<
     project: ProjectRecord,
     includeWorkspaceChanges: boolean,
     configuredWorkspaceRoot: string | undefined,
+    label: string,
     workspaceId: string,
   ): Pick<RunRecord, "workspaceType" | "workspaceVcs" | "branchName" | "worktreePath"> {
     if (sourceRun.workspaceVcs === "folder") {
@@ -483,7 +486,7 @@ export class RunLifecycleService extends AppService<
     }
     return {
       workspaceType: "worktree", workspaceVcs: "git",
-      ...this.gitService.planRunWorktree(project.repoPath, project.name, workspaceId, configuredWorkspaceRoot),
+      ...this.gitService.planRunWorktree(project.repoPath, project.name, workspaceId, configuredWorkspaceRoot, label),
     };
   }
 
@@ -493,6 +496,8 @@ export class RunLifecycleService extends AppService<
     includeWorkspaceChanges: boolean,
     configuredWorkspaceRoot: string | undefined,
     shareDependencies: boolean,
+    /** What the new run is about; its branch is named after it. */
+    label: string,
     workspaceId: string = crypto.randomUUID(),
   ): Promise<Pick<RunRecord, "workspaceType" | "workspaceVcs" | "branchName" | "worktreePath">> {
     if (sourceRun.workspaceVcs === "folder") {
@@ -525,6 +530,7 @@ export class RunLifecycleService extends AppService<
       sourceRun.branchName,
       configuredWorkspaceRoot,
       shareDependencies,
+      label,
     );
     if (includeWorkspaceChanges) {
       try {

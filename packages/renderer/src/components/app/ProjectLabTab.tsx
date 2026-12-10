@@ -1,3 +1,4 @@
+import { branchSelectOptions } from "../../lib/branch-options";
 import type { ProjectLabEventRecord, ProjectLabMode, ProjectLabSettings, ProjectSnapshot, ProviderType, UnifiedProviderFamily } from "@buildwarden/shared";
 import { Bot, ChevronDown, ChevronRight, ExternalLink, FileText, Rocket, ShieldCheck, Sparkles, Trash2 } from "lucide-react";
 import { Spinner } from "../ui/motion";
@@ -279,7 +280,10 @@ export const ProjectLabTab = ({
                   <Select
                     value={selectedBaseBranch}
                     onValueChange={onBaseBranchChange}
-                    options={normalizedBranchOptions.map((branch) => ({ value: branch, label: branch }))}
+                    options={branchSelectOptions(normalizedBranchOptions, selectedBaseBranch)}
+                    searchable
+                    searchPlaceholder="Filter branches"
+                    maxMenuHeightPx={280}
                   />
                 </label>
               ) : null}

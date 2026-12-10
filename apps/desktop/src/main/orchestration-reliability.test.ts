@@ -681,8 +681,9 @@ describe("child launch ownership", () => {
 
     expect(recorded).toHaveLength(1);
     expect(recorded[0]?.payload).toMatchObject({ phase: "preparing", workspace: { workspaceType: "worktree", worktreePath: expect.any(String) } });
-    const workspaceId = (prepare.mock.calls[0] as unknown[] | undefined)?.[5];
-    expect(String((recorded[0]?.payload.workspace as { branchName: string }).branchName)).toContain(String(workspaceId));
+    // The planned branch is named after the task, plus the start of the id the workspace is created with.
+    const workspaceId = String((prepare.mock.calls[0] as unknown[] | undefined)?.[6]);
+    expect((recorded[0]?.payload.workspace as { branchName: string }).branchName).toBe(`new-${workspaceId.slice(0, 8)}`);
     expect(discard).toHaveBeenCalledWith(dir, recorded[0]?.payload.workspace);
     expect(db.listPendingOrchestrationEffects({ taskId: task.id })).toEqual([]);
   });

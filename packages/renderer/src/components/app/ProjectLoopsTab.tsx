@@ -1,3 +1,4 @@
+import { branchSelectOptions } from "../../lib/branch-options";
 import { confirmAction } from "../../lib/app-dialogs";
 import type {
   ProjectLoopAvailability,
@@ -1075,10 +1076,10 @@ export const ProjectLoopsTab = ({
                 <Select
                   value={baseBranch || project.project.baseBranch}
                   onValueChange={setBaseBranch}
-                  options={(normalizedBranchOptions.length ? normalizedBranchOptions : [project.project.baseBranch]).map((branch) => ({
-                    value: branch,
-                    label: branch,
-                  }))}
+                  options={branchSelectOptions([...normalizedBranchOptions, project.project.baseBranch], baseBranch || project.project.baseBranch)}
+                  searchable
+                  searchPlaceholder="Filter branches"
+                  maxMenuHeightPx={280}
                 />
               </label>
               <label className="space-y-1.5">

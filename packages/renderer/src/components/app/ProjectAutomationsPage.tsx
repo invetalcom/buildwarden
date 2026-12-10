@@ -1,3 +1,4 @@
+import { orderBranchNames } from "../../lib/branch-options";
 import { confirmAction } from "../../lib/app-dialogs";
 import {
   AUTOMATION_TRIGGER_LABELS,
@@ -364,7 +365,7 @@ export const ProjectAutomationsPage = ({
     }
   };
 
-  const branchOptions = [...new Set([...availableBranches, projectBaseBranch].filter(Boolean))]
+  const branchOptions = orderBranchNames([...availableBranches, projectBaseBranch], projectBaseBranch)
     .map((branch) => ({ value: branch, label: branch }));
 
   return (

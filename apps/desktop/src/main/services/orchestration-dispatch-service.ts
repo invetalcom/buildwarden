@@ -84,7 +84,7 @@ export class OrchestrationDispatchService extends AppService<
     // anything is created, so if the app stops at any point before the run exists, startup finds
     // it and removes whatever part of the workspace was made before requeueing the task.
     const workspaceId = crypto.randomUUID();
-    const plannedWorkspace = this.services.runLifecycle.planContinuationWorkspace(coordinator, project, true, configuredWorktreeRoot, workspaceId);
+    const plannedWorkspace = this.services.runLifecycle.planContinuationWorkspace(coordinator, project, true, configuredWorktreeRoot, task.title, workspaceId);
     let launch = this.db.createOrchestrationEffect({
       orchestrationId: task.orchestrationId, taskId: task.id, kind: "launch-child",
       payload: { workspace: plannedWorkspace, phase: "preparing" },
@@ -98,6 +98,7 @@ export class OrchestrationDispatchService extends AppService<
         true,
         configuredWorktreeRoot,
         workspaceSetupProfile?.dependencies !== "isolated",
+        task.title,
         workspaceId,
       );
       launch = this.db.updateOrchestrationEffect(launch.id, { payload: { workspace, phase: "prepared" } });
