@@ -6,7 +6,7 @@ import { useBuildWardenClient } from "../../lib/buildwarden-client";
 import { Button } from "../ui/button";
 import { SegmentedControl } from "../ui/segmented-control";
 import { RunDiffLoadError } from "./RunDiffLoadError";
-import { diffTextHasFilePath } from "./git-diff-detect";
+import { diffTextHasFilePath, summarizeDiffStats } from "./git-diff-detect";
 import { writeClipboardText } from "../../lib/clipboard";
 
 const CodeMirrorFileViewer = lazy(async () => {
@@ -238,8 +238,10 @@ export const RunFilePanel = ({
     }
     return diffLoaded && loadedDiffHasFile(diffText, displayPath);
   }, [diffLoaded, diffSummary, diffText, displayPath]);
-  // A deleted file has nothing but its diff to show.
-  const deleted = hasFileDiff && result?.unavailableReason === "not-found";
+  // A deleted file has nothing but its diff to show. Only its exact path counts: a reference to a file
+  // that does not exist may merely end like a changed one.
+  const deleted = result?.unavailableReason === "not-found" && (diffSummary ?? summarizeDiffStats(diffLoaded ? diffText : "")).files
+    .some((file) => file.path.replace(/\\/g, "/") === displayPath.replace(/\\/g, "/"));
   const view: FilePanelView = hasFileDiff && (deleted || selectedView === "diff") ? "diff" : "file";
   const message = unavailableMessage(result, loading, error);
 
