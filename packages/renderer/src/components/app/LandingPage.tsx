@@ -470,7 +470,7 @@ export const LandingPage = ({
                       className="size-4 shrink-0"
                     />
                     <span className="min-w-0 flex-1 truncate text-sm font-medium text-[var(--ec-text)]" title={label}>{label}</span>
-                    <span className="min-w-0 max-w-[55%] shrink-0 truncate text-xs text-[var(--ec-muted)]" title={new Date(run.createdAt).toLocaleString(APP_LOCALE)}>
+                    <span className="min-w-0 max-w-[55%] shrink-0 truncate text-xs text-[var(--ec-muted)]" title={new Date(runActivityTime(run)).toLocaleString(APP_LOCALE)}>
                       {projectNames.get(run.projectId) ?? "Unknown project"} · {formatRunRelativeTime(runActivityTime(run))} · {formatRunDuration(run)}
                     </span>
                     <span className="flex shrink-0 items-center" title={RUN_DISPLAY_STATUS_LABELS[displayStatus]}>
