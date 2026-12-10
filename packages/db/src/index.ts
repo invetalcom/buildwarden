@@ -431,6 +431,8 @@ const applyDerivedRunStep = (
   }
 };
 
+const LIVE_RUN_STATUSES = new Set<RunStatus>(["queued", "preparing", "running"]);
+
 export class BuildWardenDatabase {
   private settingsRevision = 0;
   getSettingsRevision(): number { return this.settingsRevision; }
@@ -3226,7 +3228,7 @@ export class BuildWardenDatabase {
   }
 
   /** Closes the questions an earlier turn of the run left open; nothing can answer them any more. */
-  closeRunUserInputRequests(runId: string): void {
+  private closeRunUserInputRequests(runId: string): void {
     const open = this.all<{ id: string; metadataJson: string }>(
       `select id, metadata_json as metadataJson from run_steps
        where run_id = ? and event_type = 'user-input-requested'
@@ -5070,6 +5072,8 @@ export class BuildWardenDatabase {
     const startedAt = existing.startedAt ?? (status === "running" || status === "preparing" ? timestamp : null);
     const finishedAt =
       status === "completed" || status === "failed" || status === "cancelled" ? timestamp : existing.finishedAt;
+    // A run stopped while it asked something would read as waiting for input again once it is live.
+    if (LIVE_RUN_STATUSES.has(status) && !LIVE_RUN_STATUSES.has(existing.status)) this.closeRunUserInputRequests(runId);
 
     this.run(
       `

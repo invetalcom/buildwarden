@@ -186,10 +186,12 @@ describe("run-scoped chats", () => {
     expect(isRunWaitingForInput(db.getRun(run.id))).toBe(true);
     db.updateRunStatus(run.id, "cancelled");
     expect(isRunWaitingForInput(db.getRun(run.id))).toBe(false);
+    // Orchestration recovery reads the question of a run that was stopped.
+    expect(db.getRun(run.id).pendingUserInputRequest).toBe(true);
 
-    db.closeRunUserInputRequests(run.id);
-    db.updateRunStatus(run.id, "running");
-    expect(isRunWaitingForInput(db.getRun(run.id))).toBe(false);
+    // A follow-up prepares its turn first, and must not show the old question meanwhile.
+    expect(isRunWaitingForInput(db.updateRunStatus(run.id, "preparing"))).toBe(false);
+    expect(isRunWaitingForInput(db.updateRunStatus(run.id, "running"))).toBe(false);
     const metadata = new Map(db.getRunSteps(run.id).map((step) => [step.id, JSON.parse(step.metadataJson) as unknown]));
     expect(metadata.get(open.id)).toEqual({ requestKind: "user-input", requestStatus: "cancelled" });
     expect(metadata.get(answered.id)).toEqual({ requestKind: "user-input", requestStatus: "resolved" });

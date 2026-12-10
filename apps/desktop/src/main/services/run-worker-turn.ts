@@ -138,8 +138,6 @@ export class RunWorkerTurn extends AppService<RunWorkerTurnDependencies> {
       this.budgetTimer.unref?.();
     }
 
-    // A run stopped while it asked something would read as waiting for input again once it is live.
-    this.db.closeRunUserInputRequests(run.id);
     const runningRun = this.db.updateRunStatus(run.id, "running");
     this.services.workspaceGuard.updateWorktreeStatus(run, "busy");
     // Step events intentionally omit their full run row on the remote wire. Publish the status
