@@ -1,3 +1,4 @@
+import { statusLabel } from "./run-display-status";
 import {
   extractAttachmentNamesFromMetadata,
   extractStoredAttachmentsFromMetadata,
@@ -115,7 +116,7 @@ const SubagentEntry = ({ metadata, timestamp, showLoading }: Omit<EntryViewProps
         <div className="flex min-w-0 items-center gap-2">
           {running ? <Spinner className="h-4 w-4 shrink-0 text-[color:var(--ec-info)]" /> : <Bot className="h-4 w-4 shrink-0 text-[color:var(--ec-muted)]" />}
           <p className="truncate text-sm font-medium text-[color:var(--ec-text)]">Subagent{subagent.name ? `: ${subagent.name}` : ""}</p>
-          <span className="chat-panel-kicker">{subagent.status}</span>
+          <span className="chat-panel-kicker">{statusLabel(subagent.status)}</span>
         </div>
         <span className="chat-message-time">{timestamp}</span>
       </div>

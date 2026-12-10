@@ -223,18 +223,21 @@ export const SidebarRunSections = ({ projects, organization = EMPTY_RUN_ORGANIZA
     {sections.map((section) => {
       const showHeader = uncategorizedSection || section.id !== UNCATEGORIZED_RUN_SECTION_ID;
       const collapsed = showHeader && preferences.collapsed.includes(section.id) && !automaticallyExpandedSections.has(section.id);
-      const title = section.id === UNCATEGORIZED_RUN_SECTION_ID ? `${section.name} (${recentRunDays} ${recentRunDays === 1 ? "day" : "days"})` : section.name;
+      // "Show older runs" lifts the age limit, so the header only names the limit while it applies.
+      const ageLimit = section.id === UNCATEGORIZED_RUN_SECTION_ID && !preferences.includeOlderRuns
+        ? recentRunDays === 1 ? "last day" : `last ${String(recentRunDays)} days` : null;
+      const title = ageLimit ? `${section.name}, ${ageLimit}` : section.name;
       return <section key={section.id} aria-label={showHeader ? `${section.name} run section` : "Uncategorized runs"} data-run-section={section.id}
         className={cn("group/section rounded-md", dropTarget === section.id && "bg-[var(--ec-accent-soft)]")}
         onDragOver={(event) => { if (acceptsDrag(event) && (section.id === UNCATEGORIZED_RUN_SECTION_ID || canOrganizeEntity(section.id))) { event.preventDefault(); event.stopPropagation(); event.dataTransfer.dropEffect = "move"; setDropTarget(section.id); } }}
         onDragLeave={(event) => { if (!(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget))) setDropTarget(null); }}
         onDrop={(event) => dropRun(event, section.id, section.name)}>
         {showHeader && <div className="mb-0.5 flex items-center gap-1 pr-1">
-          <button type="button" aria-expanded={!collapsed} aria-label={`${title}, ${section.count} runs`} className={cn("flex min-w-0 flex-1 items-center text-left text-[var(--ec-text)]", headerStyles.button)}
+          <button type="button" aria-expanded={!collapsed} aria-label={`${title}, ${section.count} runs`} title={ageLimit ? `Runs in no section that you worked on in the ${ageLimit}. Older ones are hidden, not deleted; User Settings > Sidebar changes the limit.` : undefined} className={cn("flex min-w-0 flex-1 items-center text-left text-[var(--ec-text)]", headerStyles.button)}
             onClick={() => toggleSection(section.id, collapsed)}>
             {collapsed ? <ChevronRight className={cn("shrink-0", headerStyles.icon)} /> : <ChevronDown className={cn("shrink-0", headerStyles.icon)} />}
             <span aria-hidden="true" data-section-color={section.color} className={cn("shrink-0 rounded-full ring-1 ring-inset ring-black/15", headerStyles.dot)} style={{ backgroundColor: section.color }} />
-            <span className={cn("ml-0.5 min-w-0 flex-1 truncate font-medium text-[var(--ec-muted)]", headerStyles.title)}>{title}</span><InstanceBadge entityId={section.id} />
+            <span className={cn("ml-0.5 min-w-0 flex-1 truncate font-medium text-[var(--ec-muted)]", headerStyles.title)}>{section.name}{ageLimit ? <span className="font-normal text-[var(--ec-faint)]"> · {ageLimit}</span> : null}</span><InstanceBadge entityId={section.id} />
           </button>
           {canOrganizeEntity(section.id) && <button type="button" ref={menu === section.id ? menuAnchor : undefined}
             aria-label={`Manage ${section.name} section`} aria-expanded={menu === section.id} disabled={busy}

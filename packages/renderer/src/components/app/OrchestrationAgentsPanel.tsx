@@ -1,3 +1,4 @@
+import { statusLabel } from "./run-display-status";
 import { useLatestRef } from "../../lib/use-latest-ref";
 import {
   type OrchestrationAdoptionPreview,
@@ -349,7 +350,7 @@ export const OrchestrationAgentsPanel = ({
       <header className="shrink-0 border-b border-[var(--ec-border)] px-3 py-2">
         <div className="flex flex-wrap items-center gap-2">
           <Badge dot tone={detail.orchestration.status === "active" || detail.orchestration.status === "waiting" ? "running" : detail.orchestration.status === "completed" ? "completed" : detail.orchestration.status === "cancelled" ? "cancelled" : detail.orchestration.status === "paused" ? "queued" : "failed"}>
-            {detail.orchestration.status}
+            {statusLabel(detail.orchestration.status)}
           </Badge>
           <span className="text-[11px] tabular-nums text-[var(--ec-muted)]">
             {detail.activeTaskCount} running · {detail.queuedTaskCount} queued · {detail.attentionTaskCount} attention
@@ -471,7 +472,7 @@ export const OrchestrationAgentsPanel = ({
                 <section className="rounded-lg border border-[var(--ec-border)] bg-[var(--ec-panel-soft)] p-2.5">
                   <div className="flex items-center justify-between gap-2">
                     <p className="text-xs font-medium text-[var(--ec-text)]">{preview.changedFiles.length} changed file{preview.changedFiles.length === 1 ? "" : "s"}</p>
-                    <span className="text-[10px] text-[var(--ec-muted)]">{preview.status}</span>
+                    <span className="text-[10px] text-[var(--ec-muted)]">{statusLabel(preview.status)}</span>
                   </div>
                   {preview.autoMerged?.length ? (
                     <p className="mt-1 text-[10px] text-[var(--ec-muted)]">
@@ -515,7 +516,7 @@ export const OrchestrationAgentsPanel = ({
                       <div key={subagent.id} className="rounded-md border border-[var(--ec-border)] px-2 py-1.5">
                         <div className="flex items-center justify-between gap-2 text-[11px]">
                           <span className="font-medium text-[var(--ec-text)]">{subagent.name}</span>
-                          <span className="text-[var(--ec-muted)]">{subagent.status}</span>
+                          <span className="text-[var(--ec-muted)]">{statusLabel(subagent.status)}</span>
                         </div>
                         {subagent.summary ? <ActivityRichText content={subagent.summary} compact className="mt-0.5 line-clamp-2 break-words" /> : null}
                       </div>

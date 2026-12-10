@@ -419,7 +419,7 @@ describe("sidebar run sections", () => {
   it("applies the default age window only to Uncategorized and remembers the independent older-run toggle", async () => {
     vi.mocked(Date.now).mockReturnValue(Date.parse("2026-02-01T00:00:00.000Z"));
     await mount(null, projects, false, null, 20);
-    expect(section("uncategorized").querySelector("button")?.textContent).toBe("Uncategorized (20 days)");
+    expect(section("uncategorized").querySelector("button")?.textContent).toBe("Uncategorized · last 20 days");
     expect(section("uncategorized").querySelectorAll("[data-test-run]")).toHaveLength(1);
     expect(section("uncategorized").textContent).toContain(running.id);
     expect(section("uncategorized").textContent).not.toContain(old.id);
@@ -466,7 +466,7 @@ describe("sidebar run sections", () => {
     expect(button("Filter runs").title).toBe("Filter runs: All statuses");
     expect(section("uncategorized").textContent).not.toContain(old.id);
     await mount(null, projects, false, null, 20);
-    expect(section("uncategorized").textContent).toContain("Uncategorized (20 days)");
+    expect(section("uncategorized").textContent).toContain("Uncategorized · last 20 days");
     expect(section("uncategorized").textContent).toContain(old.id);
   });
 

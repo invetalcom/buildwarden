@@ -48,7 +48,7 @@ it("renders authoritative detail props and delegates pagination without fetching
     expect(props.onBack).toHaveBeenCalledTimes(2);
     props.chatDetail = { ...props.chatDetail, chat: { ...props.chatDetail.chat, status: "cancelled" } };
     await render();
-    expect(container.textContent).toContain("cancelled");
+    expect(container.textContent).toContain("Cancelled");
     expect(getChatDetail).not.toHaveBeenCalled();
     expect(getEarlierChatHistory).not.toHaveBeenCalled();
     expect(onChatEvent).not.toHaveBeenCalled();

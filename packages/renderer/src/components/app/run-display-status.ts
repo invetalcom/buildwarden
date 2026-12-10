@@ -28,6 +28,14 @@ export const RUN_DISPLAY_STATUS_LABELS: Record<RunDisplayStatus, string> = {
   cancelled: "Cancelled",
 };
 
+/** The word the app uses for any status of a run, chat, orchestration, task or subagent. */
+export const statusLabel = (status: string): string => {
+  const known = RUN_DISPLAY_STATUS_LABELS[status as RunDisplayStatus];
+  if (known) return known;
+  const words = status.replace(/[-_]+/g, " ");
+  return words.charAt(0).toUpperCase() + words.slice(1);
+};
+
 export const resolveRunDisplayStatus = (
   runStatus: RunStatus,
   orchestrationStatus?: OrchestrationStatus | null,

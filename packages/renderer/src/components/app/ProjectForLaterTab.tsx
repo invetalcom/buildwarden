@@ -1,3 +1,4 @@
+import { statusLabel } from "./run-display-status";
 import { sessionTitle } from "@buildwarden/shared";
 import type { RunListItem } from "@buildwarden/shared";
 import { Archive, ArchiveRestore } from "lucide-react";
@@ -42,7 +43,7 @@ export const ProjectForLaterTab = ({ runs, onSelectRun, onRestoreRunFromForLater
                 </button>
               </div>
               <div className="flex items-center gap-2">
-                <Badge dot tone={run.status}>{run.status}</Badge>
+                <Badge dot tone={run.status}>{statusLabel(run.status)}</Badge>
                 {canRestoreRuns ? <Button
                   type="button"
                   size="sm"

@@ -1,3 +1,4 @@
+import { statusLabel } from "@buildwarden/renderer/logic";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { OrchestrationDetail } from "@buildwarden/shared";
 import { Bot, Pause, Play, RotateCw, Square } from "lucide-react";
@@ -66,7 +67,7 @@ export const RunAgentsPanel = ({ coordinatorRunId }: { coordinatorRunId: string 
       {action.error ? <InlineError message={action.error} /> : null}
 
       <div className="flex flex-wrap items-center gap-2 border-b border-[var(--ec-border)] px-4 py-3">
-        <Badge tone={status === "attention" ? "warning" : status === "failed" ? "danger" : "accent"}>{status}</Badge>
+        <Badge tone={status === "attention" ? "warning" : status === "failed" ? "danger" : "accent"}>{statusLabel(status)}</Badge>
         <span className="text-xs text-[var(--ec-muted)]">{detail.activeTaskCount} active</span>
         <span className="text-xs text-[var(--ec-muted)]">{detail.queuedTaskCount} queued</span>
         {detail.attentionTaskCount > 0 ? (
@@ -110,7 +111,7 @@ export const RunAgentsPanel = ({ coordinatorRunId }: { coordinatorRunId: string 
             subtitle={task.attentionReason ?? task.errorMessage ?? task.summary ?? undefined}
             trailing={
               <>
-                <Badge tone={TASK_TONES[task.status] ?? "neutral"}>{task.status}</Badge>
+                <Badge tone={TASK_TONES[task.status] ?? "neutral"}>{statusLabel(task.status)}</Badge>
                 <span>{relativeTime(task.updatedAt)}</span>
               </>
             }

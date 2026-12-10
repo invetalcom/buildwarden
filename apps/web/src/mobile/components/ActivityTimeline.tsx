@@ -1,3 +1,4 @@
+import { statusLabel } from "@buildwarden/renderer/logic";
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import { LoadingBar, Spinner, ToolResultImages } from "@buildwarden/renderer";
 import { AnsweredQuestions, BuildWardenClientProvider, CouncilAppliedFindings, useOptionalBuildWardenClient, VisualReplyView } from "@buildwarden/renderer/response-content";
@@ -351,7 +352,7 @@ const EntryViewBase = ({ entry, runId, workspaceRoot, finalResponseStepId, onCit
                 <Bot className="size-3.5 shrink-0 text-[var(--ec-accent)]" />
                 <span className="min-w-0 truncate text-[12px] font-medium">{entry.info.name || "Subagent"}</span>
                 <Badge tone={entry.info.status === "failed" ? "danger" : entry.info.status === "completed" ? "success" : "accent"}>
-                  {entry.info.status}
+                  {statusLabel(entry.info.status)}
                 </Badge>
               </span>
             }

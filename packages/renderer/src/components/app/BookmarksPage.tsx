@@ -108,7 +108,7 @@ export const BookmarksPage = ({
     <div className="mx-auto flex min-h-0 min-w-0 w-full max-w-7xl flex-1 flex-col gap-3">
       <CardHeader className="shrink-0 flex-row items-center justify-between gap-3 px-1 py-1">
         <div className="min-w-0">
-          <CardTitle className="mt-0.5 text-xl">Saved runs &amp; chats</CardTitle>
+          <CardTitle className="mt-0.5 text-xl">Bookmarks</CardTitle>
           <CardDescription>Saved copies of your runs and chats, kept even if the originals are deleted.</CardDescription>
         </div>
         <Badge tone="neutral" className="shrink-0">{bookmarks.length} {bookmarks.length === 1 ? "bookmark" : "bookmarks"}</Badge>
@@ -116,10 +116,9 @@ export const BookmarksPage = ({
 
       <Card className="flex min-h-0 min-w-0 flex-1 flex-col rounded-xl shadow-none">
         <CardHeader className="shrink-0 flex-row flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-[var(--ec-border)] px-4 py-3">
-          <div className="flex items-start gap-2">
-            <Bookmark className="mt-0.5 size-4 shrink-0 text-[var(--ec-muted)]" aria-hidden />
+          <div className="flex items-center gap-2">
+            <Bookmark className="size-4 shrink-0 text-[var(--ec-muted)]" aria-hidden />
             <div>
-              <CardTitle>Saved items</CardTitle>
               <CardDescription>{loading ? "Loading bookmarks..." : hasSearch
                 ? `${filteredBookmarks.length} matching of ${bookmarks.length} bookmarks.`
                 : `${runCount} ${runCount === 1 ? "run" : "runs"}, ${chatCount} ${chatCount === 1 ? "chat" : "chats"}.`}</CardDescription>

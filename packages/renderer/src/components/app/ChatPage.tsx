@@ -161,7 +161,7 @@ export const ChatPage = ({
       <InstanceTargetSelector purpose="New chats on" />
       <CardHeader className="shrink-0 flex-row items-center justify-between gap-3 px-1 py-1">
         <div className="min-w-0">
-          <CardTitle className="mt-0.5 text-xl">Conversation workspace</CardTitle>
+          <CardTitle className="mt-0.5 text-xl">Chats</CardTitle>
           <CardDescription>Ask questions, explore ideas, and work with attached files.</CardDescription>
           {!hasChatModels ? (
             <p className="mt-1 text-xs text-[var(--ec-warning)]">
