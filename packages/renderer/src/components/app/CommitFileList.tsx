@@ -4,6 +4,9 @@ import { Spinner } from "../ui/motion";
 
 type LoadState = { runId: string; summary: RunWorktreeDiffSummary | null; error: string | null };
 
+/** How often the open list looks again: files can change while the dialog is open, for one by another agent. */
+const REFRESH_INTERVAL_MS = 5_000;
+
 const loadError = (caught: unknown) => caught instanceof Error ? caught.message : "Could not list the changed files.";
 
 const FileStats = ({ file }: { file: RunWorktreeDiffFileStat }) =>
@@ -23,16 +26,32 @@ export const CommitFileList = ({ runId, workspaceType, client }: {
 
   useEffect(() => {
     let cancelled = false;
-    void client.getRunWorktreeDiffSummary(runId).then(
-      (result) => {
-        if (cancelled) return;
-        setState(result.worktreeUnavailable
+    let loading = false;
+    const load = async () => {
+      if (loading) return;
+      loading = true;
+      let next: LoadState;
+      try {
+        const result = await client.getRunWorktreeDiffSummary(runId);
+        next = result.worktreeUnavailable
           ? { runId, summary: null, error: result.diffUnavailableReason ?? "Could not list the changed files." }
-          : { runId, summary: result.summary, error: null });
-      },
-      (caught: unknown) => { if (!cancelled) setState({ runId, summary: null, error: loadError(caught) }); },
-    );
-    return () => { cancelled = true; };
+          : { runId, summary: result.summary, error: null };
+      } catch (caught) {
+        next = { runId, summary: null, error: loadError(caught) };
+      }
+      loading = false;
+      if (!cancelled) setState(next);
+    };
+    const refresh = () => { if (document.visibilityState === "visible") void load(); };
+    void load();
+    const timer = window.setInterval(refresh, REFRESH_INTERVAL_MS);
+    // Back from an editor, the list should not wait for the timer.
+    window.addEventListener("focus", refresh);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      window.removeEventListener("focus", refresh);
+    };
   }, [client, runId]);
 
   const loaded = state?.runId === runId ? state : null;

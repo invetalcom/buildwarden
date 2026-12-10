@@ -2,7 +2,7 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import type { RunWorktreeDiffSummaryResult } from "@buildwarden/shared";
-import { beforeAll, expect, it } from "vitest";
+import { beforeAll, expect, it, vi } from "vitest";
 import { CommitFileList } from "./CommitFileList";
 
 beforeAll(() => { Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true }); });
@@ -31,6 +31,31 @@ it("lists the files a commit takes and warns when they may include the user's ow
   expect(worktree).toContain("logo.pngno line count");
   expect(worktree).not.toContain("your own uncommitted changes");
   expect(await render(async () => ({ summary }), "local")).toContain("your own uncommitted changes");
+});
+
+it("follows files that change while the dialog is open", async () => {
+  vi.useFakeTimers();
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  let files = summary.files.slice(0, 1);
+  const load = vi.fn(async () => ({ summary: { ...summary, files, totalFiles: files.length } }) as unknown as RunWorktreeDiffSummaryResult);
+  const client = { getRunWorktreeDiffSummary: load };
+  try {
+    await act(async () => root.render(<CommitFileList runId="run-1" workspaceType="worktree" client={client} />));
+    expect(container.textContent).toContain("1 file in this commit");
+    files = summary.files;
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    expect(container.textContent).toContain("2 files in this commit");
+    files = summary.files.slice(0, 1);
+    await act(async () => { window.dispatchEvent(new Event("focus")); });
+    expect(container.textContent).toContain("1 file in this commit");
+  } finally {
+    await act(async () => root.unmount());
+    const calls = load.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(load).toHaveBeenCalledTimes(calls);
+    vi.useRealTimers();
+  }
 });
 
 it("says when there is nothing to commit or the files cannot be listed", async () => {
