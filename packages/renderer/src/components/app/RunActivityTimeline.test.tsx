@@ -324,8 +324,8 @@ describe("run activity timeline shaping", () => {
       </RunToolCallCollapseThresholdProvider>,
     );
     expect(markup).toContain('aria-label="Expand 3 consecutive tool calls"');
-    expect(markup).toContain("write_file ×2");
-    expect(markup).toContain("delete_file ×1");
+    expect(markup).toContain("Write ×2");
+    expect(markup).toContain("Delete ×1");
     expect(markup).not.toContain("Diffs (3)");
     expect(markup).not.toContain("a.ts");
   });
@@ -363,6 +363,17 @@ describe("run activity timeline shaping", () => {
     expect(rows.map((row) => row.writeFileDiff)).toEqual([firstDiff, secondDiff]);
   });
 
+  it("describes what a tool acted on, relative to the workspace and never by the tool's own name", () => {
+    const summarize = (callMetadata: Record<string, unknown>, resultMetadata: Record<string, unknown> = {}, input = "") =>
+      summarizeToolBatchItems([{ kind: "tool", callStep: step("call", "tool-call", callMetadata, input), callMetadata, resultStep: step("result", "tool-result", resultMetadata), resultMetadata }], "/repo")[0]!;
+
+    expect(summarize({ toolName: "read_file", path: "/repo/src/a.ts" }, { toolName: "read_file" }).detail).toBe("src/a.ts");
+    expect(summarize({ toolName: "taskstop" }, { toolName: "taskstop" }, '{"task_id":"42"}').detail).toBeNull();
+    expect(summarize({ toolName: "skill" }, {}, '{"skill":"code-review"}').detail).toBe("code-review");
+    expect(summarize({ toolName: "search_repo", query: "TODO", path: "/repo/src" })).toMatchObject({ detail: "TODO in src", detailIsQuery: true });
+    expect(summarize({ toolName: "run_shell", command: "cd /repo && pnpm test" }).command).toBe("pnpm test");
+  });
+
   it("collapses only tool-call streaks that exceed the configured threshold", () => {
     const steps = ["a.ts", "b.ts", "c.ts"].flatMap((path, index) => [
       step(`call-${String(index)}`, "tool-call", { callId: String(index), toolName: "read_file", path }),
@@ -378,7 +389,7 @@ describe("run activity timeline shaping", () => {
     expect(collapsed).toContain('aria-label="Expand 3 consecutive tool calls"');
     expect(collapsed).toContain('aria-expanded="false"');
     expect(collapsed).toContain("3 tool calls");
-    expect(collapsed).toContain("read_file ×3");
+    expect(collapsed).toContain("Read ×3");
     expect(collapsed).not.toContain("a.ts");
 
     const belowLimit = renderAtThreshold(3);

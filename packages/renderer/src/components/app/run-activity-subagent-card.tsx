@@ -1,3 +1,4 @@
+import { toolLabel } from "../../lib/tool-labels";
 import { useEffect, useState, type ReactNode } from "react";
 import { Bot, ChevronDown } from "lucide-react";
 import { Spinner } from "../ui/motion";
@@ -107,7 +108,7 @@ export const ActivitySubagentCard = ({
   const badge = subagentStatusBadge(info.status);
   const durationLabel = formatSubagentDurationLabel(info);
   const heading = info.description?.trim() || info.prompt?.trim().split("\n")[0] || "Delegated task";
-  const lastToolActivity = info.lastToolName ? `Using ${info.lastToolName}` : null;
+  const lastToolActivity = info.lastToolName ? `Using ${toolLabel(info.lastToolName)}` : null;
   const liveActivity = isRunning ? info.activity ?? lastToolActivity : null;
   const hasExpandableContent = entry.entries.length > 0 || Boolean(info.summary?.trim()) || Boolean(info.prompt?.trim());
   const stats = buildSubagentStats(info, durationLabel);

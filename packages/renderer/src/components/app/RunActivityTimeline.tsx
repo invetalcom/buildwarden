@@ -11,6 +11,7 @@ import {
 import { Spinner } from "../ui/motion";
 import { AgentWorkingIndicator } from "../ui/agent-working-indicator";
 import { cn } from "../../lib/cn";
+import { toolLabel, workspaceRelativePath } from "../../lib/tool-labels";
 import { AgentLogRow, AgentWorklog } from "./agent-worklog";
 import { RunPlanDecisionCard } from "./RunPlanDecisionCard";
 import { ActivitySubagentCard } from "./run-activity-subagent-card";
@@ -113,7 +114,7 @@ const estimateActivityEntrySize = (
   onCancelRunShell: ((run: RunActivityRun, toolCallId: string) => void) | undefined,
 ) => {
   if (entry.kind === "tool-batch") {
-    const mustRemainExpanded = summarizeToolBatchItems(entry.items).some((item) =>
+    const mustRemainExpanded = summarizeToolBatchItems(entry.items, run.worktreePath).some((item) =>
       canCancelToolBatchShell(item, run, readOnly, onCancelRunShell),
     );
     const collapsed = entry.items.length > toolCallCollapseThreshold
@@ -185,8 +186,8 @@ const ActivityEntryView = ({ entry, context }: Readonly<{ entry: ActivityEntry; 
 
   if (entry.kind === "diff-batch") {
     const summarizedItems = entry.items.map<DiffBatchSummarizedRow>(({ step, metadata }) => {
-      const toolName = typeof metadata.toolName === "string" ? metadata.toolName : step.title.replace(/^Diff updated:\s*/i, "") || "diff";
-      const path = typeof metadata.path === "string" ? metadata.path : null;
+      const toolName = typeof metadata.toolName === "string" ? toolLabel(metadata.toolName) : step.title.replace(/^Diff updated:\s*/i, "") || "Diff";
+      const path = typeof metadata.path === "string" ? workspaceRelativePath(metadata.path, run.worktreePath) : null;
       const content = typeof metadata.writeFileUnifiedDiff === "string" ? metadata.writeFileUnifiedDiff : step.content;
       return {
         id: step.id,
@@ -215,7 +216,7 @@ const ActivityEntryView = ({ entry, context }: Readonly<{ entry: ActivityEntry; 
   }
 
   if (entry.kind === "tool-batch") {
-    const summarizedItems = summarizeToolBatchItems(entry.items);
+    const summarizedItems = summarizeToolBatchItems(entry.items, run.worktreePath);
     const latestTimestamp = summarizedItems[summarizedItems.length - 1]?.createdAt ?? entry.items[0]?.callStep?.createdAt;
     const batchId = getToolBatchStableId(entry);
     const hasCancellableShell = summarizedItems.some((item) =>
@@ -306,6 +307,7 @@ const areStableRenderContextFieldsEqual = (prev: TimelineRenderContext, next: Ti
   prev.run.id === next.run.id
   && prev.run.status === next.run.status
   && prev.run.mode === next.run.mode
+  && prev.run.worktreePath === next.run.worktreePath
   && prev.run.orchestrationStatus === next.run.orchestrationStatus
   && prev.runDurationLabel === next.runDurationLabel
   && prev.rowTime === next.rowTime

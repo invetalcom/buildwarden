@@ -59,6 +59,8 @@ export {
   type RunDisplayStatus,
 } from "./components/app/run-display-status";
 
+export { toolLabel, withoutWorkspaceCd, workspaceRelativePath } from "./lib/tool-labels";
+
 export {
   buildActivityEntries,
   buildTimelineRenderItems,
