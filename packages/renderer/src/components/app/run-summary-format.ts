@@ -1,7 +1,13 @@
 import type { RunListItem } from "@buildwarden/shared";
 
-/** When a run last changed: its end once it has one. Every list shows this time, so they agree. */
-export const runActivityTime = (run: { finishedAt: string | null; updatedAt: string }): string => run.finishedAt ?? run.updatedAt;
+/**
+ * When a run last changed: its end once it has one. Every list shows this time, so they agree. A run
+ * that works again keeps the end of its previous turn, which says nothing about now.
+ */
+export const runActivityTime = (run: Pick<RunListItem, "status" | "finishedAt" | "updatedAt">): string => {
+  const live = run.status === "queued" || run.status === "preparing" || run.status === "running";
+  return live ? run.updatedAt : run.finishedAt ?? run.updatedAt;
+};
 
 export const formatRunRelativeTime = (dateString: string | null) => {
   if (!dateString) return "just now";
