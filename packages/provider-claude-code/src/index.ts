@@ -1719,6 +1719,24 @@ const stripClaudeAgentResultTrailer = (text: string): string =>
 export class ClaudeSubagentTracker {
   private readonly byToolUseId = new Map<string, RunSubagentInfo>();
   private readonly taskIdToToolUseId = new Map<string, string>();
+  /** Shells, monitors and MCP calls the CLI runs as tasks: task id to the tool call that started it. */
+  private readonly otherTasks = new Map<string, string | undefined>();
+
+  /** True for a `task_*` event of work that is not a subagent. Only `task_started` names the type, so it is remembered. */
+  isOtherTask(event: Record<string, unknown>): boolean {
+    const taskId = asString(event.task_id);
+    if (!taskId) return false;
+    const toolUseId = asString(event.tool_use_id);
+    const taskType = asString(event.task_type);
+    const spawned = toolUseId !== undefined && this.byToolUseId.has(toolUseId);
+    if (taskType && !spawned && !/agent|workflow/i.test(taskType)) this.otherTasks.set(taskId, toolUseId);
+    return this.otherTasks.has(taskId);
+  }
+
+  /** Tool calls behind tasks that are not subagents. Moving a finished one to the background does nothing. */
+  listOtherTaskToolUseIds(): string[] {
+    return [...this.otherTasks.values()].filter((id) => id !== undefined);
+  }
 
   has(toolUseId: string): boolean {
     return this.byToolUseId.has(toolUseId);
@@ -2087,6 +2105,8 @@ const parseClaudeTaskEvent = (
   subtype: string,
   tracker: ClaudeSubagentTracker,
 ): HarnessRunChunk[] => {
+  // A background shell runs as a task too, but it is an ordinary tool call in the timeline.
+  if (tracker.isOtherTask(event)) return [];
   const taskId = asString(event.task_id);
   const toolUseId = tracker.resolveToolUseId({ toolUseId: asString(event.tool_use_id), taskId });
   if (!toolUseId) {
@@ -2765,6 +2785,7 @@ async function executeClaudeTurn(options: ClaudeTurnExecutionOptions): Promise<C
         // A moved subagent keeps running past its tool result, like one started in the background.
         if (await activeQuery.backgroundTasks(info.id).catch(() => false)) subagentTracker.upsert(info.id, { isBackground: true });
       }));
+      await Promise.all(subagentTracker.listOtherTaskToolUseIds().map((id) => activeQuery.backgroundTasks(id).catch(() => false)));
     });
     const runningBackgroundAgents = () => liveBackgroundAgents
       ? liveBackgroundAgents.size

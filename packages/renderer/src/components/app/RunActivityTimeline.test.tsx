@@ -580,6 +580,28 @@ describe("run activity timeline subagents", () => {
   });
 });
 
+describe("background shells that older Claude Code runs recorded as subagents", () => {
+  const steps = [
+    step("call", "tool-call", { provider: "claude-code", toolName: "run_shell", callId: "toolu_1", command: "npm ci" }, "npm ci"),
+    step("task", "tool-result", {
+      provider: "claude-code",
+      toolName: "subagent",
+      callId: "toolu_1",
+      subagent: { id: "toolu_1", source: "claude-code", status: "completed", description: "npm ci" },
+    }, "Command completed"),
+  ];
+
+  it("leaves them out of the subagent list", () => {
+    expect(deriveRunSubagents(steps)).toEqual([]);
+  });
+
+  it("shows them as the one tool call they are", () => {
+    const entries = buildActivityEntries(steps);
+    expect(entries).toHaveLength(1);
+    expect(entries[0]).toMatchObject({ kind: "tool-batch", items: [{ callStep: { id: "call" }, resultStep: { id: "task" } }] });
+  });
+});
+
 describe("run activity timeline subagent cancellation", () => {
   const runningSubagentStep = step("spawn", "tool-progress", {
     toolName: "subagent",

@@ -1255,6 +1255,24 @@ describe("Claude Code subagents", () => {
     });
   });
 
+  it("does not list background shell commands as subagents", () => {
+    const tracker = new ClaudeSubagentTracker();
+    const shell = { type: "system", task_id: "shell-1", tool_use_id: "toolu_bash_1" };
+    for (const event of [
+      { ...shell, subtype: "task_started", task_type: "local_bash", description: "npm ci", is_backgrounded: true },
+      { type: "system", subtype: "task_updated", task_id: "shell-1", patch: { status: "running" } },
+      { ...shell, subtype: "task_notification", status: "completed", summary: "Command completed" },
+    ]) expect(parseClaudeCodeStreamEvent(event, tracker).chunks).toEqual([]);
+    expect(tracker.listActive()).toEqual([]);
+    expect(tracker.has("toolu_bash_1")).toBe(false);
+
+    const agent = parseClaudeCodeStreamEvent(
+      { type: "system", subtype: "task_started", task_id: "task-2", tool_use_id: "toolu_agent_2", task_type: "local_agent", description: "Review" },
+      tracker,
+    );
+    expect(agent.chunks[0]?.metadata?.subagent).toMatchObject({ id: "toolu_agent_2", status: "running" });
+  });
+
   it("stamps subagent-internal messages and keeps their text out of the parent transcript", () => {
     const tracker = new ClaudeSubagentTracker();
     parseClaudeCodeStreamEvent(spawnAgentEvent, tracker);
