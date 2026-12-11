@@ -266,11 +266,14 @@ export const ATTACHMENT_BLOB_REFS_MIGRATION = "attachment-blob-refs-v2";
  * `blobId`, and one for `visualReply.blobId`. Matches collectAttachmentBlobIds. Invalid JSON yields no rows instead of
  * failing the write. `step` is either a table read as alias `s`, or `new` inside a trigger.
  */
+const ATTACHMENT_BLOB_REF_LISTS = ["attachments", "responseImages"] as const;
+/** How often `where` appears in attachmentBlobRefRowsSql, so a caller binds its parameters that many times. */
+const ATTACHMENT_BLOB_REF_QUERIES = ATTACHMENT_BLOB_REF_LISTS.length + 1;
 const attachmentBlobRefRowsSql = (table: AttachmentStepTable, step: "new" | "table", where: string): string => {
   const row = step === "new" ? "new" : "s";
   const source = step === "new" ? "" : `${table} s`;
   const metadata = `${row}.metadata_json`;
-  const listed = ["attachments", "responseImages"].map((list) => `
+  const listed = ATTACHMENT_BLOB_REF_LISTS.map((list) => `
     select '${table}', ${row}.id, json_extract(a.value, '$.blobId')
       from ${source ? `${source}, ` : ""}json_each(case when json_valid(${metadata}) then
         case when json_type(${metadata}, '$.${list}') = 'array' then ${metadata} end end, '$.${list}') a
@@ -7679,7 +7682,7 @@ export class BuildWardenDatabase {
       `insert or ignore into attachment_blob_refs (owner_table, owner_id, blob_id)${attachmentBlobRefRowsSql(
         table, "table", `s.id > ? and s.id <= ? and s.metadata_json ${ATTACHMENT_BLOB_REF_MARKER_SQL}`,
       )}`,
-      [afterId, last, afterId, last],
+      Array.from({ length: ATTACHMENT_BLOB_REF_QUERIES }, () => [afterId, last]).flat(),
     );
     return { lastId: last };
   }

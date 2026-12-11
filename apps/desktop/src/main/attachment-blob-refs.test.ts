@@ -137,6 +137,23 @@ describe("attachment blob references", () => {
     expect(blobFiles(db)).toHaveLength(0);
   });
 
+  it("backfills every kind of reference a step can hold", async () => {
+    const db = await makeDb();
+    const { run } = makeFixture(db);
+    const [attachment, image, visualReply] = ["a", "b", "c"].map((digit) => digit.repeat(64));
+    withRaw(db, (raw) => {
+      raw.prepare("insert into run_steps (id, run_id, event_type, title, content, metadata_json, created_at) values ('step', ?, 'output', '', '', ?, ?)").run(
+        run.id,
+        JSON.stringify({ attachments: [{ blobId: attachment }], responseImages: [{ blobId: image, mimeType: "image/png" }], visualReply: { blobId: visualReply } }),
+        new Date().toISOString(),
+      );
+      raw.exec("delete from attachment_blob_refs");
+    });
+
+    expect(db.backfillAttachmentBlobRefsBatch("run_steps", "")).toEqual({ lastId: "step" });
+    expect(refsOf(db).map((ref) => ref.blobId)).toEqual([attachment, image, visualReply]);
+  });
+
   it("keeps a file that only an archived rewind still references once the table is in use", async () => {
     const db = await makeDb();
     db.markDataMigrationComplete(ATTACHMENT_BLOB_REFS_MIGRATION);
