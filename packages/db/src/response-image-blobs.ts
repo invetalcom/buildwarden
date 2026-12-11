@@ -52,10 +52,11 @@ const externalizeImages = (
 ): { content: string; images: ResponseImage[] } => {
   const images: ResponseImage[] = [];
   const mimeTypes = new Map(listed.map((image) => [image.blobId, image.mimeType]));
-  // Reading back replaces every reference to a listed file, so text that already reads like the reference
-  // of an image keeps that image inline. References this text had before are listed, and stay its own.
-  const literal = new Set(content.includes(RESPONSE_IMAGE_REFERENCE_PREFIX)
-    ? [...content.matchAll(REFERENCE)].map((match) => match[1]!).filter((blobId) => !mimeTypes.has(blobId))
+  // Reading back replaces every reference to a listed file, and the listing cannot tell one occurrence from
+  // another. So an image whose reference the text already shows stays inline: quoted text, or a reference
+  // left where its file was missing, would come back as the image once the file exists again.
+  const referenced = new Set(content.includes(RESPONSE_IMAGE_REFERENCE_PREFIX)
+    ? [...content.matchAll(REFERENCE)].map((match) => match[1]!)
     : []);
   const parts: string[] = [];
   let copiedUpTo = 0;
@@ -81,7 +82,7 @@ const externalizeImages = (
     const bytes = Buffer.from(data, "base64");
     if (bytes.toString("base64") !== data) continue;
     const image = { blobId: attachmentBlobIdOf(bytes), mimeType: head[1]! };
-    if (literal.has(image.blobId) || (mimeTypes.get(image.blobId) ?? image.mimeType) !== image.mimeType) continue;
+    if (referenced.has(image.blobId) || (mimeTypes.get(image.blobId) ?? image.mimeType) !== image.mimeType) continue;
     mimeTypes.set(image.blobId, image.mimeType);
     store.put(bytes);
     images.push(image);
