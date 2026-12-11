@@ -19,6 +19,9 @@ export const RESPONSE_IMAGE_MARKER = "](data:image/";
 const DATA_URL_HEAD = /^data:(image\/[a-z\d.+-]+);base64,/i;
 /** Longer than any head that matches above. */
 const DATA_URL_HEAD_MAX_CHARS = 100;
+/** The data of a data URL. Matched from a position, so it reads no further than the data itself. */
+const BASE64_RUN = /[A-Za-z\d+/=]*/y;
+const WHITESPACE = /\s/;
 
 export const mayHaveInlineResponseImage = (content: string): boolean =>
   content.length > INLINE_ATTACHMENT_MAX_BASE64_CHARS && content.includes(RESPONSE_IMAGE_MARKER);
@@ -33,26 +36,41 @@ const listedImages = (metadata: Record<string, unknown>): ResponseImage[] => {
     : [];
 };
 
-/** Moves the large images of a text into the store. Anything that would not read back the same stays in the text. */
+/**
+ * Moves the large images of a text into the store. Anything that would not read back the same stays in the text.
+ * Agents write this text, so the scan reads each character a bounded number of times whatever it contains.
+ */
 const externalizeImages = (content: string, store: AttachmentBlobStore): { content: string; images: ResponseImage[] } => {
   const images: ResponseImage[] = [];
   const parts: string[] = [];
   let copiedUpTo = 0;
+  // The first ")" after the current image. Images before it share it, so it is searched for once.
+  let close = -1;
   for (let found = content.indexOf(RESPONSE_IMAGE_MARKER); found >= 0; found = content.indexOf(RESPONSE_IMAGE_MARKER, found + 1)) {
     const start = found + 2;
+    if (close < start) {
+      close = content.indexOf(")", start);
+      // A reply that is still streaming may end inside an image, and no later image is complete either.
+      if (close < 0) break;
+    }
     const head = DATA_URL_HEAD.exec(content.slice(start, start + DATA_URL_HEAD_MAX_CHARS));
-    // A reply that is still streaming may end inside an image.
-    const close = content.indexOf(")", start);
-    if (!head || close < 0) continue;
-    // A title may follow the URL.
-    const data = content.slice(start + head[0].length, close).split(/\s/, 1)[0]!;
+    if (!head) continue;
+    const dataStart = start + head[0].length;
+    BASE64_RUN.lastIndex = dataStart;
+    BASE64_RUN.exec(content);
+    const dataEnd = BASE64_RUN.lastIndex;
+    // A title may follow the URL. Any other character makes it something this does not read back the same.
+    if (dataEnd !== close && !WHITESPACE.test(content[dataEnd] ?? "")) continue;
+    const data = content.slice(dataStart, dataEnd);
     if (data.length <= INLINE_ATTACHMENT_MAX_BASE64_CHARS) continue;
     const bytes = Buffer.from(data, "base64");
     if (bytes.toString("base64") !== data) continue;
     const image = { blobId: store.put(bytes), mimeType: head[1]! };
     images.push(image);
     parts.push(content.slice(copiedUpTo, start), RESPONSE_IMAGE_REFERENCE_PREFIX, image.blobId);
-    copiedUpTo = start + head[0].length + data.length;
+    copiedUpTo = dataEnd;
+    // The data holds no marker, so the search goes on after it.
+    found = dataEnd - 1;
   }
   return images.length === 0 ? { content, images } : { content: parts.join("") + content.slice(copiedUpTo), images };
 };

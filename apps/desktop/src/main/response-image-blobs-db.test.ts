@@ -93,6 +93,28 @@ describe("images in responses", () => {
     expect(blobFiles(db)).toHaveLength(0);
   });
 
+  it("reads text full of image markers in one pass", async () => {
+    const { db, run } = await makeFixture();
+    const adjacent = `${image(3)}${image(5)}`;
+    const step = db.appendRunStep(run.id, "output", "Reply", adjacent);
+    expect(storedStep(db, "run_steps", step.id).content.length).toBeLessThan(300);
+    expect(db.getRunStep(run.id, step.id)?.content).toBe(adjacent);
+
+    // Each of these took seconds when every marker searched to the end of the text.
+    const texts = [
+      "](data:image/".repeat(300_000),
+      `${"](data:image/png;base64,AAAA".repeat(150_000)})`,
+      `${"](data:image/png;base64,AAAA ".repeat(150_000)})`,
+    ];
+    for (const text of texts) {
+      const startedAt = performance.now();
+      const written = db.appendRunStep(run.id, "output", "Reply", text);
+      db.updateRunStep(written.id, { content: `${text} ` });
+      expect(performance.now() - startedAt).toBeLessThan(2_000);
+      expect(storedStep(db, "run_steps", written.id).content).toBe(`${text} `);
+    }
+  });
+
   it("follows a reply that streams, and metadata that arrives on its own", async () => {
     const { db, run, chat } = await makeFixture();
     const runStep = db.appendRunStep(run.id, "output", "Reply", "Start");
