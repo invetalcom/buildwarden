@@ -109,6 +109,7 @@ import { HeadlessPlatformServices } from "./headless/headless-platform";
 import { currentLaunch, HOST_CHILD_ENV, isHeadlessHost } from "./headless/launch";
 import { RESTART_EXIT_CODE, SUPERVISED_ENV } from "./headless/systemd-unit";
 import { SecretKeyFile } from "./secret-key-file";
+import { createRendererCrashRecovery } from "./renderer-crash-recovery";
 import { createRendererRequestHandler, RENDERER_INDEX_URL, RENDERER_SCHEME } from "./renderer-protocol";
 import { migrateFileOriginRendererStorage } from "./renderer-storage-migration";
 import {
@@ -2638,13 +2639,43 @@ const createMainWindow = (scheme: DesignScheme, beforeRendererLoad?: () => Promi
     logWarn("Blocked navigation inside an embedded frame.", { url: details.url.slice(0, 200) });
   });
 
-  mainWindow.webContents.on("render-process-gone", (_event, details) => {
+  const window = mainWindow;
+  const loadRenderer = (): Promise<void> => window.loadURL(process.env.ELECTRON_RENDERER_URL || RENDERER_INDEX_URL);
+  const crashRecovery = createRendererCrashRecovery({
+    reload: () => {
+      if (window.isDestroyed()) return;
+      loadRenderer().catch((error: unknown) => logError("Could not reload the renderer after a crash.", { error }));
+    },
+    askAfterRepeatedCrash: async () => {
+      if (window.isDestroyed()) return "reload";
+      const { response } = await dialog.showMessageBox(window, {
+        type: "error",
+        title: "BuildWarden",
+        message: "The BuildWarden window keeps crashing",
+        detail: "Your runs and chats keep working in the background. Quitting stops them. The log has the details.",
+        buttons: ["Reload", "Quit"],
+        defaultId: 0,
+        cancelId: 0,
+        noLink: true,
+      });
+      return response === 1 ? "quit" : "reload";
+    },
+    quit: () => app.quit(),
+  });
+  window.webContents.on("render-process-gone", (_event, details) => {
     activeHostBrowser?.detachDesktopSurfaces();
     logError("Renderer process exited unexpectedly.", {
       reason: details.reason,
       exitCode: details.exitCode,
     });
+    // Electron finishes handling the lost page first; a load started inside this event can be dropped.
+    setImmediate(() => {
+      crashRecovery.onRendererGone(details.reason).catch((error: unknown) =>
+        logError("Could not recover from a renderer crash.", { error }));
+    });
   });
+  window.on("unresponsive", () => logWarn("The window stopped responding."));
+  window.on("responsive", () => logInfo("The window responds again."));
 
   mainWindow.webContents.on("did-fail-load", (_event, errorCode, errorDescription, validatedUrl, isMainFrame) => {
     logError("Renderer failed to load content.", {
@@ -2659,12 +2690,11 @@ const createMainWindow = (scheme: DesignScheme, beforeRendererLoad?: () => Promi
   mainWindow.webContents.on("did-finish-load", () => applyWindowTheme(currentDesignScheme));
 
   if (process.env.ELECTRON_RENDERER_URL) {
-    void mainWindow.loadURL(process.env.ELECTRON_RENDERER_URL);
+    void loadRenderer();
   } else {
-    const window = mainWindow;
     // The window paints its background meanwhile; the renderer loads once its storage is in place.
     void (beforeRendererLoad?.() ?? Promise.resolve())
-      .then(() => (window.isDestroyed() ? undefined : window.loadURL(RENDERER_INDEX_URL)))
+      .then(() => (window.isDestroyed() ? undefined : loadRenderer()))
       .catch((error: unknown) => logError("Could not load the renderer.", { error }));
   }
 };
