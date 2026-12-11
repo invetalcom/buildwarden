@@ -26,6 +26,7 @@ const DATA_URL_HEAD_MAX_CHARS = 100;
 /** The data of a data URL. Matched from a position, so it reads no further than the data itself. */
 const BASE64_RUN = /[A-Za-z\d+/=]*/y;
 const WHITESPACE = /\s/;
+const REFERENCE = new RegExp(`${RESPONSE_IMAGE_REFERENCE_PREFIX}([a-f0-9]{64})`, "g");
 
 export const mayHaveInlineResponseImage = (content: string): boolean =>
   content.length > INLINE_ATTACHMENT_MAX_BASE64_CHARS && content.includes(RESPONSE_IMAGE_MARKER);
@@ -51,6 +52,11 @@ const externalizeImages = (
 ): { content: string; images: ResponseImage[] } => {
   const images: ResponseImage[] = [];
   const mimeTypes = new Map(listed.map((image) => [image.blobId, image.mimeType]));
+  // Reading back replaces every reference to a listed file, so text that already reads like the reference
+  // of an image keeps that image inline. References this text had before are listed, and stay its own.
+  const literal = new Set(content.includes(RESPONSE_IMAGE_REFERENCE_PREFIX)
+    ? [...content.matchAll(REFERENCE)].map((match) => match[1]!).filter((blobId) => !mimeTypes.has(blobId))
+    : []);
   const parts: string[] = [];
   let copiedUpTo = 0;
   // The first ")" after the current image. Images before it share it, so it is searched for once.
@@ -75,7 +81,7 @@ const externalizeImages = (
     const bytes = Buffer.from(data, "base64");
     if (bytes.toString("base64") !== data) continue;
     const image = { blobId: attachmentBlobIdOf(bytes), mimeType: head[1]! };
-    if ((mimeTypes.get(image.blobId) ?? image.mimeType) !== image.mimeType) continue;
+    if (literal.has(image.blobId) || (mimeTypes.get(image.blobId) ?? image.mimeType) !== image.mimeType) continue;
     mimeTypes.set(image.blobId, image.mimeType);
     store.put(bytes);
     images.push(image);
@@ -123,8 +129,6 @@ export const keepResponseImages = (metadataJson: string, previousMetadataJson: s
   const metadata = images.length > 0 ? parseMetadata(metadataJson) : null;
   return metadata ? JSON.stringify(withListedImages(metadata, images)) : metadataJson;
 };
-
-const REFERENCE = new RegExp(`${RESPONSE_IMAGE_REFERENCE_PREFIX}([a-f0-9]{64})`, "g");
 
 /** The step with its images back in the text. A file that is gone leaves its reference. */
 export const restoreResponseImages = <T extends { content: string; metadataJson: string }>(step: T, store: AttachmentBlobStore): T => {

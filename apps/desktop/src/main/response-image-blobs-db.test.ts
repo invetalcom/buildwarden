@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -104,6 +105,18 @@ describe("images in responses", () => {
     // The second one stays in the text, as the reference can name one type only.
     expect(storedStep(db, "run_steps", step.id).content.length).toBeGreaterThan(64 * 1024);
     expect(storedStep(db, "run_steps", step.id).content.length).toBeLessThan(100 * 1024);
+    expect(blobFiles(db)).toHaveLength(1);
+  });
+
+  it("leaves an image inline when the text already shows its reference as text", async () => {
+    const { db, run } = await makeFixture();
+    const url = dataUrl(3);
+    const hash = createHash("sha256").update(Buffer.from(url.slice(url.indexOf(",") + 1), "base64")).digest("hex");
+    const text = `Stored as \`buildwarden-image:${hash}\`: ![Image](${url}) and ![Other](${dataUrl(5)})`;
+    const step = db.appendRunStep(run.id, "output", "Reply", text);
+
+    expect(db.getRunStep(run.id, step.id)?.content).toBe(text);
+    expect(storedStep(db, "run_steps", step.id).content).toContain(url);
     expect(blobFiles(db)).toHaveLength(1);
   });
 
