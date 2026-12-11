@@ -313,7 +313,7 @@ export class OwnedProcessRegistry {
   async endAgents(owner: OwnedProcessOwner): Promise<void> {
     const key = ownedProcessOwnerKey(owner);
     await this.terminate(() => [...this.tracked.values()].filter((tracked) =>
-      tracked.ownerKey === key && tracked.record.role === "agent" && tracked.record.status !== "exited"), true);
+      tracked.ownerKey === key && tracked.record.role === "agent" && tracked.record.status !== "exited"), true, { onlyThese: true });
   }
 
   /** Drops what is known about an owner (for example after it was deleted); processes keep running. */
@@ -746,7 +746,7 @@ export class OwnedProcessRegistry {
    * Stops the processes `select` picks, and returns them. Selection runs on a fresh snapshot, so
    * children started since the last poll are included and a reused PID is never signalled.
    */
-  private async terminate(select: () => TrackedProcess[], force: boolean): Promise<TrackedProcess[]> {
+  private async terminate(select: () => TrackedProcess[], force: boolean, options?: { onlyThese?: boolean }): Promise<TrackedProcess[]> {
     // Without a fresh table, stop nothing rather than signal what may no longer be the tracked process.
     if (!await this.refresh()) throw new Error(UNVERIFIED_PROCESSES_MESSAGE);
     const targets = select();
@@ -779,7 +779,8 @@ export class OwnedProcessRegistry {
     }
     if (remaining.length > 0) {
       for (const tracked of remaining) tracked.stopRequest = "killed";
-      await terminator.forceExit(remaining.map((tracked) => tracked.record.pid));
+      const forced = remaining.map((tracked) => tracked.record.pid);
+      await (options ? terminator.forceExit(forced, options) : terminator.forceExit(forced));
       await this.waitUntil(() => remaining.every((tracked) => !terminator.isAlive(tracked.record.pid)), 3_000);
     }
     const endedAt = this.now();

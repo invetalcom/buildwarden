@@ -369,7 +369,8 @@ describe("OwnedProcessRegistry actions", () => {
     await harness.registry.endAgents(CHAT);
     expect(harness.terminator.forceExit).not.toHaveBeenCalled();
     await harness.registry.endAgents(RUN);
-    expect(harness.terminator.forceExit).toHaveBeenCalledWith([100]);
+    // Without its children: on Windows these would be the servers the agent started.
+    expect(harness.terminator.forceExit).toHaveBeenCalledWith([100], { onlyThese: true });
     expect(harness.terminator.requestExit).not.toHaveBeenCalled();
   });
 
