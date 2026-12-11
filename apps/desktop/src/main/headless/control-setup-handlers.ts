@@ -21,7 +21,7 @@ import {
   PROVIDER_TYPES_BY_CONNECTION_KIND,
   serializeProviderCliUpdateSettings,
   type ModelRecord,
-  type ProjectAutomationRecord,
+  type ProjectAutomationSummary,
   type ProjectRecord,
   type ProviderAccountRecord,
   type ProviderType,
@@ -159,7 +159,7 @@ export const createHostSetupHandlers = (deps: HostSetupDependencies): Pick<HostC
     resolveEntry(db.listModels(), reference, "Model", (model) => [model.modelId, model.displayName]);
   const findProject = (reference: unknown): ProjectRecord =>
     resolveEntry(db.listProjects(), reference, "Project", (project) => [project.name, project.repoPath]);
-  const findAutomation = (reference: unknown): ProjectAutomationRecord =>
+  const findAutomation = (reference: unknown): ProjectAutomationSummary =>
     resolveEntry(db.listProjectAutomations(), reference, "Automation", (automation) => [automation.name]);
   const listRuns = (): Array<{ id: string; run: RunListItem; project: ProjectRecord }> =>
     db.listProjects().flatMap((project) => db.listRunsForProject(project.id, true).map((run) => ({ id: run.id, run, project })));
@@ -176,7 +176,7 @@ export const createHostSetupHandlers = (deps: HostSetupDependencies): Pick<HostC
     name: model.displayName,
     provider: db.listProviderAccounts().find((provider) => provider.id === model.providerAccountId)?.label ?? "",
   });
-  const toHostAutomation = (automation: ProjectAutomationRecord): HostAutomation => ({
+  const toHostAutomation = (automation: Omit<ProjectAutomationSummary, "attachmentCount">): HostAutomation => ({
     id: automation.id,
     name: automation.name,
     project: db.listProjects().find((project) => project.id === automation.projectId)?.name ?? "",

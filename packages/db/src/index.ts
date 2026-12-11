@@ -241,7 +241,7 @@ type StoredProjectAutomationRecord = Omit<StoredProjectAutomationSummary, "attac
 const DEFAULT_DB_NAME = "buildwarden.sqlite";
 /** Workflow runs each automation shows in the project snapshot. */
 const AUTOMATION_WORKFLOW_RUNS_IN_LIST = 20;
-/** 2: large attachments live in the database's attachment store instead of step metadata. 3: so do images in step text. */
+/** 2: large attachments live in the database's attachment store instead of step metadata. 3: so do images in step text and files of tasks. */
 export const BUILDWARDEN_DATABASE_SCHEMA_VERSION = 3;
 const WAL_SIZE_LIMIT_BYTES = 64 * 1024 * 1024;
 /** Below this (4 MiB at the default page size), moving pages costs more than the space returned. */
@@ -253,6 +253,10 @@ export { getAttachmentBlobDirectory, INLINE_ATTACHMENT_MAX_BASE64_CHARS, syncDir
 export const ATTACHMENT_STEP_TABLES = ["run_steps", "chat_steps", "bookmark_steps", "chat_bookmark_steps"] as const;
 export type AttachmentStepTable = (typeof ATTACHMENT_STEP_TABLES)[number];
 export const INLINE_ATTACHMENT_MIGRATION = "attachment-blobs-v1";
+/** Tables outside the history whose rows carry files, in attachments_json. */
+export const ATTACHMENT_OWNER_TABLES = ["project_tasks", "project_automations"] as const;
+export type AttachmentOwnerTable = (typeof ATTACHMENT_OWNER_TABLES)[number];
+export const OWNER_ATTACHMENT_MIGRATION = "owner-attachment-blobs-v1";
 export const RESPONSE_IMAGE_MIGRATION = "response-image-blobs-v1";
 /** Marks that every step written before the reference triggers existed has its rows in attachment_blob_refs. */
 export const ATTACHMENT_BLOB_REFS_MIGRATION = "attachment-blob-refs-v2";
@@ -328,6 +332,12 @@ const QUEUED_FOLLOW_UP_AVAILABLE_SQL = "(delivery_state is null or delivery_stat
 
 const parseQueuedFollowUpDeliveryState = (value: string | null): QueuedFollowUpDeliveryState | null =>
   value === "starting" || value === "steering" || value === "uncertain" ? value : null;
+
+const isChatAttachmentPayload = (entry: unknown): entry is ChatAttachmentPayload => {
+  if (!entry || typeof entry !== "object" || Array.isArray(entry)) return false;
+  const candidate = entry as Partial<ChatAttachmentPayload>;
+  return typeof candidate.fileName === "string" && typeof candidate.mimeType === "string" && typeof candidate.dataBase64 === "string";
+};
 
 const base64DecodedSize = (value: string): number => {
   const padding = value.endsWith("==") ? 2 : value.endsWith("=") ? 1 : 0;
@@ -713,6 +723,31 @@ export class BuildWardenDatabase {
     return { lastRowId: rows[rows.length - 1]!.rowId, moved: updates.length };
   }
 
+  /** Moves files that earlier versions kept on tasks and automations into the store, like migrateInlineAttachmentBatch. */
+  migrateOwnerAttachmentBatch(table: AttachmentOwnerTable, afterRowId: number, limit = 4): { lastRowId: number; moved: number } | null {
+    if (!ATTACHMENT_OWNER_TABLES.includes(table)) throw new Error(`Unsupported attachment table: ${table}`);
+    const rows = this.all<{ rowId: number; attachmentsJson: string }>(
+      `select rowid as rowId, attachments_json as attachmentsJson from ${table}
+       where rowid > ? and octet_length(attachments_json) > ? order by rowid limit ?`,
+      [afterRowId, INLINE_ATTACHMENT_MAX_BASE64_CHARS, limit],
+    );
+    if (rows.length === 0) return null;
+    const updates = rows.flatMap((row) => {
+      const attachments = this.parseJsonValue<unknown>(row.attachmentsJson);
+      const next = Array.isArray(attachments) ? this.storedAttachmentsJson(attachments) : row.attachmentsJson;
+      return next.length < row.attachmentsJson.length ? [{ rowId: row.rowId, attachmentsJson: next }] : [];
+    });
+    this.transaction(() => {
+      for (const update of updates) this.run(`update ${table} set attachments_json = ? where rowid = ?`, [update.attachmentsJson, update.rowId]);
+    });
+    return { lastRowId: rows[rows.length - 1]!.rowId, moved: updates.length };
+  }
+
+  /** What to store for the files of a task or automation; large ones become references to the attachment store. */
+  private storedAttachmentsJson(attachments: unknown[]): string {
+    return JSON.stringify(externalizeAttachmentMetadata({ attachments }, this.attachmentBlobs).attachments);
+  }
+
   /** What to store for a new step: attachments and images as references to their files. */
   private storedStep(content: string, metadataJson: string): { content: string; metadataJson: string } {
     return storeResponseImages({ content, metadataJson: this.externalizeMetadataJson(metadataJson) }, this.attachmentBlobs);
@@ -767,7 +802,7 @@ export class BuildWardenDatabase {
   }
 
   /**
-   * Removes attachment files no step references any more. Files younger than `minAgeMs` are kept,
+   * Removes attachment files that no step, task or automation references any more. Files younger than `minAgeMs` are kept,
    * which covers a write whose row has not been committed yet.
    */
   collectUnreferencedAttachmentBlobs(minAgeMs = 60 * 60 * 1000, nowMs = Date.now()): { removed: number; removedBytes: number } {
@@ -775,11 +810,10 @@ export class BuildWardenDatabase {
     const candidates = this.attachmentBlobs.list().filter((entry) => nowMs - entry.modifiedAtMs >= minAgeMs);
     if (candidates.length === 0) return { removed: 0, removedBytes: 0 };
     const referenced = new Set<string>();
-    if (this.isDataMigrationComplete(ATTACHMENT_BLOB_REFS_MIGRATION)) {
-      for (const row of this.all<{ blobId: string }>("select distinct blob_id as blobId from attachment_blob_refs")) {
-        referenced.add(row.blobId);
-      }
-    } else {
+    for (const row of this.all<{ blobId: string }>("select distinct blob_id as blobId from attachment_blob_refs")) {
+      referenced.add(row.blobId);
+    }
+    if (!this.isDataMigrationComplete(ATTACHMENT_BLOB_REFS_MIGRATION)) {
       // Until the reference rows of older steps are complete, read the steps themselves.
       for (const table of ATTACHMENT_STEP_TABLES) {
         for (const row of this.all<{ metadataJson: string }>(
@@ -1816,7 +1850,7 @@ export class BuildWardenDatabase {
       insert into project_tasks (id, project_id, title, prompt, attachments_json, status, run_id, pull_request_url, created_at, updated_at)
       values (?, ?, ?, ?, ?, 'open', null, null, ?, ?)
       `,
-      [id, projectId, input.title, input.prompt, JSON.stringify(input.attachments ?? []), createdAt, createdAt],
+      [id, projectId, input.title, input.prompt, this.storedAttachmentsJson(input.attachments ?? []), createdAt, createdAt],
     );
     return this.getProjectTask(id);
   }
@@ -1825,7 +1859,6 @@ export class BuildWardenDatabase {
     const existing = this.getProjectTask(taskId);
     const nextTitle = input.title === undefined ? existing.title : input.title.trim();
     const nextPrompt = input.prompt === undefined ? existing.prompt : input.prompt.trim();
-    const nextAttachments = input.attachments === undefined ? existing.attachments : input.attachments;
     if (!nextTitle) {
       throw new Error("Project task title cannot be empty.");
     }
@@ -1841,10 +1874,10 @@ export class BuildWardenDatabase {
     this.run(
       `
       update project_tasks
-      set title = ?, prompt = ?, attachments_json = ?, status = ?, updated_at = ?
+      set title = ?, prompt = ?, attachments_json = coalesce(?, attachments_json), status = ?, updated_at = ?
       where id = ?
       `,
-      [nextTitle, nextPrompt, JSON.stringify(nextAttachments), nextStatus, updatedAt, taskId],
+      [nextTitle, nextPrompt, input.attachments === undefined ? null : this.storedAttachmentsJson(input.attachments), nextStatus, updatedAt, taskId],
     );
     return this.getProjectTask(taskId);
   }
@@ -1874,15 +1907,15 @@ export class BuildWardenDatabase {
     return this.hydrateProjectTask(task);
   }
 
-  listProjectTasks(projectId: string): ProjectTaskRecord[] {
-    return this.all<StoredProjectTaskRecord>(
+  /** Without their files, which getProjectTask loads. */
+  listProjectTasks(projectId: string): Array<Omit<ProjectTaskRecord, "attachments">> {
+    return this.all<Omit<ProjectTaskRecord, "attachments">>(
       `
       select
         id,
         project_id as projectId,
         title,
         prompt,
-        attachments_json as attachmentsJson,
         status,
         run_id as runId,
         pull_request_url as pullRequestUrl,
@@ -1893,7 +1926,7 @@ export class BuildWardenDatabase {
       order by updated_at desc, created_at desc
       `,
       [projectId],
-    ).map((task) => this.hydrateProjectTask(task));
+    );
   }
 
   listProjectTaskSummaries(projectId: string): ProjectTaskSummary[] {
@@ -1934,7 +1967,7 @@ export class BuildWardenDatabase {
         last_error, trigger_json, workflow_json, created_at, updated_at
       ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, null, ?, null, ?, ?, ?, ?)`,
       [
-        id, projectId, input.name.trim(), input.prompt.trim(), JSON.stringify(input.attachments ?? []),
+        id, projectId, input.name.trim(), input.prompt.trim(), this.storedAttachmentsJson(input.attachments ?? []),
         input.scheduleKind ?? "cron", input.cronExpression.trim(), timeZone, input.modelId, input.effort?.trim() || "auto",
         JSON.stringify(input.executionOptions ?? {}), input.workspaceType, input.baseBranch?.trim() || null,
         Number(input.onlyIfPreviousFinished !== false), Number(input.enabled !== false), nextRunAt,
@@ -1954,12 +1987,13 @@ export class BuildWardenDatabase {
     return this.hydrateProjectAutomation(automation);
   }
 
-  listProjectAutomations(projectId?: string): ProjectAutomationRecord[] {
+  /** Without their files, which getProjectAutomation loads. */
+  listProjectAutomations(projectId?: string): ProjectAutomationSummary[] {
     const where = projectId ? "where project_id = ?" : "";
-    return this.all<StoredProjectAutomationRecord>(
-      `${PROJECT_AUTOMATION_SELECT} ${where} order by name collate nocase asc`,
+    return this.all<StoredProjectAutomationSummary>(
+      `${PROJECT_AUTOMATION_SUMMARY_SELECT} ${where} order by name collate nocase asc`,
       projectId ? [projectId] : [],
-    ).map((automation) => this.hydrateProjectAutomation(automation));
+    ).map((automation) => this.hydrateProjectAutomationOptions(automation));
   }
 
   listProjectAutomationItems(projectId: string, projectRuns: RunListItem[]): ProjectAutomationListItem[] {
@@ -1999,14 +2033,14 @@ export class BuildWardenDatabase {
     // Rescheduling a one-time automation starts a fresh occurrence, so the consumed one is cleared.
     const lastScheduledAt = nextRunAt !== undefined && scheduleKind === "once" ? null : existing.lastScheduledAt;
     this.run(
-      `update project_automations set name = ?, prompt = ?, attachments_json = ?, schedule_kind = ?, cron_expression = ?, time_zone = ?,
+      `update project_automations set name = ?, prompt = ?, attachments_json = coalesce(?, attachments_json), schedule_kind = ?, cron_expression = ?, time_zone = ?,
         model_id = ?, effort = ?, execution_options_json = ?, workspace_type = ?, base_branch = ?,
         only_if_previous_finished = ?, enabled = ?, trigger_json = ?, workflow_json = ?,
         last_scheduled_at = ?, next_run_at = ?, last_error = null, updated_at = ? where id = ?`,
       [
         input.name?.trim() ?? existing.name,
         input.prompt?.trim() ?? existing.prompt,
-        JSON.stringify(input.attachments ?? existing.attachments),
+        input.attachments ? this.storedAttachmentsJson(input.attachments) : null,
         scheduleKind,
         input.cronExpression?.trim() ?? existing.cronExpression,
         timeZone ?? existing.timeZone,
@@ -7412,6 +7446,7 @@ export class BuildWardenDatabase {
     this.ensureColumn("project_tasks", "attachments_json", "text not null default '[]'");
     this.ensureAttachmentCountColumn("project_tasks");
     this.ensureAttachmentCountColumn("project_automations");
+    this.createOwnerAttachmentBlobRefs();
     this.ensureColumn("remote_pairing_grants", "client_origin", "text");
     this.ensureColumn("remote_access_sessions", "client_origin", "text");
     // "mcp" for an agent token, which reaches only the MCP endpoint.
@@ -7598,6 +7633,36 @@ export class BuildWardenDatabase {
     }
   }
 
+  /** The same for files of tasks and automations. Earlier versions stored none of them, so there is nothing to backfill. */
+  private createOwnerAttachmentBlobRefs(): void {
+    for (const table of ATTACHMENT_OWNER_TABLES) {
+      const insertRows = `
+        insert or ignore into attachment_blob_refs (owner_table, owner_id, blob_id)
+        select '${table}', new.id, json_extract(a.value, '$.blobId')
+          from json_each(case when json_valid(new.attachments_json) then
+            case when json_type(new.attachments_json) = 'array' then new.attachments_json end end) a
+          where (case when a.type = 'object' then json_type(a.value, '$.blobId') end) = 'text';`;
+      this.exec(`
+        drop trigger if exists ${table}_blob_refs_insert;
+        drop trigger if exists ${table}_blob_refs_update;
+        drop trigger if exists ${table}_blob_refs_delete;
+        create trigger ${table}_blob_refs_insert after insert on ${table}
+        when new.attachments_json ${ATTACHMENT_BLOB_REF_MARKER_SQL} begin
+          ${insertRows}
+        end;
+        create trigger ${table}_blob_refs_update after update of id, attachments_json on ${table}
+        when old.attachments_json ${ATTACHMENT_BLOB_REF_MARKER_SQL} or new.attachments_json ${ATTACHMENT_BLOB_REF_MARKER_SQL} begin
+          delete from attachment_blob_refs where owner_table = '${table}' and owner_id = old.id;
+          ${insertRows}
+        end;
+        create trigger ${table}_blob_refs_delete after delete on ${table}
+        when old.attachments_json ${ATTACHMENT_BLOB_REF_MARKER_SQL} begin
+          delete from attachment_blob_refs where owner_table = '${table}' and owner_id = old.id;
+        end;
+      `);
+    }
+  }
+
   /**
    * Adds reference rows for steps after `afterId` that were written before the triggers existed.
    * Batches follow the step id, which VACUUM keeps, unlike the rowid. Inserting is idempotent, so an
@@ -7718,25 +7783,28 @@ export class BuildWardenDatabase {
   // Preserve optional responseCitation metadata with the payload when reopening saved attachments.
   private parseChatAttachmentPayloads(value: string | null): ChatAttachmentPayload[] {
     const parsed = this.parseJsonValue<unknown>(value);
-    return Array.isArray(parsed)
-      ? parsed.filter((entry): entry is ChatAttachmentPayload => {
-          if (!entry || typeof entry !== "object" || Array.isArray(entry)) return false;
-          const candidate = entry as Partial<ChatAttachmentPayload>;
-          return typeof candidate.fileName === "string" && typeof candidate.mimeType === "string" &&
-            typeof candidate.dataBase64 === "string";
-        })
-      : [];
+    return Array.isArray(parsed) ? parsed.filter(isChatAttachmentPayload) : [];
+  }
+
+  /** The files of a task or automation with their data. One that is gone from the store is left out. */
+  private loadAttachments(attachmentsJson: string): ChatAttachmentPayload[] {
+    const stored = this.parseJsonValue<unknown>(attachmentsJson);
+    if (!Array.isArray(stored)) return [];
+    const loaded = stored.map((entry: unknown) => {
+      const { blobId, byteLength: _byteLength, ...attachment } = (entry ?? {}) as Record<string, unknown>;
+      return typeof blobId === "string" ? { ...attachment, dataBase64: this.resolveAttachmentBlob(blobId) } : entry;
+    });
+    return loaded.filter(isChatAttachmentPayload);
   }
 
   private hydrateProjectTask(task: StoredProjectTaskRecord): ProjectTaskRecord {
     const { attachmentsJson, ...record } = task;
-    const attachments = this.parseChatAttachmentPayloads(attachmentsJson);
-    return { ...record, attachments };
+    return { ...record, attachments: this.loadAttachments(attachmentsJson) };
   }
 
   private hydrateProjectAutomation(automation: StoredProjectAutomationRecord): ProjectAutomationRecord {
     const { attachmentsJson, ...record } = automation;
-    return { ...this.hydrateProjectAutomationOptions(record), attachments: this.parseChatAttachmentPayloads(attachmentsJson) };
+    return { ...this.hydrateProjectAutomationOptions(record), attachments: this.loadAttachments(attachmentsJson) };
   }
 
   private hydrateProjectAutomationOptions<T extends Omit<StoredProjectAutomationRecord, "attachmentsJson">>(
@@ -7812,6 +7880,7 @@ export const databaseSchemaSignature = (): string => {
     // The class source names these constants, but only their values decide the SQL the migrations run.
     .update(JSON.stringify({
       ATTACHMENT_STEP_TABLES,
+      ATTACHMENT_OWNER_TABLES,
       ATTACHMENT_BLOB_REF_MARKER_SQL,
       HISTORY_SEARCH_EVENT_TYPES,
       DEFAULT_RUN_SECTION_COLOR,
