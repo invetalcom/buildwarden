@@ -47,6 +47,20 @@ it("ends the agent's processes before a worker that did not finish, and only the
   expect(onTimeout).not.toHaveBeenCalled();
 });
 
+it("does not keep a worker that did not finish waiting for slow agent cleanup", async () => {
+  const child = worker();
+  let endAgent = () => undefined as void;
+  const cleanup = new Promise<void>((resolve) => { endAgent = resolve; });
+  const stopped = stopWorkerAfterCleanup(child, vi.fn(), () => cleanup);
+  await vi.advanceTimersByTimeAsync(12_000);
+  expect(child.terminate).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(5_000);
+  await stopped;
+  expect(child.terminate).toHaveBeenCalledOnce();
+  endAgent();
+  expect(vi.getTimerCount()).toBe(0);
+});
+
 it("registers listeners before cancellation can finish synchronously", async () => {
   const child = worker();
   await stopWorkerAfterCleanup(child, () => child.emit("exit", 0));

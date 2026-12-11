@@ -2,11 +2,22 @@ import type { Worker } from "node:worker_threads";
 
 /** How long a provider may take to end its turn after a stop before its worker is destroyed. */
 const WORKER_STOP_TIMEOUT_MS = 12_000;
+/** How long `onTimeout` may delay that further. Reading the process table can take much longer. */
+const TIMEOUT_CLEANUP_WAIT_MS = 5_000;
 
 /**
  * Let provider finally blocks reap their subprocesses before destroying the worker. A worker that
  * does not finish in time never ran those blocks, so `onTimeout` may end its subprocesses instead.
+ * The worker is destroyed once `onTimeout` is done or has had a while; it may go on after that.
  */
+/** Settles like `work`, or after `ms`; an error after that is dropped, as nobody waits for it any more. */
+const waitAtMost = (work: Promise<void>, ms: number): Promise<void> => {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<void>((resolve) => { timer = setTimeout(resolve, ms); });
+  work.catch(() => undefined);
+  return Promise.race([work, late]).finally(() => clearTimeout(timer));
+};
+
 export async function stopWorkerAfterCleanup(
   worker: Worker,
   requestStop: () => void,
@@ -42,7 +53,7 @@ export async function stopWorkerAfterCleanup(
   }).finally(async () => {
     // A broken message port must not skip the last-resort worker cleanup.
     try {
-      if (timedOut) await onTimeout?.();
+      if (timedOut && onTimeout) await waitAtMost(onTimeout(), TIMEOUT_CLEANUP_WAIT_MS);
     } finally {
       await worker.terminate();
     }
