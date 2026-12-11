@@ -41,10 +41,10 @@ export class OwnedProcessService extends AppService<"activeWorkers" | "chatWorke
     }
   }
 
-  /** Ends the agent itself, for an owner whose worker did not do so. Best effort, like the removal above. */
-  async endAgentProcesses(owner: OwnedProcessOwner): Promise<void> {
+  /** Ends the agents that started before `startedBeforeMs`, for an owner whose worker did not do so. Best effort, like the removal above. */
+  async endAgentProcesses(owner: OwnedProcessOwner, startedBeforeMs: number): Promise<void> {
     try {
-      await this.ownedProcessRegistryInstance?.endAgents(owner);
+      await this.ownedProcessRegistryInstance?.endAgents(owner, startedBeforeMs);
     } catch (error) {
       this.logControllerError("Could not end the agent processes.", error, { owner: `${owner.kind}:${owner.id}` });
     }

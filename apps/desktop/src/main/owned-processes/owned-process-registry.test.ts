@@ -366,12 +366,18 @@ describe("OwnedProcessRegistry actions", () => {
   it("ends only the agent of an owner whose worker could not", async () => {
     const harness = createHarness();
     seedDevServer(harness);
-    await harness.registry.endAgents(CHAT);
+    // The agent of a follow-up turn, which started after the stop.
+    harness.registry.registerSpawn(RUN, { pid: 150, role: "agent", spawnedAtMs: 5_000, commandLine: "claude" }, "C:\\repo");
+    harness.alive.add(150);
+    harness.current.value = table(6_000, [...harness.current.value.processes, entry(150, 1, "claude.exe", 5_000)], [[300, [5173]]]);
+    harness.registry.applySnapshot(harness.current.value);
+    await harness.registry.endAgents(CHAT, 3_000);
     expect(harness.terminator.forceExit).not.toHaveBeenCalled();
-    await harness.registry.endAgents(RUN);
+    await harness.registry.endAgents(RUN, 3_000);
     // Without its children: on Windows these would be the servers the agent started.
     expect(harness.terminator.forceExit).toHaveBeenCalledWith([100], { onlyThese: true });
     expect(harness.terminator.requestExit).not.toHaveBeenCalled();
+    expect(harness.byPid(RUN, 150)?.status).toBe("running");
   });
 
   it("restarts a command in the owner's workspace and captures its output and exit code", async () => {
