@@ -120,6 +120,19 @@ describe("images in responses", () => {
     expect(blobFiles(db)).toHaveLength(1);
   });
 
+  it("keeps quoted reference text when an update brings the image of a file the step already lists", async () => {
+    const { db, run } = await makeFixture();
+    const url = dataUrl(3);
+    const hash = createHash("sha256").update(Buffer.from(url.slice(url.indexOf(",") + 1), "base64")).digest("hex");
+    const step = db.appendRunStep(run.id, "output", "Reply", `![Image](${url})`);
+    expect(JSON.parse(storedStep(db, "run_steps", step.id).metadataJson)).toHaveProperty("responseImages");
+
+    const text = `Stored as \`buildwarden-image:${hash}\`: ![Image](${url})`;
+    db.updateRunStep(step.id, { content: text });
+    expect(db.getRunStep(run.id, step.id)?.content).toBe(text);
+    expect(storedStep(db, "run_steps", step.id).content).toContain(url);
+  });
+
   it("reads text full of image markers in one pass", async () => {
     const { db, run } = await makeFixture();
     const adjacent = `${image(3)}${image(5)}`;

@@ -715,7 +715,7 @@ export class BuildWardenDatabase {
     );
     if (rows.length === 0) return null;
     const updates = rows.flatMap((row) => {
-      const next = storeResponseImages(row, this.attachmentBlobs);
+      const next = storeResponseImages(row, this.attachmentBlobs, { stored: true });
       return next.content === row.content ? [] : [next];
     });
     this.transaction(() => {

@@ -109,15 +109,24 @@ const parseMetadata = (metadataJson: string): Record<string, unknown> | null => 
   }
 };
 
-/** The text and metadata to store for a step. Both are returned as they are when there is nothing to move. */
-export const storeResponseImages = <T extends { content: string; metadataJson: string }>(step: T, store: AttachmentBlobStore): T => {
+/**
+ * The text and metadata to store for a step. Both are returned as they are when there is nothing to move.
+ * The text is as readers see it, unless `stored` says it comes straight from the database.
+ */
+export const storeResponseImages = <T extends { content: string; metadataJson: string }>(
+  step: T,
+  store: AttachmentBlobStore,
+  options: { stored?: boolean } = {},
+): T => {
   const lists = mayListResponseImages(step.metadataJson);
   if (!lists && !mayHaveInlineResponseImage(step.content)) return step;
   const metadata = parseMetadata(step.metadataJson);
   // Without a place to list the files, cleanup would remove them.
   if (!metadata) return step;
-  // A reference whose file was missing on reading is still in the text.
-  const kept = listedImages(metadata).filter((image) => step.content.includes(RESPONSE_IMAGE_REFERENCE_PREFIX + image.blobId));
+  // Text as readers see it holds a reference of this step only where its file was missing on reading; any
+  // other text that reads like one is the text's own. Text from the database holds only references of the step.
+  const kept = listedImages(metadata).filter((image) => step.content.includes(RESPONSE_IMAGE_REFERENCE_PREFIX + image.blobId)
+    && (options.stored || !store.has(image.blobId)));
   const { content, images } = externalizeImages(step.content, store, kept);
   if (!lists && images.length === 0) return step;
   return { ...step, content, metadataJson: JSON.stringify(withListedImages(metadata, [...images, ...kept])) };
