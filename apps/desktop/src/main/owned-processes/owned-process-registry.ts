@@ -315,17 +315,35 @@ export class OwnedProcessRegistry {
   }
 
   /**
-   * Ends the owner's agents among `spawns`, which `manage` leaves to their worker; servers they started keep
-   * running. The spawns of one worker name its agents, so an agent of a later turn of the same owner stays.
+   * Ends the owner's agents that come from `spawns`, which `manage` leaves to their worker: the spawned agents
+   * and the agents their launchers started. Servers they started keep running. The spawns of one worker name
+   * its agents, so an agent of a later turn of the same owner stays.
    */
   async endAgents(owner: OwnedProcessOwner, spawns: ReadonlyArray<Pick<OwnedProcessSpawnReport, "pid" | "spawnedAtMs">>): Promise<void> {
     if (spawns.length === 0) return;
     const key = ownedProcessOwnerKey(owner);
+    // A process id holds the PID and the start time, which tells a reused PID apart.
+    const spawned = (processId: string): boolean => {
+      const separator = processId.indexOf("-");
+      const pid = Number(processId.slice(0, separator));
+      const startedAtMs = Number(processId.slice(separator + 1));
+      return spawns.some((spawn) => spawn.pid === pid && startedBySpawn(startedAtMs, spawn.spawnedAtMs, this.startTimeToleranceMs));
+    };
+    const fromSpawns = (tracked: TrackedProcess): boolean => {
+      for (let current = tracked, steps = 0; steps <= this.tracked.size; steps += 1) {
+        if (spawned(current.record.processId)) return true;
+        const parentId = current.record.parentProcessId;
+        if (!parentId) return false;
+        const parent = this.tracked.get(parentId);
+        // An agent that exited is no longer tracked, but the id its child keeps still names it.
+        if (!parent) return spawned(parentId);
+        if (parent.record.role !== "agent") return false;
+        current = parent;
+      }
+      return false;
+    };
     await this.terminate(() => [...this.tracked.values()].filter((tracked) => tracked.ownerKey === key
-      && tracked.record.role === "agent" && tracked.record.status !== "exited"
-      // The start time tells a reused PID apart.
-      && spawns.some((spawn) => spawn.pid === tracked.record.pid
-        && startedBySpawn(tracked.startedAtMs, spawn.spawnedAtMs, this.startTimeToleranceMs))), true, { onlyThese: true });
+      && tracked.record.role === "agent" && tracked.record.status !== "exited" && fromSpawns(tracked)), true, { onlyThese: true });
   }
 
   /** Drops what is known about an owner (for example after it was deleted); processes keep running. */

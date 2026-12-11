@@ -384,6 +384,35 @@ describe("OwnedProcessRegistry actions", () => {
     expect(harness.byPid(RUN, 150)?.status).toBe("running");
   });
 
+  it("ends the agents that the launcher of a stopped worker started, also once the launcher is gone", async () => {
+    for (const launcherGone of [false, true]) {
+      const harness = createHarness();
+      harness.registry.registerSpawn(RUN, { pid: 10, role: "agent", spawnedAtMs: 1_000, commandLine: "cmd.exe /c codex app-server" }, "C:\\repo");
+      // The agent of a follow-up turn, from another worker.
+      harness.registry.registerSpawn(RUN, { pid: 20, role: "agent", spawnedAtMs: 1_000, commandLine: "claude" }, "C:\\repo");
+      const processes = [
+        entry(10, 1, "cmd.exe", 1_000),
+        entry(11, 10, "node.exe", 1_100, { commandLine: "node C:\\npm\\node_modules\\@openai\\codex\\bin\\codex.js app-server" }),
+        entry(12, 11, "codex-x86_64-pc-windows-msvc.exe", 1_200),
+        entry(13, 12, "powershell.exe", 2_000, { commandLine: "powershell.exe -NoProfile -Command \"pnpm dev\"" }),
+        entry(20, 1, "claude.exe", 1_000),
+      ];
+      for (const process of processes) harness.alive.add(process.pid);
+      harness.current.value = table(3_000, processes);
+      harness.registry.applySnapshot(harness.current.value);
+      if (launcherGone) {
+        harness.alive.delete(10);
+        harness.current.value = table(4_000, processes.filter((process) => process.pid !== 10));
+        harness.registry.applySnapshot(harness.current.value);
+      }
+
+      await harness.registry.endAgents(RUN, [{ pid: 10, spawnedAtMs: 1_000 }]);
+      expect(harness.terminator.forceExit).toHaveBeenCalledWith(launcherGone ? [11, 12] : [10, 11, 12], { onlyThese: true });
+      expect(harness.byPid(RUN, 13)?.status).toBe("running");
+      expect(harness.byPid(RUN, 20)?.status).toBe("running");
+    }
+  });
+
   it("restarts a command in the owner's workspace and captures its output and exit code", async () => {
     const harness = createHarness({ gracefulExit: true });
     seedDevServer(harness);
