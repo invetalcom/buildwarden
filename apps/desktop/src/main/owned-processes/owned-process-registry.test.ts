@@ -384,8 +384,8 @@ describe("OwnedProcessRegistry actions", () => {
     expect(harness.byPid(RUN, 150)?.status).toBe("running");
   });
 
-  it("ends the agents that the launcher of a stopped worker started, also once the launcher is gone", async () => {
-    for (const launcherGone of [false, true]) {
+  it("ends the agents that the launcher of a stopped worker started, also once launchers are gone", async () => {
+    for (const gone of [[], [10], [11], [10, 11]]) {
       const harness = createHarness();
       harness.registry.registerSpawn(RUN, { pid: 10, role: "agent", spawnedAtMs: 1_000, commandLine: "cmd.exe /c codex app-server" }, "C:\\repo");
       // The agent of a follow-up turn, from another worker.
@@ -400,14 +400,14 @@ describe("OwnedProcessRegistry actions", () => {
       for (const process of processes) harness.alive.add(process.pid);
       harness.current.value = table(3_000, processes);
       harness.registry.applySnapshot(harness.current.value);
-      if (launcherGone) {
-        harness.alive.delete(10);
-        harness.current.value = table(4_000, processes.filter((process) => process.pid !== 10));
+      if (gone.length > 0) {
+        for (const pid of gone) harness.alive.delete(pid);
+        harness.current.value = table(4_000, processes.filter((process) => !gone.includes(process.pid)));
         harness.registry.applySnapshot(harness.current.value);
       }
 
       await harness.registry.endAgents(RUN, [{ pid: 10, spawnedAtMs: 1_000 }]);
-      expect(harness.terminator.forceExit).toHaveBeenCalledWith(launcherGone ? [11, 12] : [10, 11, 12], { onlyThese: true });
+      expect(harness.terminator.forceExit).toHaveBeenCalledWith([10, 11, 12].filter((pid) => !gone.includes(pid)), { onlyThese: true });
       expect(harness.byPid(RUN, 13)?.status).toBe("running");
       expect(harness.byPid(RUN, 20)?.status).toBe("running");
     }

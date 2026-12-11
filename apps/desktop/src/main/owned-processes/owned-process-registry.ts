@@ -114,6 +114,8 @@ interface PendingSpawn extends OwnedProcessSpawnReport {
 
 /** A reported spawn that never shows up in a snapshot was too short-lived to matter. */
 const PENDING_SPAWN_TTL_MS = 15_000;
+/** Agents that exited and whose parents are kept, so their children still lead back to a spawn; oldest go first. */
+const MAX_EXITED_AGENT_PARENTS = 500;
 /** Whether a process that started then is the one a worker reported spawning then. */
 const startedBySpawn = (startedAtMs: number, spawnedAtMs: number, toleranceMs: number): boolean =>
   startedAtMs <= spawnedAtMs + toleranceMs && startedAtMs >= spawnedAtMs - 10_000;
@@ -181,6 +183,8 @@ export class OwnedProcessRegistry {
   private readonly pending: PendingSpawn[] = [];
   /** Recently ended parents by PID; Windows keeps an orphan's parent PID pointing at them. */
   private readonly formerParents = new Map<number, FormerParent>();
+  /** The parent of each agent that exited, by its process id. Exited agents are not tracked any more. */
+  private readonly exitedAgentParents = new Map<string, { ownerKey: string; parentProcessId: string | null }>();
   private readonly ownerCwds = new Map<string, string | null>();
   private readonly lastEmitted = new Map<string, string>();
   /** Restarts in progress by process id; a stop of everything (or removal) cancels them. */
@@ -329,16 +333,14 @@ export class OwnedProcessRegistry {
       const startedAtMs = Number(processId.slice(separator + 1));
       return spawns.some((spawn) => spawn.pid === pid && startedBySpawn(startedAtMs, spawn.spawnedAtMs, this.startTimeToleranceMs));
     };
+    // Follows agent parents, also through launchers that exited, up to a spawn of the worker.
     const fromSpawns = (tracked: TrackedProcess): boolean => {
-      for (let current = tracked, steps = 0; steps <= this.tracked.size; steps += 1) {
-        if (spawned(current.record.processId)) return true;
-        const parentId = current.record.parentProcessId;
-        if (!parentId) return false;
-        const parent = this.tracked.get(parentId);
-        // An agent that exited is no longer tracked, but the id its child keeps still names it.
-        if (!parent) return spawned(parentId);
-        if (parent.record.role !== "agent") return false;
-        current = parent;
+      let processId: string | null = tracked.record.processId;
+      for (let steps = 0; processId && steps <= this.tracked.size + this.exitedAgentParents.size; steps += 1) {
+        if (spawned(processId)) return true;
+        const current = this.tracked.get(processId);
+        if (current && current.record.role !== "agent") return false;
+        processId = current ? current.record.parentProcessId : this.exitedAgentParents.get(processId)?.parentProcessId ?? null;
       }
       return false;
     };
@@ -355,6 +357,7 @@ export class OwnedProcessRegistry {
       if (ownedProcessOwnerKey(this.pending[index]!.owner) === key) this.pending.splice(index, 1);
     }
     for (const [pid, former] of this.formerParents) if (ownedProcessOwnerKey(former.owner) === key) this.formerParents.delete(pid);
+    for (const [id, exited] of this.exitedAgentParents) if (exited.ownerKey === key) this.exitedAgentParents.delete(id);
     this.ownerCwds.delete(key);
     this.lastEmitted.delete(key);
   }
@@ -756,6 +759,8 @@ export class OwnedProcessRegistry {
     // An agent that finished its turn is noise once gone; its children stay listed on their own.
     if (record.role === "agent") {
       this.tracked.delete(record.processId);
+      this.exitedAgentParents.set(record.processId, { ownerKey: tracked.ownerKey, parentProcessId: record.parentProcessId });
+      if (this.exitedAgentParents.size > MAX_EXITED_AGENT_PARENTS) this.exitedAgentParents.delete(this.exitedAgentParents.keys().next().value!);
       return;
     }
     record.status = "exited";
