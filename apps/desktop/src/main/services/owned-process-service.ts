@@ -41,6 +41,15 @@ export class OwnedProcessService extends AppService<"activeWorkers" | "chatWorke
     }
   }
 
+  /** Ends the agent itself, for an owner whose worker did not do so. Best effort, like the removal above. */
+  async endAgentProcesses(owner: OwnedProcessOwner): Promise<void> {
+    try {
+      await this.ownedProcessRegistryInstance?.endAgents(owner);
+    } catch (error) {
+      this.logControllerError("Could not end the agent processes.", error, { owner: `${owner.kind}:${owner.id}` });
+    }
+  }
+
   async getOwnedProcesses(owner: OwnedProcessOwner): Promise<OwnedProcessesSnapshot> {
     return this.ownedProcesses.getSnapshot(owner);
   }

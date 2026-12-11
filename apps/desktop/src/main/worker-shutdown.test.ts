@@ -31,6 +31,22 @@ it("bounds shutdown if the worker cannot acknowledge cancellation", async () => 
   expect(child.listenerCount("exit")).toBe(0);
 });
 
+it("ends the agent's processes before a worker that did not finish, and only then", async () => {
+  const child = worker();
+  const order: string[] = [];
+  vi.mocked(child.terminate).mockImplementation(async () => { order.push("worker"); return 0; });
+  const stopped = stopWorkerAfterCleanup(child, vi.fn(), async () => { order.push("agent"); throw new Error("still running"); });
+  const failure = expect(stopped).rejects.toThrow("still running");
+  await vi.advanceTimersByTimeAsync(12_000);
+  await failure;
+  expect(order).toEqual(["agent", "worker"]);
+
+  const finished = worker();
+  const onTimeout = vi.fn(async () => undefined);
+  await stopWorkerAfterCleanup(finished, () => finished.emit("message", { type: "done" }), onTimeout);
+  expect(onTimeout).not.toHaveBeenCalled();
+});
+
 it("registers listeners before cancellation can finish synchronously", async () => {
   const child = worker();
   await stopWorkerAfterCleanup(child, () => child.emit("exit", 0));

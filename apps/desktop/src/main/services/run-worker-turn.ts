@@ -130,7 +130,10 @@ export class RunWorkerTurn extends AppService<RunWorkerTurnDependencies> {
       const active = this.services.activeWorkers.runWorkers.get(run.id);
       if (!active || active.worker === worker) this.lifecycle.onRunBrowserActive?.(run.id, false);
       if (this.settling || !this.isCurrent()) return;
-      void this.fail(`The agent worker exited with code ${String(code)} before it reported a result.`)
+      const reason = active?.cancelled
+        ? "Run cancelled by user. The agent did not stop in time, so BuildWarden ended it."
+        : `The agent worker exited with code ${String(code)} before it reported a result.`;
+      void this.fail(reason)
         .catch((error) => this.logControllerError("Could not settle a run whose worker exited.", error, { runId: run.id }));
     });
     if (maxRunMinutes > 0) {
@@ -195,7 +198,7 @@ export class RunWorkerTurn extends AppService<RunWorkerTurnDependencies> {
     if (!active || active.worker !== worker || active.cancelled || active.budgetExhaustion) return;
     active.budgetExhaustion = exhaustion;
     this.lifecycle.onRunBrowserActive?.(run.id, false);
-    worker.postMessage({ type: "cancel" });
+    this.services.activeWorkers.stopRunWorker(run.id, active, () => worker.postMessage({ type: "cancel" }));
     const metadata = {
       autonomyBudget: true,
       budgetKind: exhaustion.kind,

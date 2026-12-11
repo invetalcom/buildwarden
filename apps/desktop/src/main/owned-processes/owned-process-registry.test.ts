@@ -363,6 +363,16 @@ describe("OwnedProcessRegistry actions", () => {
     expect(harness.registry.getSnapshot(RUN).processes.map((process) => process.pid)).toEqual([100]);
   });
 
+  it("ends only the agent of an owner whose worker could not", async () => {
+    const harness = createHarness();
+    seedDevServer(harness);
+    await harness.registry.endAgents(CHAT);
+    expect(harness.terminator.forceExit).not.toHaveBeenCalled();
+    await harness.registry.endAgents(RUN);
+    expect(harness.terminator.forceExit).toHaveBeenCalledWith([100]);
+    expect(harness.terminator.requestExit).not.toHaveBeenCalled();
+  });
+
   it("restarts a command in the owner's workspace and captures its output and exit code", async () => {
     const harness = createHarness({ gracefulExit: true });
     seedDevServer(harness);

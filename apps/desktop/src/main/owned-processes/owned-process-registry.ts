@@ -309,6 +309,13 @@ export class OwnedProcessRegistry {
     return this.getSnapshot(owner);
   }
 
+  /** Ends the owner's agents, which `manage` leaves to their worker; servers they started keep running. */
+  async endAgents(owner: OwnedProcessOwner): Promise<void> {
+    const key = ownedProcessOwnerKey(owner);
+    await this.terminate(() => [...this.tracked.values()].filter((tracked) =>
+      tracked.ownerKey === key && tracked.record.role === "agent" && tracked.record.status !== "exited"), true);
+  }
+
   /** Drops what is known about an owner (for example after it was deleted); processes keep running. */
   forgetOwner(owner: OwnedProcessOwner): void {
     const key = ownedProcessOwnerKey(owner);
