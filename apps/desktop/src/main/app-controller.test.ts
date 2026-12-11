@@ -4759,7 +4759,7 @@ describe("usage cost reports", () => {
     expect(ledger).not.toHaveBeenCalled();
     expect(earliest).not.toHaveBeenCalled();
     expect(report.histories).toHaveLength(2);
-    expect(history).toHaveBeenCalledWith(expect.arrayContaining([{ provider: "codex", path: join(tmpdir(), "configured-codex", "sessions") }]), true);
+    expect(history).toHaveBeenCalledWith(expect.arrayContaining([{ provider: "codex", path: join(tmpdir(), "configured-codex", "sessions") }]), null, true);
     expect(report.models.find((model) => model.modelId === "imported-codex")?.colorRank).not.toBeNull();
   });
 

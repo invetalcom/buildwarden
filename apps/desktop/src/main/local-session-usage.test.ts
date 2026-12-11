@@ -1,9 +1,12 @@
-import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { LocalSessionUsage, dedupeSessionUsage, sessionUsageRoots, type SessionUsageRoot } from "./local-session-usage";
+import type { LocalSessionUsageRecord, UsageCostReport } from "@buildwarden/shared";
+import { LocalSessionUsage, compactSessionUsage, dedupeSessionUsage, sessionUsageRoots, type SessionUsageRoot } from "./local-session-usage";
 import { parseClaudeLine } from "./claude-session-usage";
+import { parseLiteLlmRateTable } from "./model-pricing";
+import { buildUsageCostReport, localSessionUsageRows, usageReportWindow } from "./usage-cost-report";
 
 const tempDirs: string[] = [];
 const fixture = () => {
@@ -150,6 +153,122 @@ describe("local transcript discovery", () => {
     write(join(f.roots[0]!.path, "a.jsonl"), codex());
     writeFileSync(f.cacheFilePath, '{"version":1,"files":{"bad":{"provider":"codex","records":[null]}}}');
     expect((await f.service.load(f.roots)).records).toHaveLength(1);
+  });
+});
+
+describe("usage cache", () => {
+  const cacheLines = (path: string) => readFileSync(path, "utf8").split("\n").slice(1).map((line) => (JSON.parse(line) as [string])[0]);
+
+  it("adds only the transcripts that changed", async () => {
+    const f = fixture();
+    const path = (name: string) => join(f.roots[0]!.path, `${name}.jsonl`);
+    for (const name of ["a", "b", "c"]) write(path(name), codex(name));
+    await f.service.load(f.roots);
+    const before = readFileSync(f.cacheFilePath, "utf8");
+    appendFileSync(path("b"), codexCount(50, 10, 150, 30) + "\n");
+    await f.service.load(f.roots, true);
+
+    const after = readFileSync(f.cacheFilePath, "utf8");
+    expect(after.startsWith(before)).toBe(true);
+    expect(cacheLines(f.cacheFilePath)).toHaveLength(4);
+    await f.service.load(f.roots, true);
+    expect(readFileSync(f.cacheFilePath, "utf8")).toBe(after);
+    const relaunch = await new LocalSessionUsage({ cacheFilePath: f.cacheFilePath }).load(f.roots);
+    expect(relaunch.records).toEqual((await f.service.load(f.roots, true)).records);
+    expect(relaunch.records).toHaveLength(4);
+  });
+
+  it("writes the file anew once most of it is outdated", async () => {
+    const f = fixture();
+    const path = join(f.roots[0]!.path, "a.jsonl");
+    write(path, codex());
+    for (let index = 2; index < 12; index += 1) {
+      await f.service.load(f.roots, true);
+      appendFileSync(path, codexCount(100, 20, 100 * index, 20 * index) + "\n");
+    }
+    await f.service.load(f.roots, true);
+    expect(cacheLines(f.cacheFilePath).length).toBeLessThan(4);
+    expect((await new LocalSessionUsage({ cacheFilePath: f.cacheFilePath }).load(f.roots)).records).toHaveLength(11);
+  });
+
+  it("goes on after a write that was cut short", async () => {
+    const f = fixture();
+    const path = (name: string) => join(f.roots[0]!.path, `${name}.jsonl`);
+    for (const name of ["a", "b", "c"]) write(path(name), codex(name));
+    await f.service.load(f.roots);
+    appendFileSync(f.cacheFilePath, '\n["cut/short.jsonl",{"root":');
+    const relaunch = new LocalSessionUsage({ cacheFilePath: f.cacheFilePath });
+    expect((await relaunch.load(f.roots)).records).toHaveLength(3);
+    write(path("d"), codex("d"));
+    expect((await relaunch.load(f.roots, true)).records).toHaveLength(4);
+    for (const name of ["a", "b", "c", "d"]) rmSync(path(name));
+    expect((await new LocalSessionUsage({ cacheFilePath: f.cacheFilePath }).load(f.roots)).records).toHaveLength(4);
+  });
+
+  it("takes over the cache of an earlier version, with the history it alone still has", async () => {
+    const f = fixture();
+    const path = join(f.roots[0]!.path, "a.jsonl");
+    write(path, codex());
+    await f.service.load(f.roots);
+    const [, line] = readFileSync(f.cacheFilePath, "utf8").split("\n");
+    const [key, file] = JSON.parse(line!) as [string, unknown];
+    const legacyCacheFilePath = join(f.home, "legacy.json");
+    writeFileSync(legacyCacheFilePath, JSON.stringify({ version: 1, files: { [key]: file } }));
+    rmSync(f.cacheFilePath);
+    rmSync(path);
+
+    const options = { cacheFilePath: f.cacheFilePath, legacyCacheFilePath };
+    expect((await new LocalSessionUsage(options).load(f.roots)).records).toHaveLength(1);
+    expect(existsSync(legacyCacheFilePath)).toBe(false);
+    expect((await new LocalSessionUsage(options).load(f.roots)).records).toHaveLength(1);
+  });
+});
+
+describe("compacted usage", () => {
+  const now = new Date(2026, 9, 19, 15, 30);
+  const table = parseLiteLlmRateTable({
+    "claude-sonnet-4-5": { input_cost_per_token: 3, output_cost_per_token: 15, cache_read_input_token_cost: 0.3, cache_creation_input_token_cost: 3.75 },
+    "gpt-5": { input_cost_per_token: 1.25, output_cost_per_token: 10, input_cost_per_token_priority: 3, output_cost_per_token_priority: 6 },
+  });
+  // Spread over months and over the last two days, in no order.
+  const records = Array.from({ length: 600 }, (_, index): LocalSessionUsageRecord => {
+    const provider = index % 3 === 0 ? "codex" : "claude";
+    const agoMs = index % 2 === 0 ? (index * 7_919_000) % (48 * 3_600_000) : (index * 100_003_000) % (200 * 24 * 3_600_000);
+    return {
+      provider,
+      timestampMs: now.getTime() - agoMs,
+      model: index % 11 === 0 ? "unpriced" : provider === "codex" ? "gpt-5" : "claude-sonnet-4-5",
+      sessionId: `session-${String(index % 7)}`,
+      totals: { uncachedInputTokens: index, cachedInputTokens: index * 3, cacheCreationTokens: index % 5, outputTokens: index % 13, reasoningTokens: index % 4 },
+      reportedCostUsd: index % 17 === 0 ? index / 100 : null,
+      speed: index % 5 === 0 ? "fast" : "standard",
+      dedupeKey: `key-${String(index)}`,
+    };
+  });
+
+  it.each([1, 2, 7, 30, null])("gives the same report for a range of %s days", (rangeDays) => {
+    const window = usageReportWindow(rangeDays, now, new Date(Math.min(...records.map((record) => record.timestampMs))));
+    const reportOf = (source: LocalSessionUsageRecord[]): UsageCostReport => buildUsageCostReport({
+      rows: localSessionUsageRows(source, window), table, rangeDays, now, window,
+      pricing: { status: "fresh", source: "test", fetchedAt: null, knownModels: table.size },
+    });
+    // Adding the same amounts in another order may differ in the last digit.
+    const rounded = (report: UsageCostReport): unknown =>
+      JSON.parse(JSON.stringify(report, (_key, value: unknown) => typeof value === "number" ? Number(value.toPrecision(12)) : value));
+    const compacted = compactSessionUsage(records, window.exclude);
+
+    expect(rounded(reportOf(compacted))).toEqual(rounded(reportOf(records)));
+    expect(reportOf(records).rows.length).toBeGreaterThan(0);
+    expect(Math.min(...compacted.map((record) => record.timestampMs))).toBe(Math.min(...records.map((record) => record.timestampMs)));
+  });
+
+  it("sums the requests of an hour without changing the records it was given", () => {
+    const hour = records.slice(1, 2).flatMap((record) => [record, { ...record, timestampMs: record.timestampMs }, { ...record }]);
+    const copy = structuredClone(hour);
+    const compacted = compactSessionUsage(hour, null);
+    expect(compacted).toHaveLength(1);
+    expect(compacted[0]?.totals.cachedInputTokens).toBe(hour[0]!.totals.cachedInputTokens * 3);
+    expect(hour).toEqual(copy);
   });
 });
 
