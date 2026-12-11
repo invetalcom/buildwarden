@@ -82,6 +82,7 @@ import {
 } from "@buildwarden/shared";
 import { AppController } from "./app-controller";
 import { DesignThemeService } from "./design-theme-service";
+import { DEV_DB_FILE_NAME, DEV_SECRETS_FILE_NAME, PROD_DB_FILE_NAME, PROD_SECRETS_FILE_NAME } from "./development-data";
 import { registerAttentionInboxIpc } from "./attention-inbox-ipc";
 import { flushAppLogger, flushAppLoggerSync, getAppLogDirPath, initializeAppLogger, logError, logInfo, logWarn } from "./logger";
 import { createMainProcessErrorHandlers } from "./main-process-errors";
@@ -127,10 +128,6 @@ let mainWindow: BrowserWindow | null = null;
 let mainWindowBootstrapped = false;
 let activeHostBrowser: HostBrowserService | null = null;
 const USE_CUSTOM_WINDOWS_TITLEBAR = process.platform === "win32";
-const PROD_DB_FILE_NAME = "buildwarden.sqlite";
-const DEV_DB_FILE_NAME = "buildwarden_dev.sqlite";
-const PROD_SECRETS_FILE_NAME = "secrets.json";
-const DEV_SECRETS_FILE_NAME = "secrets_dev.json";
 /** Time the renderer gets to draw its first snapshot before optional startup work begins. */
 const FIRST_CONTENT_SETTLE_MS = 300;
 /** Starts optional startup work anyway when the renderer never asks for a snapshot. */
