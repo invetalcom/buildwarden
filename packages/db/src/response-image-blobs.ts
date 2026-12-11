@@ -19,7 +19,8 @@ interface ResponseImage {
 
 const METADATA_KEY = "responseImages";
 export const RESPONSE_IMAGE_MARKER = "](data:image/";
-const DATA_URL_HEAD = /^data:(image\/[a-z\d.+-]+);base64,/i;
+/** Exact in case apart from the type: reading back writes `;base64,`, and the marker fixes `data:image/`. */
+const DATA_URL_HEAD = /^data:(image\/[A-Za-z\d.+-]+);base64,/;
 /** Longer than any head that matches above. */
 const DATA_URL_HEAD_MAX_CHARS = 100;
 /** The data of a data URL. Matched from a position, so it reads no further than the data itself. */

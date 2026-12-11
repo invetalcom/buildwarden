@@ -83,6 +83,8 @@ describe("images in responses", () => {
       `![Small](${dataUrl(3, "image/png", 100)})`,
       `![Streaming](${dataUrl(3)}`,
       `![Broken](data:image/png;base64,${"a*".repeat(40_000)})`,
+      // Reading back would write the header in lower case.
+      `![Upper](${dataUrl(3).replace(";base64,", ";BASE64,")})`,
       `![Reference](buildwarden-image:${"a".repeat(64)})`,
     ];
     for (const text of texts) {
