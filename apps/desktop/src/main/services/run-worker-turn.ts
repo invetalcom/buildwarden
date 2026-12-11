@@ -230,7 +230,7 @@ export class RunWorkerTurn extends AppService<RunWorkerTurnDependencies> {
     }
     // Even a replaced turn's processes belong to this run, so record them before the stale check.
     if (payload.type === "process-spawned") {
-      this.services.processes.registerRunWorkerProcess(run, payload);
+      this.services.processes.registerRunWorkerProcess(run, payload, worker);
       return;
     }
 

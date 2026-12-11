@@ -147,8 +147,8 @@ export class ActiveWorkers extends AppService<
     if (this.stoppingRunWorkers.has(active.worker)) return;
     this.stoppingRunWorkers.add(active.worker);
     // Called when the stop timed out. The turn may still settle while the agents are ended, and a follow-up
-    // may start; its agent starts after this point, so only the agents of the stopped turn are ended.
-    const endAgent = () => this.services.processes.endAgentProcesses({ kind: "run", id: runId }, Date.now());
+    // may start, so only the agents this worker spawned are ended.
+    const endAgent = () => this.services.processes.endAgentProcesses({ kind: "run", id: runId }, active.worker);
     void stopWorkerAfterCleanup(active.worker, () => undefined, endAgent).catch((error) =>
       this.logControllerError("Could not stop a run worker cleanly.", error, { runId }));
   }

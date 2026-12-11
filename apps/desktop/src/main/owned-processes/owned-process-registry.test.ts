@@ -366,14 +366,18 @@ describe("OwnedProcessRegistry actions", () => {
   it("ends only the agent of an owner whose worker could not", async () => {
     const harness = createHarness();
     seedDevServer(harness);
-    // The agent of a follow-up turn, which started after the stop.
-    harness.registry.registerSpawn(RUN, { pid: 150, role: "agent", spawnedAtMs: 5_000, commandLine: "claude" }, "C:\\repo");
+    // The agent of a follow-up turn. `ps` reports start times in whole seconds, so it can read as started
+    // with the agent of the stopped turn.
+    harness.registry.registerSpawn(RUN, { pid: 150, role: "agent", spawnedAtMs: 1_900, commandLine: "claude" }, "C:\\repo");
     harness.alive.add(150);
-    harness.current.value = table(6_000, [...harness.current.value.processes, entry(150, 1, "claude.exe", 5_000)], [[300, [5173]]]);
+    harness.current.value = table(6_000, [...harness.current.value.processes, entry(150, 1, "claude.exe", 1_000)], [[300, [5173]]]);
     harness.registry.applySnapshot(harness.current.value);
-    await harness.registry.endAgents(CHAT, 3_000);
+    const stoppedWorkerSpawns = [{ pid: 100, spawnedAtMs: 1_000 }];
+    await harness.registry.endAgents(CHAT, stoppedWorkerSpawns);
+    // A reused PID: the process that has it now started long after the worker spawned its agent.
+    await harness.registry.endAgents(RUN, [{ pid: 100, spawnedAtMs: -30_000 }]);
     expect(harness.terminator.forceExit).not.toHaveBeenCalled();
-    await harness.registry.endAgents(RUN, 3_000);
+    await harness.registry.endAgents(RUN, stoppedWorkerSpawns);
     // Without its children: on Windows these would be the servers the agent started.
     expect(harness.terminator.forceExit).toHaveBeenCalledWith([100], { onlyThese: true });
     expect(harness.terminator.requestExit).not.toHaveBeenCalled();

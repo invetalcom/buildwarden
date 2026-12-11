@@ -114,6 +114,9 @@ interface PendingSpawn extends OwnedProcessSpawnReport {
 
 /** A reported spawn that never shows up in a snapshot was too short-lived to matter. */
 const PENDING_SPAWN_TTL_MS = 15_000;
+/** Whether a process that started then is the one a worker reported spawning then. */
+const startedBySpawn = (startedAtMs: number, spawnedAtMs: number, toleranceMs: number): boolean =>
+  startedAtMs <= spawnedAtMs + toleranceMs && startedAtMs >= spawnedAtMs - 10_000;
 const FIRST_POLL_DELAY_MS = 400;
 const MAX_EXITED_PER_OWNER = 100;
 const OUTPUT_LIMIT_CHARS = 256 * 1024;
@@ -188,6 +191,8 @@ export class OwnedProcessRegistry {
   private disposed = false;
   private portsObservedUntilMs = 0;
   private lastPortsPollAtMs = Number.NEGATIVE_INFINITY;
+  /** Of the last process table, for matching start times measured elsewhere. */
+  private startTimeToleranceMs = 0;
   private readonly now: () => number;
   private readonly pollIntervalMs: number;
   private readonly unobservedPortsPollIntervalMs: number;
@@ -310,13 +315,17 @@ export class OwnedProcessRegistry {
   }
 
   /**
-   * Ends the owner's agents that started before `startedBeforeMs`, which `manage` leaves to their worker;
-   * servers they started keep running. An agent of a later turn of the same owner starts after it and stays.
+   * Ends the owner's agents among `spawns`, which `manage` leaves to their worker; servers they started keep
+   * running. The spawns of one worker name its agents, so an agent of a later turn of the same owner stays.
    */
-  async endAgents(owner: OwnedProcessOwner, startedBeforeMs: number): Promise<void> {
+  async endAgents(owner: OwnedProcessOwner, spawns: ReadonlyArray<Pick<OwnedProcessSpawnReport, "pid" | "spawnedAtMs">>): Promise<void> {
+    if (spawns.length === 0) return;
     const key = ownedProcessOwnerKey(owner);
     await this.terminate(() => [...this.tracked.values()].filter((tracked) => tracked.ownerKey === key
-      && tracked.record.role === "agent" && tracked.record.status !== "exited" && tracked.startedAtMs < startedBeforeMs), true, { onlyThese: true });
+      && tracked.record.role === "agent" && tracked.record.status !== "exited"
+      // The start time tells a reused PID apart.
+      && spawns.some((spawn) => spawn.pid === tracked.record.pid
+        && startedBySpawn(tracked.startedAtMs, spawn.spawnedAtMs, this.startTimeToleranceMs))), true, { onlyThese: true });
   }
 
   /** Drops what is known about an owner (for example after it was deleted); processes keep running. */
@@ -429,6 +438,7 @@ export class OwnedProcessRegistry {
   /** Visible for tests: folds one process table into the tracked state. */
   applySnapshot(snapshot: ProcessTableSnapshot): void {
     const tolerance = snapshot.startTimeToleranceMs;
+    this.startTimeToleranceMs = tolerance;
     const byPid = new Map(snapshot.processes.map((entry) => [entry.pid, entry]));
     const touched = new Set<string>();
 
@@ -455,7 +465,7 @@ export class OwnedProcessRegistry {
     for (let index = this.pending.length - 1; index >= 0; index -= 1) {
       const pending = this.pending[index]!;
       const entry = byPid.get(pending.pid);
-      const matches = entry && entry.startedAtMs <= pending.spawnedAtMs + tolerance && entry.startedAtMs >= pending.spawnedAtMs - 10_000;
+      const matches = entry && startedBySpawn(entry.startedAtMs, pending.spawnedAtMs, tolerance);
       if (entry && matches) {
         this.pending.splice(index, 1);
         if (this.findAlive(pending.pid)) continue;
