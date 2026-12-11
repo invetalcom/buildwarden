@@ -1,5 +1,5 @@
 /** A second crash this soon after an automatic reload means that reloading does not help. */
-export const RENDERER_CRASH_LOOP_MS = 60_000;
+const RENDERER_CRASH_LOOP_MS = 60_000;
 
 export interface RendererCrashRecoveryOptions {
   /** Loads the app's page again. */

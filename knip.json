@@ -3,19 +3,20 @@
   "workspaces": {
     ".": {
       "entry": ["scripts/*.mjs"],
-      "project": ["scripts/*.mjs"]
+      "project": ["scripts/*.mjs"],
+      "ignoreDependencies": ["electron"]
     },
     "apps/desktop": {
-      "entry": ["src/**/*.test.ts", "src/renderer/src/main.tsx"],
-      "project": ["src/**/*.ts", "src/**/*.tsx"],
+      "entry": ["src/**/*.test.ts"],
+      "project": ["src/**/*.{ts,tsx,css}"],
       "ignoreDependencies": ["@medv/finder", "undici"]
     },
     "apps/web": {
-      "entry": ["src/main.tsx", "src/**/*.test.ts", "src/**/*.test.tsx"],
-      "project": ["src/**/*.ts", "src/**/*.tsx"]
+      "entry": ["src/**/*.test.ts", "src/**/*.test.tsx"],
+      "project": ["src/**/*.{ts,tsx,css}"]
     },
     "packages/renderer": {
-      "entry": ["src/index.ts", "src/**/*.test.ts", "src/**/*.test.tsx"],
+      "entry": ["src/**/*.test.ts", "src/**/*.test.tsx"],
       "project": ["src/**/*.ts", "src/**/*.tsx"]
     },
     "packages/*": {

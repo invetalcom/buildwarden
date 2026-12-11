@@ -33,7 +33,7 @@ const OMITTED_METADATA_KEYS = new Set(["summary", "errorMessage", "content", "pr
 type MetadataValue = string | number | boolean | null | Array<string | number | boolean>;
 
 /** Keeps short scalar metadata; drops nested objects and anything that repeats a result's text. */
-export const compactEventMetadata = (metadata: Record<string, unknown>): Record<string, MetadataValue> => {
+const compactEventMetadata = (metadata: Record<string, unknown>): Record<string, MetadataValue> => {
   const compact: Record<string, MetadataValue> = {};
   for (const [key, value] of Object.entries(metadata)) {
     if (Object.keys(compact).length >= MAX_METADATA_ENTRIES) break;
@@ -83,7 +83,7 @@ export const describeResultModels = (result: Pick<OrchestrationTaskResultRecord,
 };
 
 /** An activity entry: what happened, never a copy of a published result. */
-export const compactOrchestrationEvent = (event: OrchestrationEventRecord) => {
+const compactOrchestrationEvent = (event: OrchestrationEventRecord) => {
   const isResult = event.type === "result-published";
   const metadata = compactEventMetadata(event.metadata);
   return {
@@ -113,7 +113,7 @@ const boundQuestion = (question: RunUserInputQuestion): RunUserInputQuestion => 
     : {}),
 });
 
-export const boundPendingQuestions = (questions: PendingChildQuestion[]): PendingChildQuestion[] =>
+const boundPendingQuestions = (questions: PendingChildQuestion[]): PendingChildQuestion[] =>
   questions.slice(0, MAX_PENDING_QUESTION_REQUESTS)
     .map((entry) => ({ ...entry, questions: entry.questions.slice(0, MAX_QUESTIONS_PER_REQUEST).map(boundQuestion) }));
 

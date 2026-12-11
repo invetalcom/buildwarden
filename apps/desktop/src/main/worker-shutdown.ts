@@ -1,7 +1,7 @@
 import type { Worker } from "node:worker_threads";
 
 /** How long a provider may take to end its turn after a stop before its worker is destroyed. */
-export const WORKER_STOP_TIMEOUT_MS = 12_000;
+const WORKER_STOP_TIMEOUT_MS = 12_000;
 
 /**
  * Let provider finally blocks reap their subprocesses before destroying the worker. A worker that

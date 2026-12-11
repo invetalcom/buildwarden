@@ -39,7 +39,7 @@ export const dateTimeFormat = (options: Intl.DateTimeFormatOptions): Intl.DateTi
 };
 
 /** The number formatter for these options in the app's locale, created once. */
-export const numberFormat = (options: Intl.NumberFormatOptions = {}): Intl.NumberFormat => {
+const numberFormat = (options: Intl.NumberFormatOptions = {}): Intl.NumberFormat => {
   dropFormattersIfEnvironmentChanged();
   const key = JSON.stringify(options);
   let format = numberFormats.get(key);

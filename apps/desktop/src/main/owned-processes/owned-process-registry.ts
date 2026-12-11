@@ -35,7 +35,7 @@ export interface OwnedProcessSpawnReport {
  * pads the rest with NULs, which `/proc/<pid>/cmdline` shows as trailing empty arguments; a title
  * that fills the area exactly still reads as one space-separated string.
  */
-export const trustedLiveArgv = (argv: string[] | null): string[] | null => {
+const trustedLiveArgv = (argv: string[] | null): string[] | null => {
   if (!argv || argv.length === 0 || !argv[0]) return null;
   if (argv.length > 1 && argv.at(-1) === "") return null;
   if (argv.length === 1 && /\s/.test(argv[0])) return null;
@@ -47,7 +47,7 @@ export const trustedLiveArgv = (argv: string[] | null): string[] | null => {
  * on Linux and macOS a secret value with a space cannot be told from the next argument. Trailing
  * NUL padding is dropped; a single argument with spaces is a rewritten title, not a boundary.
  */
-export const displayArgvFor = (argv: string[] | null | undefined): string[] | null => {
+const displayArgvFor = (argv: string[] | null | undefined): string[] | null => {
   if (!argv) return null;
   let end = argv.length;
   while (end > 0 && argv[end - 1] === "") end -= 1;

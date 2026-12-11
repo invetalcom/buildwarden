@@ -8,7 +8,7 @@ export const RESTART_EXIT_CODE = 75;
 /** Set by the generated unit, so the host leaves restarts to systemd instead of relaunching itself. */
 export const SUPERVISED_ENV = "BUILDWARDEN_SUPERVISED";
 /** The unit of the default data directory. Before units had names of their own, every data directory used it. */
-export const DEFAULT_SYSTEMD_UNIT_NAME = "buildwarden.service";
+const DEFAULT_SYSTEMD_UNIT_NAME = "buildwarden.service";
 
 /**
  * Each data directory runs its own host, so each one gets its own unit. `dataDir` is null for the

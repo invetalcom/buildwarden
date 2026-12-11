@@ -26,7 +26,7 @@ export const providerUsesNativeSession = (providerType: ProviderType): boolean =
   getHarnessCapabilities(providerType).nativeSessionResume;
 
 /** Run harnesses that rebuild the full user/assistant transcript from `priorMessages` every turn. */
-export const providerReplaysRunHistory = (providerType: ProviderType): boolean =>
+const providerReplaysRunHistory = (providerType: ProviderType): boolean =>
   getHarnessCapabilities(providerType).replayRunHistory;
 
 export interface HandoffStep {

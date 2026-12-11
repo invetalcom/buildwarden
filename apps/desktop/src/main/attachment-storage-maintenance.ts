@@ -45,9 +45,9 @@ export const backfillAttachmentBlobRefs = async (
 };
 
 /** A file with less free space than this is not worth one rewrite. */
-export const MIN_COMPACTION_FREE_BYTES = 16 * 1024 * 1024;
+const MIN_COMPACTION_FREE_BYTES = 16 * 1024 * 1024;
 /** Share of the file that must be free before the one-time switch rewrites it. */
-export const MIN_COMPACTION_FREE_RATIO = 0.2;
+const MIN_COMPACTION_FREE_RATIO = 0.2;
 
 /**
  * Files created before incremental auto-vacuum keep their free pages, because only a VACUUM switches

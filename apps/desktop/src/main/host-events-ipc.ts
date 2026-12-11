@@ -21,7 +21,7 @@ const IPC_EVENT_CHANNELS = {
   ownedProcesses: IPC_CHANNELS.ownedProcessesChanged,
 } as const satisfies Record<keyof HostEventMap, string>;
 
-export type StreamedStepKind = "run" | "chat";
+type StreamedStepKind = "run" | "chat";
 
 export interface HostEventIpcOptions {
   ipcMain: Pick<IpcMain, "on" | "removeListener">;

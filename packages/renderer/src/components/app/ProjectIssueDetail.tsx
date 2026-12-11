@@ -60,7 +60,7 @@ import { RUN_DISPLAY_STATUS_LABELS } from "./run-display-status";
 
 type DetailTab = "conversation" | "linked";
 
-export interface ProjectIssueDetailCapabilities {
+interface ProjectIssueDetailCapabilities {
   /** The client may change things on the Git host at all (always true on desktop). */
   writes: boolean;
   runs: boolean;

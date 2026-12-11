@@ -6,7 +6,7 @@ import { OwnedProcessRegistry } from "./owned-process-registry";
 import { createPlatformProcessTableReader } from "./process-table";
 import { createPlatformProcessTerminator } from "./process-terminator";
 
-export { OwnedProcessRegistry, type OwnedProcessSpawnReport } from "./owned-process-registry";
+export { OwnedProcessRegistry } from "./owned-process-registry";
 
 const SUPPORTED_PLATFORMS = new Set<NodeJS.Platform>(["win32", "linux", "darwin"]);
 

@@ -22,7 +22,7 @@ export type ProviderCliVersionSource =
   /** `npm outdated`, which honors npm's `min-release-age` and `before` the way `npm install` does. */
   | { kind: "npm-outdated"; npm: string; prefix: string; npmPackage: string };
 
-export interface ProviderCliDefinition {
+interface ProviderCliDefinition {
   /** npm package that publishes the CLI; null when it is not distributed through npm. */
   npmPackage: string | null;
   /** Arguments for the CLI's built-in self-updater. */
@@ -31,10 +31,10 @@ export interface ProviderCliDefinition {
   nativeFeed(channel: ProviderCliReleaseChannel): ProviderCliReleaseFeed;
 }
 
-export const npmDistTagFeed = (npmPackage: string, channel: ProviderCliReleaseChannel): ProviderCliReleaseFeed =>
+const npmDistTagFeed = (npmPackage: string, channel: ProviderCliReleaseChannel): ProviderCliReleaseFeed =>
   ({ url: `https://registry.npmjs.org/${npmPackage}/${channel}`, format: "npm-dist-tag" });
 
-export const PROVIDER_CLI_DEFINITIONS: Record<ProviderCliUpdateProviderType, ProviderCliDefinition> = {
+const PROVIDER_CLI_DEFINITIONS: Record<ProviderCliUpdateProviderType, ProviderCliDefinition> = {
   "claude-code": {
     npmPackage: "@anthropic-ai/claude-code",
     selfUpdateArgs: ["update"],
