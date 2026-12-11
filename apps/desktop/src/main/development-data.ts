@@ -45,16 +45,18 @@ export const importDevelopmentData = async (from: string, to: string): Promise<b
       console.warn(`[buildwarden:warn] Could not copy ${name} into the development data folder.`, error);
     }
   }
-  for (const name of readdirSync(oldData)) {
-    if (!NOT_COPIED.test(name)) copy(join(oldData, name), join(staging, name));
-  }
-
+  // The database first: files that an app still running adds later are copied without rows that refer to
+  // them, never the other way round. A file of the snapshot is gone before its copy only if that app deleted
+  // what referred to it in the meantime, so the copy lacks it only for history the user had just removed.
   const stagedDatabase = join(staging, DEV_DB_FILE_NAME);
   const source = new DatabaseSync(oldDatabase, { readOnly: true });
   try {
     await backup(source, stagedDatabase, { rate: 1_000_000 });
   } finally {
     source.close();
+  }
+  for (const name of readdirSync(oldData)) {
+    if (!NOT_COPIED.test(name)) copy(join(oldData, name), join(staging, name));
   }
   const database = new BuildWardenDatabase(stagedDatabase);
   await database.init();
