@@ -513,6 +513,10 @@ const bootstrap = async (): Promise<void> => {
     mainWindowBootstrapped = true;
   }
   const windowCreatedAt = Date.now();
+  let firstPaintAfterMs: number | null = null;
+  mainWindow?.once("ready-to-show", () => {
+    firstPaintAfterMs = Date.now() - bootStartedAt;
+  });
 
   const db = new BuildWardenDatabase(getDefaultDatabasePath(dataDirPath, databaseFileName));
   await db.init();
@@ -582,10 +586,12 @@ const bootstrap = async (): Promise<void> => {
   // Settles shortly after the first snapshot is served, so the renderer can draw it before optional
   // startup work (orchestration/loop reconciliation, Tailscale CLI, pull request checks) competes for CPU.
   let markFirstSnapshotServed: () => void = () => undefined;
+  let firstSnapshotServedAfterMs: number | null = null;
   const afterFirstContent = headless ? Promise.resolve() : new Promise<void>((resolve) => {
     const fallback = setTimeout(resolve, FIRST_CONTENT_FALLBACK_MS);
     markFirstSnapshotServed = () => {
       markFirstSnapshotServed = () => undefined;
+      firstSnapshotServedAfterMs = Date.now() - bootStartedAt;
       clearTimeout(fallback);
       setTimeout(resolve, FIRST_CONTENT_SETTLE_MS);
     };
@@ -2546,6 +2552,10 @@ const bootstrap = async (): Promise<void> => {
     handlersReadyAfterMs: Date.now() - bootStartedAt,
     processUptimeMs: Math.round(process.uptime() * 1000),
   });
+  if (!headless) {
+    // Null when the window did not get that far before the startup work went ahead without it.
+    void afterFirstContent.then(() => logInfo("First content timing.", { firstPaintAfterMs, firstSnapshotServedAfterMs }));
+  }
   if (headless && controlServer) {
     await syncRemoteAccessServer();
     await controlServer.start();
