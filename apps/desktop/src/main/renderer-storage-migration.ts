@@ -16,7 +16,7 @@ const EXPORT_PAGE_FILE_NAME = "renderer-storage-export.html";
 const STEP_TIMEOUT_MS = 15_000;
 const ATTACHMENT_DATABASE = "buildwarden-composer-attachments";
 
-export type ExportedRendererStorage = {
+type ExportedRendererStorage = {
   localStorage: Array<[string, string]>;
   attachments: Array<{ id: string; type: string; base64: string }>;
 };

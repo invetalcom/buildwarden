@@ -209,6 +209,21 @@ describe("run turns", () => {
     expect(db.getRun(run.id).status).toBe("cancelled");
   });
 
+  it.each(["completed", "failed"])("settles a %s run whose final event cannot be published", async (status) => {
+    const { db, controller, runInput, startTurn } = await setup();
+    const run = db.createRun(runInput);
+    const worker = await startTurn(run.id);
+    const ended = vi.spyOn(serviceOf(controller, "runEnded"), "notify");
+    const emitEvent = vi.spyOn(serviceOf(controller, "runEvents"), "emitEvent");
+    emitEvent.mockImplementation((event) => {
+      if (event.title === "Run completed" || event.title === "Run failed") throw new Error("client gone");
+    });
+    worker.emit("message", status === "completed" ? doneMessage("All done") : { type: "error", error: "out of tokens" });
+    await vi.waitFor(() => expect(ended).toHaveBeenCalledWith(expect.objectContaining({ status })));
+    expect(db.getRun(run.id).status).toBe(status);
+    expect(serviceOf(controller, "activeWorkers").runWorkers.has(run.id)).toBe(false);
+  });
+
   it("fails a follow-up whose durable write is rejected", async () => {
     const { db, controller, runInput } = await setup();
     const run = db.createRun(runInput);

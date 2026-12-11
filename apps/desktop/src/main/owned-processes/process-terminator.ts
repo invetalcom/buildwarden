@@ -7,8 +7,8 @@ export interface ProcessTerminator {
    * caller does not wait for a graceful exit that cannot happen (Windows console processes).
    */
   requestExit(pids: number[]): Promise<boolean>;
-  /** Ends the processes immediately. */
-  forceExit(pids: number[]): Promise<void>;
+  /** Ends the processes immediately, on Windows with their children unless `onlyThese` is set. */
+  forceExit(pids: number[], options?: { onlyThese?: boolean }): Promise<void>;
   isAlive(pid: number): boolean;
 }
 
@@ -40,11 +40,11 @@ export const createPlatformProcessTerminator = (platform: NodeJS.Platform = proc
     }
     return pids.map((pid) => signal(pid, "SIGTERM")).some(Boolean);
   },
-  async forceExit(pids) {
+  async forceExit(pids, options) {
     if (pids.length === 0) return;
     if (platform === "win32") {
       // /T also ends children that the snapshot has not seen yet.
-      await taskkill(["/F", "/T", ...pidArgs(pids)]);
+      await taskkill(["/F", ...(options?.onlyThese ? [] : ["/T"]), ...pidArgs(pids)]);
       return;
     }
     for (const pid of pids) signal(pid, "SIGKILL");

@@ -1,3 +1,4 @@
+import type { Worker } from "node:worker_threads";
 import { stopWorkerAfterCleanup } from "../worker-shutdown";
 import { AppService } from "./app-service";
 import { ACTIVE_RUN_STATUSES } from "./app-service-constants";
@@ -21,6 +22,8 @@ export class ActiveWorkers extends AppService<
   readonly chatWorkers = new ActiveWorkerMap(() => this.handleActiveWorkersChanged());
   /** Starts that are preparing a turn and have not registered a worker yet. */
   private readonly runStarts = new Map<string, RunStartAttempt>();
+  /** Workers that were told to stop and are ended when they do not. */
+  private readonly stoppingRunWorkers = new WeakSet<Worker>();
 
   handleActiveWorkersChanged(): void {
     this.services.providerRuntime.providerCliUpdateServiceInstance?.refreshUsage();
@@ -101,7 +104,7 @@ export class ActiveWorkers extends AppService<
     const starting = this.runStarts.get(runId);
 
     if (active) {
-      this.requestRunWorkerStop(active);
+      this.stopRunWorker(runId, active, () => this.requestRunWorkerStop(active));
     } else if (!options.includeStarting) {
       return;
     } else if (starting) {
@@ -132,6 +135,22 @@ export class ActiveWorkers extends AppService<
       content: "Cancellation requested.",
       createdAt: new Date().toISOString(),
     });
+  }
+
+  /**
+   * Tells a run's worker to stop without waiting for it. A worker whose agent does not stop in time
+   * is ended, because the run takes no follow-up while its worker is registered.
+   */
+  stopRunWorker(runId: string, active: ActiveWorker, requestStop: () => void): void {
+    // Asked here and not by the helper below, which skips a worker that already exited while its turn still settles.
+    requestStop();
+    if (this.stoppingRunWorkers.has(active.worker)) return;
+    this.stoppingRunWorkers.add(active.worker);
+    // Called when the stop timed out. The turn may still settle while the agents are ended, and a follow-up
+    // may start, so only the agents this worker spawned are ended.
+    const endAgent = () => this.services.processes.endAgentProcesses({ kind: "run", id: runId }, active.worker);
+    void stopWorkerAfterCleanup(active.worker, () => undefined, endAgent).catch((error) =>
+      this.logControllerError("Could not stop a run worker cleanly.", error, { runId }));
   }
 
   requestRunWorkerStop(active: ActiveWorker): void {

@@ -10,7 +10,7 @@ import { AppService } from "./app-service";
 import { buildDelegatedTaskPrompt } from "./orchestration-policy";
 
 /** How often running remote tasks are checked; each check is one short call per task. */
-export const REMOTE_TASK_POLL_MS = 10_000;
+const REMOTE_TASK_POLL_MS = 10_000;
 
 interface RemoteRunSummary {
   id: string;

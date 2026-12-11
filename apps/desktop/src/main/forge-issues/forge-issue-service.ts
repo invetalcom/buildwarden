@@ -42,7 +42,7 @@ const LABELLED_ISSUES_MAX_PAGES = 5;
 /** Issues read one by one per automation check to confirm that they lost the trigger label. */
 const LABEL_REMOVAL_CHECKS_MAX = 10;
 
-export const FORGE_ISSUE_TOKEN_REQUIRED_MESSAGE = "Add a Git hosting access token in Project Settings to change issues.";
+const FORGE_ISSUE_TOKEN_REQUIRED_MESSAGE = "Add a Git hosting access token in Project Settings to change issues.";
 
 export interface ForgeIssueServiceDeps {
   resolveContext(projectId: string): Promise<ProjectPrReviewRemoteContext>;
@@ -103,7 +103,7 @@ type MonitorState = { startedAt: number; commentCounts: Map<number, number> };
 
 const providerName = (provider: ProjectForgeProvider): string => (provider === "gitlab" ? "GitLab" : "GitHub");
 
-export const toForgeIssueSummary = (issue: ProjectForgeIssueDetails): ProjectForgeIssueSummary => {
+const toForgeIssueSummary = (issue: ProjectForgeIssueDetails): ProjectForgeIssueSummary => {
   const summary: ProjectForgeIssueSummary & { body?: string } = { ...issue };
   delete summary.body;
   return summary;
@@ -149,7 +149,7 @@ const formatTime = (timestamp: number): string =>
  * Classifies a failed read into a condition the UI has a dedicated prompt for.
  * Returns `null` for anything else (network errors, server errors), which callers rethrow.
  */
-export const classifyForgeIssueReadError = (
+const classifyForgeIssueReadError = (
   error: unknown,
   input: { provider: ProjectForgeProvider; authenticated: boolean; rateLimitRemaining: number | null; now: number },
 ): ProjectForgeIssuesUnavailable | null => {
@@ -196,7 +196,7 @@ export const classifyForgeIssueReadError = (
 };
 
 /** Rewrites a failed write into a message that says which permission is missing. */
-export const describeForgeIssueWriteError = (error: unknown, provider: ProjectForgeProvider): Error => {
+const describeForgeIssueWriteError = (error: unknown, provider: ProjectForgeProvider): Error => {
   if (!(error instanceof PrReviewHttpError)) return error instanceof Error ? error : new Error(String(error));
   const host = providerName(provider);
   if (error.status === 401) return new Error(`${host} rejected the saved access token. It may have expired or been revoked.`);

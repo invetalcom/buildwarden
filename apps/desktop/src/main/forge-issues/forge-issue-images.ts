@@ -2,7 +2,7 @@ import { isForgeHostedImageUrl } from "@buildwarden/shared";
 import type { ProjectPrReviewRemoteContext } from "../pr-review/pr-review-types";
 
 /** Largest image handed to the renderer; its data URL must stay under the renderer's own 7 MB limit. */
-export const FORGE_ISSUE_IMAGE_MAX_BYTES = 5 * 1024 * 1024;
+const FORGE_ISSUE_IMAGE_MAX_BYTES = 5 * 1024 * 1024;
 const IMAGE_REQUEST_TIMEOUT_MS = 20_000;
 const MAX_REDIRECTS = 5;
 

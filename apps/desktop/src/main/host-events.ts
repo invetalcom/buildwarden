@@ -14,6 +14,7 @@ import type {
   RunForgeRequestChangedPayload,
   RunEvent,
 } from "@buildwarden/shared";
+import { logError } from "./logger";
 
 export interface HostEventMap {
   runOrganization: { changedAt: string };
@@ -44,9 +45,17 @@ type HostEventListener<K extends keyof HostEventMap> = (payload: HostEventMap[K]
 export class HostEventBus {
   private readonly listeners = new Map<keyof HostEventMap, Set<(payload: never) => void>>();
 
+  /**
+   * Every listener gets the event. One that throws is logged: its failure must neither reach the
+   * publisher, which is often in the middle of saving a run, nor keep the event from the others.
+   */
   publish<K extends keyof HostEventMap>(type: K, payload: HostEventMap[K]): void {
     for (const listener of this.listeners.get(type) ?? []) {
-      listener(payload as never);
+      try {
+        listener(payload as never);
+      } catch (error) {
+        logError("A listener of a host event failed.", { event: type, error });
+      }
     }
   }
 

@@ -1,7 +1,10 @@
 import {
   ATTACHMENT_BLOB_REFS_MIGRATION,
+  ATTACHMENT_OWNER_TABLES,
   ATTACHMENT_STEP_TABLES,
   INLINE_ATTACHMENT_MIGRATION,
+  OWNER_ATTACHMENT_MIGRATION,
+  RESPONSE_IMAGE_MIGRATION,
   type BuildWardenDatabase,
 } from "@buildwarden/db";
 import { logInfo, logWarn } from "./logger";
@@ -15,6 +18,8 @@ type AttachmentStorageDatabase = Pick<
   | "isDataMigrationComplete"
   | "markDataMigrationComplete"
   | "migrateInlineAttachmentBatch"
+  | "migrateOwnerAttachmentBatch"
+  | "migrateResponseImageBatch"
   | "reclaimFreePages"
   | "usesIncrementalVacuum"
 >;
@@ -40,9 +45,9 @@ export const backfillAttachmentBlobRefs = async (
 };
 
 /** A file with less free space than this is not worth one rewrite. */
-export const MIN_COMPACTION_FREE_BYTES = 16 * 1024 * 1024;
+const MIN_COMPACTION_FREE_BYTES = 16 * 1024 * 1024;
 /** Share of the file that must be free before the one-time switch rewrites it. */
-export const MIN_COMPACTION_FREE_RATIO = 0.2;
+const MIN_COMPACTION_FREE_RATIO = 0.2;
 
 /**
  * Files created before incremental auto-vacuum keep their free pages, because only a VACUUM switches
@@ -59,27 +64,39 @@ export const switchToIncrementalVacuum = (db: AttachmentStorageDatabase, isIdle:
 
 const yieldToEventLoop = () => new Promise<void>((resolve) => setImmediate(resolve));
 
-/**
- * Moves attachment data that earlier versions kept inline on steps into the attachment store.
- * Works in small batches and yields between them, so IPC stays responsive while it runs.
- */
-export const migrateInlineAttachments = async (
+/** Works in small batches and yields between them, so IPC stays responsive while it runs. */
+const migrateTables = async <TTable extends string>(
   db: AttachmentStorageDatabase,
-  pause: () => Promise<void> = yieldToEventLoop,
+  migration: string,
+  tables: readonly TTable[],
+  migrateBatch: (table: TTable, afterRowId: number) => { lastRowId: number; moved: number } | null,
+  pause: () => Promise<void>,
 ): Promise<{ moved: number; skipped: boolean }> => {
-  if (db.isDataMigrationComplete(INLINE_ATTACHMENT_MIGRATION)) return { moved: 0, skipped: true };
+  if (db.isDataMigrationComplete(migration)) return { moved: 0, skipped: true };
   let moved = 0;
-  for (const table of ATTACHMENT_STEP_TABLES) {
+  for (const table of tables) {
     let afterRowId = 0;
-    for (let batch = db.migrateInlineAttachmentBatch(table, afterRowId); batch; batch = db.migrateInlineAttachmentBatch(table, afterRowId)) {
+    for (let batch = migrateBatch(table, afterRowId); batch; batch = migrateBatch(table, afterRowId)) {
       afterRowId = batch.lastRowId;
       moved += batch.moved;
       await pause();
     }
   }
-  db.markDataMigrationComplete(INLINE_ATTACHMENT_MIGRATION);
+  db.markDataMigrationComplete(migration);
   return { moved, skipped: false };
 };
+
+/** Moves attachment data that earlier versions kept inline on steps into the attachment store. */
+export const migrateInlineAttachments = (db: AttachmentStorageDatabase, pause: () => Promise<void> = yieldToEventLoop) =>
+  migrateTables(db, INLINE_ATTACHMENT_MIGRATION, ATTACHMENT_STEP_TABLES, (table, afterRowId) => db.migrateInlineAttachmentBatch(table, afterRowId), pause);
+
+/** Moves images that earlier versions kept in the text of responses into the attachment store. */
+export const migrateResponseImages = (db: AttachmentStorageDatabase, pause: () => Promise<void> = yieldToEventLoop) =>
+  migrateTables(db, RESPONSE_IMAGE_MIGRATION, ATTACHMENT_STEP_TABLES, (table, afterRowId) => db.migrateResponseImageBatch(table, afterRowId), pause);
+
+/** Moves files that earlier versions kept on tasks and automations into the attachment store. */
+export const migrateOwnerAttachments = (db: AttachmentStorageDatabase, pause: () => Promise<void> = yieldToEventLoop) =>
+  migrateTables(db, OWNER_ATTACHMENT_MIGRATION, ATTACHMENT_OWNER_TABLES, (table, afterRowId) => db.migrateOwnerAttachmentBatch(table, afterRowId), pause);
 
 export type AttachmentStorageMaintenanceOptions = {
   initialDelayMs?: number;
@@ -89,7 +106,7 @@ export type AttachmentStorageMaintenanceOptions = {
 };
 
 /**
- * Runs the one-time migration, then removes unreferenced files and returns free database pages
+ * Runs the one-time migrations, then removes unreferenced files and returns free database pages
  * shortly after startup and periodically. An older file is switched to incremental vacuum once.
  */
 export const startAttachmentStorageMaintenance = (
@@ -107,6 +124,12 @@ export const startAttachmentStorageMaintenance = (
     try {
       const migration = await migrateInlineAttachments(db);
       if (!migration.skipped) logInfo("Moved stored attachments out of the database.", { steps: migration.moved });
+      if (stopped) return;
+      const images = await migrateResponseImages(db);
+      if (!images.skipped) logInfo("Moved images in responses out of the database.", { steps: images.moved });
+      if (stopped) return;
+      const files = await migrateOwnerAttachments(db);
+      if (!files.skipped) logInfo("Moved files of tasks and automations out of the database.", { rows: files.moved });
       if (stopped) return;
       const references = await backfillAttachmentBlobRefs(db);
       if (!references.skipped) logInfo("Recorded which steps reference stored attachments.");

@@ -1,3 +1,4 @@
+import type { Worker } from "node:worker_threads";
 import type { ManageOwnedProcessesInput, OwnedProcessesSnapshot, OwnedProcessOutput, OwnedProcessOutputCursor, OwnedProcessOwner, RunRecord } from "@buildwarden/shared";
 import { createOwnedProcessRegistry, type OwnedProcessRegistry } from "../owned-processes";
 import type { WorkerProcessSpawnedMessage } from "../worker-process-reporting";
@@ -7,6 +8,8 @@ import { AppService } from "./app-service";
 /** Lists and stops the processes that runs and chats started. */
 export class OwnedProcessService extends AppService<"activeWorkers" | "chatWorkerHost" | "verification" | "workspaceGuard"> {
   ownedProcessRegistryInstance: OwnedProcessRegistry | null = null;
+  /** What each run worker reported spawning, so a cleanup after it ends only its own agents. */
+  private readonly runWorkerSpawns = new WeakMap<Worker, Array<{ pid: number; spawnedAtMs: number }>>();
 
   /** Processes that run and chat workers spawned; created on first use so idle hosts inspect nothing. */
   get ownedProcesses(): OwnedProcessRegistry {
@@ -17,7 +20,10 @@ export class OwnedProcessService extends AppService<"activeWorkers" | "chatWorke
     return this.ownedProcessRegistryInstance;
   }
 
-  registerRunWorkerProcess(run: RunRecord, message: WorkerProcessSpawnedMessage): void {
+  registerRunWorkerProcess(run: RunRecord, message: WorkerProcessSpawnedMessage, worker: Worker): void {
+    const spawns = this.runWorkerSpawns.get(worker) ?? [];
+    spawns.push({ pid: message.pid, spawnedAtMs: message.spawnedAtMs });
+    this.runWorkerSpawns.set(worker, spawns);
     let cwd: string | null = null;
     try {
       cwd = this.services.workspaceGuard.getEffectiveRunWorkspacePath(run, this.db.getProject(run.projectId));
@@ -38,6 +44,15 @@ export class OwnedProcessService extends AppService<"activeWorkers" | "chatWorke
       await registry.manage({ owner, action: "kill-all" });
     } catch (error) {
       this.logControllerError("Could not stop processes before removing their workspace.", error, { owner: `${owner.kind}:${owner.id}` });
+    }
+  }
+
+  /** Ends the agents that a run worker spawned, when it did not end them itself. Best effort, like the removal above. */
+  async endAgentProcesses(owner: OwnedProcessOwner, worker: Worker): Promise<void> {
+    try {
+      await this.ownedProcessRegistryInstance?.endAgents(owner, this.runWorkerSpawns.get(worker) ?? []);
+    } catch (error) {
+      this.logControllerError("Could not end the agent processes.", error, { owner: `${owner.kind}:${owner.id}` });
     }
   }
 

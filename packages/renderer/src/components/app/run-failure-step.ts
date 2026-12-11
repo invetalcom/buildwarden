@@ -1,6 +1,6 @@
 import type { RunRecord, RunStepRecord } from "@buildwarden/shared";
 
-export const RUN_FAILURE_STEP_ID_PREFIX = "run-failure:";
+const RUN_FAILURE_STEP_ID_PREFIX = "run-failure:";
 
 /**
  * Some paths mark a run failed and store the reason only on the run, without an error step.

@@ -84,7 +84,7 @@ const COLOR_LABELS: Record<keyof DesignSchemeColors, { label: string; hint: stri
 
 const PROPERTY_LABELS: Record<DesignElementProperty, string> = { background: "Background", text: "Text", border: "Border" };
 
-export type DesignBackgroundImageStore = {
+type DesignBackgroundImageStore = {
   get: () => Promise<DesignBackgroundImage | null>;
   set: (image: { mimeType: DesignBackgroundImageMimeType; data: string } | null) => Promise<string | null>;
 };

@@ -1843,14 +1843,16 @@ describe("AppController settings and lightweight workflows", () => {
       vi.useFakeTimers({ toFake: ["Date"] });
       vi.setSystemTime(new Date("2026-11-17T12:00:00Z"));
       try {
-        const fired = { ...oneTime, enabled: false, lastScheduledAt: oneTime.nextRunAt };
-        const updateProjectAutomation = vi.fn((_id: string, input: object, nextRunAt?: string) => ({ ...fired, ...input, nextRunAt: nextRunAt ?? fired.nextRunAt }));
+        const fired = { ...oneTime, enabled: false, lastScheduledAt: oneTime.nextRunAt, attachments: [{ fileName: "a.txt", mimeType: "text/plain", dataBase64: "aGk=" }] };
+        const updateProjectAutomation = vi.fn((_id: string, input: { attachments?: unknown }, nextRunAt?: string) => ({ ...fired, ...input, nextRunAt: nextRunAt ?? fired.nextRunAt }));
         const harness = createHarness({ getProjectAutomation: vi.fn(() => fired), updateProjectAutomation });
         tempDirs.push(harness.logDir);
         vi.spyOn(internalsOf<AppController>(harness.controller), "getProjectBranches").mockResolvedValue(["main"]);
 
         await harness.controller.updateProjectAutomation(fired.id, { name: "Renamed" });
         expect(updateProjectAutomation).toHaveBeenLastCalledWith(fired.id, expect.objectContaining({ name: "Renamed" }), undefined, "UTC");
+        // The stored files stay; a file whose data is gone would be missing from the list read back.
+        expect(updateProjectAutomation.mock.lastCall?.[1].attachments).toBeUndefined();
 
         await expect(harness.controller.updateProjectAutomation(fired.id, { enabled: true })).rejects.toThrow(/in the future/);
 
@@ -4759,7 +4761,7 @@ describe("usage cost reports", () => {
     expect(ledger).not.toHaveBeenCalled();
     expect(earliest).not.toHaveBeenCalled();
     expect(report.histories).toHaveLength(2);
-    expect(history).toHaveBeenCalledWith(expect.arrayContaining([{ provider: "codex", path: join(tmpdir(), "configured-codex", "sessions") }]), true);
+    expect(history).toHaveBeenCalledWith(expect.arrayContaining([{ provider: "codex", path: join(tmpdir(), "configured-codex", "sessions") }]), null, true);
     expect(report.models.find((model) => model.modelId === "imported-codex")?.colorRank).not.toBeNull();
   });
 

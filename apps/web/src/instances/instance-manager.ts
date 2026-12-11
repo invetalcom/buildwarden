@@ -11,7 +11,7 @@ import {
 } from "../hosted-connection-store";
 import { normalizeRemoteHostOrigin } from "../remote-pairing-code";
 
-export type InstanceStatus = "connecting" | "online" | "offline" | "pairing-required";
+type InstanceStatus = "connecting" | "online" | "offline" | "pairing-required";
 export interface ConnectedInstance {
   connection: InstanceConnection;
   status: InstanceStatus;

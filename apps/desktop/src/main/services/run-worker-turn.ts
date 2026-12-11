@@ -130,7 +130,10 @@ export class RunWorkerTurn extends AppService<RunWorkerTurnDependencies> {
       const active = this.services.activeWorkers.runWorkers.get(run.id);
       if (!active || active.worker === worker) this.lifecycle.onRunBrowserActive?.(run.id, false);
       if (this.settling || !this.isCurrent()) return;
-      void this.fail(`The agent worker exited with code ${String(code)} before it reported a result.`)
+      const reason = active?.cancelled
+        ? "Run cancelled by user. The agent did not stop in time, so BuildWarden ended it."
+        : `The agent worker exited with code ${String(code)} before it reported a result.`;
+      void this.fail(reason)
         .catch((error) => this.logControllerError("Could not settle a run whose worker exited.", error, { runId: run.id }));
     });
     if (maxRunMinutes > 0) {
@@ -195,7 +198,7 @@ export class RunWorkerTurn extends AppService<RunWorkerTurnDependencies> {
     if (!active || active.worker !== worker || active.cancelled || active.budgetExhaustion) return;
     active.budgetExhaustion = exhaustion;
     this.lifecycle.onRunBrowserActive?.(run.id, false);
-    worker.postMessage({ type: "cancel" });
+    this.services.activeWorkers.stopRunWorker(run.id, active, () => worker.postMessage({ type: "cancel" }));
     const metadata = {
       autonomyBudget: true,
       budgetKind: exhaustion.kind,
@@ -227,7 +230,7 @@ export class RunWorkerTurn extends AppService<RunWorkerTurnDependencies> {
     }
     // Even a replaced turn's processes belong to this run, so record them before the stale check.
     if (payload.type === "process-spawned") {
-      this.services.processes.registerRunWorkerProcess(run, payload);
+      this.services.processes.registerRunWorkerProcess(run, payload, worker);
       return;
     }
 
@@ -355,8 +358,7 @@ export class RunWorkerTurn extends AppService<RunWorkerTurnDependencies> {
       autonomyBudgetExhausted: Boolean(budgetExhaustion),
       budgetKind: budgetExhaustion?.kind,
     };
-    await this.saveFinalEvent("status", outcome.title, outcome.content, metadata);
-    this.services.runEvents.emitEvent({ runId: run.id, type: "status", title: outcome.title, content: outcome.content, metadata, createdAt: new Date().toISOString() });
+    await this.recordFinalEvent("status", outcome.title, outcome.content, metadata);
     return {
       run,
       status: outcome.status,
@@ -367,12 +369,21 @@ export class RunWorkerTurn extends AppService<RunWorkerTurnDependencies> {
     };
   }
 
-  /** The run's status is already saved, so a timeline entry that cannot be saved must not stop the settlement. */
-  private async saveFinalEvent(type: "status" | "error", title: string, content: string, metadata: Record<string, unknown>): Promise<void> {
+  /**
+   * Saves and publishes how the turn ended. The run's status is already saved, so a timeline entry
+   * that cannot be saved or published must not stop the settlement or turn it into a failure.
+   */
+  private async recordFinalEvent(type: "status" | "error", title: string, content: string, metadata: Record<string, unknown>): Promise<void> {
+    const runId = this.turn.run.id;
     try {
-      await this.services.runEvents.appendRunEvent(this.turn.run.id, type, title, content, metadata);
+      await this.services.runEvents.appendRunEvent(runId, type, title, content, metadata);
     } catch (error) {
-      this.logControllerError("Could not save the final event of a run.", error, { runId: this.turn.run.id });
+      this.logControllerError("Could not save the final event of a run.", error, { runId });
+    }
+    try {
+      this.services.runEvents.emitEvent({ runId, type, title, content, metadata, createdAt: new Date().toISOString() });
+    } catch (error) {
+      this.logControllerError("Could not publish the final event of a run.", error, { runId });
     }
   }
 
@@ -443,11 +454,10 @@ export class RunWorkerTurn extends AppService<RunWorkerTurnDependencies> {
       let title = "Run failed";
       if (status === "cancelled") title = "Run cancelled";
       else if (active?.budgetExhaustion) title = "Autonomy budget exhausted";
-      await this.saveFinalEvent("error", title, errorMessage, {
+      await this.recordFinalEvent("error", title, errorMessage, {
         autonomyBudgetExhausted: Boolean(active?.budgetExhaustion),
         budgetKind: active?.budgetExhaustion?.kind,
       });
-      this.services.runEvents.emitEvent({ runId: run.id, type: "error", title, content: errorMessage, createdAt: new Date().toISOString() });
     } finally {
       await this.releaseWorker();
     }

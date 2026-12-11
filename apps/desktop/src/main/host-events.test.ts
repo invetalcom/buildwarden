@@ -18,4 +18,16 @@ describe("HostEventBus", () => {
     expect(ipcSubscriber).toHaveBeenCalledWith(payload);
     expect(websocketSubscriber).toHaveBeenCalledTimes(2);
   });
+
+  it("delivers an event past a listener that throws, without failing the publisher", () => {
+    const events = new HostEventBus();
+    const reached = vi.fn();
+    events.subscribe("task", () => { throw new Error("client gone"); });
+    events.subscribe("task", reached);
+
+    const payload = { projectId: "project-1", taskId: "task-1", status: "done" as const };
+    expect(() => events.publish("task", payload)).not.toThrow();
+
+    expect(reached).toHaveBeenCalledWith(payload);
+  });
 });

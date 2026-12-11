@@ -120,7 +120,7 @@ export const parseWindowsProcessSnapshot = (json: string, takenAtMs: number, wit
 
 const REQUEST_TIMEOUT_MS = 20_000;
 
-export class WindowsProcessTableReader implements ProcessTableReader {
+class WindowsProcessTableReader implements ProcessTableReader {
   readonly supported = true;
   private host: ChildProcessWithoutNullStreams | null = null;
   private buffer = "";
@@ -318,7 +318,7 @@ export const runProcessTableCommand = (
 
 const run = runProcessTableCommand;
 
-export class PosixProcessTableReader implements ProcessTableReader {
+class PosixProcessTableReader implements ProcessTableReader {
   readonly supported = true;
 
   constructor(private readonly platform: NodeJS.Platform) {}
