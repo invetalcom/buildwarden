@@ -38,6 +38,9 @@ export const syncDirectory = (directory: string, platform: NodeJS.Platform = pro
   }
 };
 
+/** The id that `AttachmentBlobStore.put` gives these bytes. */
+export const attachmentBlobIdOf = (bytes: Uint8Array): string => createHash("sha256").update(bytes).digest("hex");
+
 /**
  * Content-addressed attachment files named by their SHA-256. Writes are durable before they
  * return, so a database row is never committed with a reference to a file that was lost.
@@ -47,7 +50,7 @@ export class AttachmentBlobStore {
 
   /** Stores bytes and returns their blob id; identical content shares one file. */
   put(bytes: Uint8Array): string {
-    const blobId = createHash("sha256").update(bytes).digest("hex");
+    const blobId = attachmentBlobIdOf(bytes);
     const target = this.pathFor(blobId);
     if (existsSync(target)) {
       // Refresh the age so collection never removes a file that is about to gain a reference.

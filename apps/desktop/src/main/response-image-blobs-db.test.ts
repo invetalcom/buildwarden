@@ -93,6 +93,18 @@ describe("images in responses", () => {
     expect(blobFiles(db)).toHaveLength(0);
   });
 
+  it("gives back each image with its own type when the same bytes come under two", async () => {
+    const { db, run } = await makeFixture();
+    const text = `![A](${dataUrl(3, "image/png")}) ![B](${dataUrl(3, "image/PNG")}) ![C](${dataUrl(3, "image/png")})`;
+    const step = db.appendRunStep(run.id, "output", "Reply", text);
+
+    expect(db.getRunStep(run.id, step.id)?.content).toBe(text);
+    // The second one stays in the text, as the reference can name one type only.
+    expect(storedStep(db, "run_steps", step.id).content.length).toBeGreaterThan(64 * 1024);
+    expect(storedStep(db, "run_steps", step.id).content.length).toBeLessThan(100 * 1024);
+    expect(blobFiles(db)).toHaveLength(1);
+  });
+
   it("reads text full of image markers in one pass", async () => {
     const { db, run } = await makeFixture();
     const adjacent = `${image(3)}${image(5)}`;

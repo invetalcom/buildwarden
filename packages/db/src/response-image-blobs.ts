@@ -1,5 +1,5 @@
 import { isAttachmentBlobId, RESPONSE_IMAGE_REFERENCE_PREFIX } from "@buildwarden/shared";
-import { INLINE_ATTACHMENT_MAX_BASE64_CHARS, type AttachmentBlobStore } from "./attachment-blob-store";
+import { attachmentBlobIdOf, INLINE_ATTACHMENT_MAX_BASE64_CHARS, type AttachmentBlobStore } from "./attachment-blob-store";
 
 /**
  * Images inside a response are Markdown images with a data URL, so the text of one step could hold
@@ -10,7 +10,10 @@ import { INLINE_ATTACHMENT_MAX_BASE64_CHARS, type AttachmentBlobStore } from "./
 /** A file that the text of a step shows, as its metadata lists it. */
 interface ResponseImage {
   blobId: string;
-  /** As written in the data URL, so the text reads back exactly as it was. */
+  /**
+   * As written in the data URL, so the text reads back exactly as it was. A text has one type per file: the
+   * same bytes under another type stay in the text.
+   */
   mimeType: string;
 }
 
@@ -40,8 +43,13 @@ const listedImages = (metadata: Record<string, unknown>): ResponseImage[] => {
  * Moves the large images of a text into the store. Anything that would not read back the same stays in the text.
  * Agents write this text, so the scan reads each character a bounded number of times whatever it contains.
  */
-const externalizeImages = (content: string, store: AttachmentBlobStore): { content: string; images: ResponseImage[] } => {
+const externalizeImages = (
+  content: string,
+  store: AttachmentBlobStore,
+  listed: ResponseImage[],
+): { content: string; images: ResponseImage[] } => {
   const images: ResponseImage[] = [];
+  const mimeTypes = new Map(listed.map((image) => [image.blobId, image.mimeType]));
   const parts: string[] = [];
   let copiedUpTo = 0;
   // The first ")" after the current image. Images before it share it, so it is searched for once.
@@ -65,7 +73,10 @@ const externalizeImages = (content: string, store: AttachmentBlobStore): { conte
     if (data.length <= INLINE_ATTACHMENT_MAX_BASE64_CHARS) continue;
     const bytes = Buffer.from(data, "base64");
     if (bytes.toString("base64") !== data) continue;
-    const image = { blobId: store.put(bytes), mimeType: head[1]! };
+    const image = { blobId: attachmentBlobIdOf(bytes), mimeType: head[1]! };
+    if ((mimeTypes.get(image.blobId) ?? image.mimeType) !== image.mimeType) continue;
+    mimeTypes.set(image.blobId, image.mimeType);
+    store.put(bytes);
     images.push(image);
     parts.push(content.slice(copiedUpTo, start), RESPONSE_IMAGE_REFERENCE_PREFIX, image.blobId);
     copiedUpTo = dataEnd;
@@ -98,10 +109,10 @@ export const storeResponseImages = <T extends { content: string; metadataJson: s
   const metadata = parseMetadata(step.metadataJson);
   // Without a place to list the files, cleanup would remove them.
   if (!metadata) return step;
-  const { content, images } = externalizeImages(step.content, store);
-  if (!lists && images.length === 0) return step;
   // A reference whose file was missing on reading is still in the text.
-  const kept = listedImages(metadata).filter((image) => content.includes(RESPONSE_IMAGE_REFERENCE_PREFIX + image.blobId));
+  const kept = listedImages(metadata).filter((image) => step.content.includes(RESPONSE_IMAGE_REFERENCE_PREFIX + image.blobId));
+  const { content, images } = externalizeImages(step.content, store, kept);
+  if (!lists && images.length === 0) return step;
   return { ...step, content, metadataJson: JSON.stringify(withListedImages(metadata, [...images, ...kept])) };
 };
 
