@@ -22,8 +22,16 @@ import {
   collectAttachmentBlobIds,
   externalizeAttachmentMetadata,
   getAttachmentBlobDirectory,
+  INLINE_ATTACHMENT_MAX_BASE64_CHARS,
   metadataJsonMayHaveInlineAttachment,
 } from "./attachment-blob-store";
+import {
+  keepResponseImages,
+  mayHaveInlineResponseImage,
+  RESPONSE_IMAGE_MARKER,
+  restoreResponseImages,
+  storeResponseImages,
+} from "./response-image-blobs";
 import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, renameSync, statSync, unlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -233,8 +241,8 @@ type StoredProjectAutomationRecord = Omit<StoredProjectAutomationSummary, "attac
 const DEFAULT_DB_NAME = "buildwarden.sqlite";
 /** Workflow runs each automation shows in the project snapshot. */
 const AUTOMATION_WORKFLOW_RUNS_IN_LIST = 20;
-/** 2: large attachments live in the database's attachment store instead of step metadata. */
-export const BUILDWARDEN_DATABASE_SCHEMA_VERSION = 2;
+/** 2: large attachments live in the database's attachment store instead of step metadata. 3: so do images in step text. */
+export const BUILDWARDEN_DATABASE_SCHEMA_VERSION = 3;
 const WAL_SIZE_LIMIT_BYTES = 64 * 1024 * 1024;
 /** Below this (4 MiB at the default page size), moving pages costs more than the space returned. */
 const MIN_RECLAIMABLE_FREE_PAGES = 1024;
@@ -245,24 +253,26 @@ export { getAttachmentBlobDirectory, INLINE_ATTACHMENT_MAX_BASE64_CHARS, syncDir
 export const ATTACHMENT_STEP_TABLES = ["run_steps", "chat_steps", "bookmark_steps", "chat_bookmark_steps"] as const;
 export type AttachmentStepTable = (typeof ATTACHMENT_STEP_TABLES)[number];
 export const INLINE_ATTACHMENT_MIGRATION = "attachment-blobs-v1";
+export const RESPONSE_IMAGE_MIGRATION = "response-image-blobs-v1";
 /** Marks that every step written before the reference triggers existed has its rows in attachment_blob_refs. */
-export const ATTACHMENT_BLOB_REFS_MIGRATION = "attachment-blob-refs-v1";
+export const ATTACHMENT_BLOB_REFS_MIGRATION = "attachment-blob-refs-v2";
 
 /**
- * Rows of attachment_blob_refs for steps: one per entry of `attachments` with a text `blobId`, and one
- * for `visualReply.blobId`. Matches collectAttachmentBlobIds. Invalid JSON yields no rows instead of
+ * Rows of attachment_blob_refs for steps: one per entry of `attachments` and `responseImages` with a text
+ * `blobId`, and one for `visualReply.blobId`. Matches collectAttachmentBlobIds. Invalid JSON yields no rows instead of
  * failing the write. `step` is either a table read as alias `s`, or `new` inside a trigger.
  */
 const attachmentBlobRefRowsSql = (table: AttachmentStepTable, step: "new" | "table", where: string): string => {
   const row = step === "new" ? "new" : "s";
   const source = step === "new" ? "" : `${table} s`;
   const metadata = `${row}.metadata_json`;
-  return `
+  const listed = ["attachments", "responseImages"].map((list) => `
     select '${table}', ${row}.id, json_extract(a.value, '$.blobId')
       from ${source ? `${source}, ` : ""}json_each(case when json_valid(${metadata}) then
-        case when json_type(${metadata}, '$.attachments') = 'array' then ${metadata} end end, '$.attachments') a
+        case when json_type(${metadata}, '$.${list}') = 'array' then ${metadata} end end, '$.${list}') a
       where ${where} and (case when a.type = 'object' then json_type(a.value, '$.blobId') end) = 'text'
-    union all
+    union all`).join("");
+  return `${listed}
     select '${table}', ${row}.id, json_extract(${metadata}, '$.visualReply.blobId')
       ${source ? `from ${source}` : ""}
       where ${where} and (case when json_valid(${metadata}) then json_type(${metadata}, '$.visualReply.blobId') end) = 'text'`;
@@ -473,11 +483,11 @@ export class BuildWardenDatabase {
       clauses.push(`rowid < ?`);
       params.push(upperBound.sequence);
     }
-    return this.all<TStep>(
+    return this.withResponseImages(this.all<TStep>(
       `select id, ${ownerColumn} as ${ownerAlias}, event_type as eventType, title, content, metadata_json as metadataJson, created_at as createdAt
        from ${table} where ${clauses.join(" and ")} order by rowid asc`,
       params,
-    );
+    ));
   }
 
   private getHistoryUserAnchors(
@@ -676,6 +686,60 @@ export class BuildWardenDatabase {
       });
     }
     return { lastRowId: rows[rows.length - 1]!.rowId, moved };
+  }
+
+  /**
+   * Moves images that earlier versions kept in the text of steps into the store, like migrateInlineAttachmentBatch.
+   * One text can hold megabytes, so batches are small.
+   */
+  migrateResponseImageBatch(table: AttachmentStepTable, afterRowId: number, limit = 4): { lastRowId: number; moved: number } | null {
+    if (!ATTACHMENT_STEP_TABLES.includes(table)) throw new Error(`Unsupported attachment table: ${table}`);
+    const rows = this.all<{ rowId: number; content: string; metadataJson: string }>(
+      `select rowid as rowId, content, metadata_json as metadataJson from ${table}
+       where rowid > ? and octet_length(content) > ? and instr(content, ?) > 0
+       order by rowid limit ?`,
+      [afterRowId, INLINE_ATTACHMENT_MAX_BASE64_CHARS, RESPONSE_IMAGE_MARKER, limit],
+    );
+    if (rows.length === 0) return null;
+    const updates = rows.flatMap((row) => {
+      const next = storeResponseImages(row, this.attachmentBlobs);
+      return next.content === row.content ? [] : [next];
+    });
+    this.transaction(() => {
+      for (const update of updates) {
+        this.run(`update ${table} set content = ?, metadata_json = ? where rowid = ?`, [update.content, update.metadataJson, update.rowId]);
+      }
+    });
+    return { lastRowId: rows[rows.length - 1]!.rowId, moved: updates.length };
+  }
+
+  /** What to store for a new step: attachments and images as references to their files. */
+  private storedStep(content: string, metadataJson: string): { content: string; metadataJson: string } {
+    return storeResponseImages({ content, metadataJson: this.externalizeMetadataJson(metadataJson) }, this.attachmentBlobs);
+  }
+
+  /** What to store for the changed fields of a step. Its text and the images its metadata lists stay in agreement. */
+  private storedStepUpdate(
+    table: HistoryTable,
+    stepId: string,
+    fields: { content?: string; metadataJson?: string },
+  ): { content?: string; metadataJson?: string } {
+    const metadataJson = fields.metadataJson === undefined ? undefined : this.externalizeMetadataJson(fields.metadataJson);
+    if (fields.content === undefined && metadataJson === undefined) return {};
+    const hasImage = fields.content !== undefined && mayHaveInlineResponseImage(fields.content);
+    const previous = this.first<{ metadataJson: string }>(
+      `select metadata_json as metadataJson from ${table} where id = ?${hasImage ? "" : " and instr(metadata_json, '\"responseImages\"') > 0"}`,
+      [stepId],
+    )?.metadataJson;
+    if (previous === undefined) return { content: fields.content, metadataJson };
+    if (fields.content === undefined) return { metadataJson: keepResponseImages(metadataJson!, previous) };
+    const stored = storeResponseImages({ content: fields.content, metadataJson: metadataJson ?? previous }, this.attachmentBlobs);
+    return { content: stored.content, metadataJson: stored.metadataJson === previous ? undefined : stored.metadataJson };
+  }
+
+  /** Steps as their readers see them, with the images back in the text. */
+  private withResponseImages<T extends { content: string; metadataJson: string }>(steps: T[]): T[] {
+    return steps.map((step) => restoreResponseImages(step, this.attachmentBlobs));
   }
 
   private attachmentBlobHolds = 0;
@@ -1223,7 +1287,7 @@ export class BuildWardenDatabase {
     }
     const run = this.getRun(runId);
     const project = this.getProject(run.projectId);
-    const steps = this.getRunSteps(runId);
+    const steps = this.getStoredRunSteps(runId);
     const bookmarkId = createId();
     const bookmarkedAt = nowIso();
     let branchName = run.branchName;
@@ -1305,7 +1369,7 @@ export class BuildWardenDatabase {
 
   private getBookmarkSteps(table: "bookmark_steps" | "chat_bookmark_steps", bookmarkId: string): BookmarkStepRecord[] {
     const owner = table === "bookmark_steps" ? "bookmark_id" : "chat_bookmark_id";
-    return this.all<BookmarkStepRecord>(
+    return this.withResponseImages(this.all<BookmarkStepRecord>(
       `
       select
         id,
@@ -1320,7 +1384,7 @@ export class BuildWardenDatabase {
       order by created_at asc, rowid asc
       `,
       [bookmarkId],
-    );
+    ));
   }
 
   getBookmarksWithSteps(): BookmarkRecord[] {
@@ -1665,7 +1729,7 @@ export class BuildWardenDatabase {
     if (existing) return;
 
     const chat = this.getChat(chatId);
-    const steps = this.getChatSteps(chatId);
+    const steps = this.getStoredChatSteps(chatId);
     const bookmarkId = createId();
     const bookmarkedAt = nowIso();
 
@@ -3045,6 +3109,11 @@ export class BuildWardenDatabase {
   }
 
   getChatSteps(chatId: string): ChatStepRecord[] {
+    return this.withResponseImages(this.getStoredChatSteps(chatId));
+  }
+
+  /** The steps as stored, with references in place of images. */
+  private getStoredChatSteps(chatId: string): ChatStepRecord[] {
     return this.all<ChatStepRecord>(
       `
       select
@@ -3149,16 +3218,16 @@ export class BuildWardenDatabase {
     metadata?: Record<string, unknown>,
   ): ChatStepRecord {
     const id = createId();
-    const metadataJson = JSON.stringify(metadata ? externalizeAttachmentMetadata(metadata, this.attachmentBlobs) : {});
+    const stored = this.storedStep(content, JSON.stringify(metadata ? externalizeAttachmentMetadata(metadata, this.attachmentBlobs) : {}));
     const createdAt = nowIso();
     this.run(
       `
       insert into chat_steps (id, chat_id, event_type, title, content, metadata_json, created_at)
       values (?, ?, ?, ?, ?, ?, ?)
       `,
-      [id, chatId, eventType, title, content, metadataJson, createdAt],
+      [id, chatId, eventType, title, stored.content, stored.metadataJson, createdAt],
     );
-    return { id, chatId, eventType, title, content, metadataJson, createdAt };
+    return { id, chatId, eventType, title, content, metadataJson: stored.metadataJson, createdAt };
   }
 
   updateChatStep(stepId: string, updates: { title?: string; content?: string; metadataJson?: string }): ChatStepRecord {
@@ -3168,13 +3237,14 @@ export class BuildWardenDatabase {
       parts.push("title = ?");
       values.push(updates.title);
     }
-    if (updates.content !== undefined) {
+    const stored = this.storedStepUpdate("chat_steps", stepId, updates);
+    if (stored.content !== undefined) {
       parts.push("content = ?");
-      values.push(updates.content);
+      values.push(stored.content);
     }
-    if (updates.metadataJson !== undefined) {
+    if (stored.metadataJson !== undefined) {
       parts.push("metadata_json = ?");
-      values.push(this.externalizeMetadataJson(updates.metadataJson));
+      values.push(stored.metadataJson);
     }
     // Streamed replies update a step on every flush; do not read back text the caller just wrote.
     const columns = `id, chat_id as chatId, event_type as eventType, title, metadata_json as metadataJson,
@@ -3187,7 +3257,9 @@ export class BuildWardenDatabase {
       values,
     );
     if (!step) throw new Error(`Chat step not found: ${stepId}`);
-    return { ...step, content: updates.content ?? step.content ?? "" };
+    return updates.content === undefined
+      ? restoreResponseImages({ ...step, content: step.content ?? "" }, this.attachmentBlobs)
+      : { ...step, content: updates.content };
   }
 
   /** One transaction, so a failed statement cannot leave a chat without its steps. */
@@ -5284,7 +5356,7 @@ export class BuildWardenDatabase {
   appendRunStep(runId: string, eventType: string, title: string, content: string, inputMetadataJson = "{}"): RunStepRecord {
     const id = createId();
     const createdAt = nowIso();
-    const metadataJson = this.externalizeMetadataJson(inputMetadataJson);
+    const { content: storedContent, metadataJson } = this.storedStep(content, inputMetadataJson);
     // Only these step types can change the run's list summary; other metadata, such as large tool
     // results, is never parsed here.
     const metadata = eventType === "log" || eventType === "user-input-requested" ? this.parseJsonObject(metadataJson) : null;
@@ -5298,7 +5370,7 @@ export class BuildWardenDatabase {
       insert into run_steps (id, run_id, event_type, title, content, metadata_json, created_at)
       values (?, ?, ?, ?, ?, ?, ?)
       `,
-      [id, runId, eventType, title, content, metadataJson, createdAt],
+      [id, runId, eventType, title, storedContent, metadataJson, createdAt],
     );
     const cached = this.derivedRunStateCache.get(runId);
     if (cached && affectsSummary) {
@@ -5327,9 +5399,10 @@ export class BuildWardenDatabase {
   copyRunSteps(targetRunId: string, steps: ReadonlyArray<RunStepRecord>): void {
     this.transaction(() => {
       for (const step of steps) {
+        const stored = this.storedStep(step.content, step.metadataJson);
         this.run(
           "insert into run_steps (id, run_id, event_type, title, content, metadata_json, created_at) values (?, ?, ?, ?, ?, ?, ?)",
-          [createId(), targetRunId, step.eventType, step.title, step.content, step.metadataJson, step.createdAt],
+          [createId(), targetRunId, step.eventType, step.title, stored.content, stored.metadataJson, step.createdAt],
         );
       }
       this.derivedRunStateCache.delete(targetRunId);
@@ -5362,6 +5435,7 @@ export class BuildWardenDatabase {
       this.derivedRunStateCache.delete(existing.runId);
     }
 
+    const stored = this.storedStepUpdate("run_steps", stepId, fields);
     const updated = this.first<Omit<RunStepRecord, "content"> & { content?: string }>(
       `
       update run_steps
@@ -5374,12 +5448,14 @@ export class BuildWardenDatabase {
       [
         fields.eventType ?? null,
         fields.title ?? null,
-        fields.content ?? null,
-        fields.metadataJson === undefined ? null : this.externalizeMetadataJson(fields.metadataJson),
+        stored.content ?? null,
+        stored.metadataJson ?? null,
         stepId,
       ],
     )!;
-    return { ...updated, content: fields.content ?? updated.content ?? "" };
+    return fields.content === undefined
+      ? restoreResponseImages({ ...updated, content: updated.content ?? "" }, this.attachmentBlobs)
+      : { ...updated, content: fields.content };
   }
 
   /** Current text of a run or chat step, or null when the step no longer exists. */
@@ -5390,10 +5466,20 @@ export class BuildWardenDatabase {
   /** Type and current text of a run or chat step, or null when the step no longer exists. */
   getStepTypeAndContent(kind: "run" | "chat", stepId: string): { eventType: string; content: string } | null {
     const table = kind === "run" ? "run_steps" : "chat_steps";
-    return this.first<{ eventType: string; content: string }>(`select event_type as eventType, content from ${table} where id = ?`, [stepId]);
+    const step = this.first<{ eventType: string; content: string; metadataJson: string }>(
+      `select event_type as eventType, content, metadata_json as metadataJson from ${table} where id = ?`, [stepId],
+    );
+    if (!step) return null;
+    const { eventType, content } = restoreResponseImages(step, this.attachmentBlobs);
+    return { eventType, content };
   }
 
   getRunSteps(runId: string): RunStepRecord[] {
+    return this.withResponseImages(this.getStoredRunSteps(runId));
+  }
+
+  /** The steps as stored, with references in place of images. */
+  private getStoredRunSteps(runId: string): RunStepRecord[] {
     return this.all<RunStepRecord>(
       `
       select
@@ -5414,7 +5500,7 @@ export class BuildWardenDatabase {
 
   /** One step of a run, or null when the run has no step with this id. */
   getRunStep(runId: string, stepId: string): RunStepRecord | null {
-    return this.first<RunStepRecord>(
+    const step = this.first<RunStepRecord>(
       `
       select
         id,
@@ -5429,6 +5515,7 @@ export class BuildWardenDatabase {
       `,
       [stepId, runId],
     );
+    return step && restoreResponseImages(step, this.attachmentBlobs);
   }
 
   /**
@@ -5454,7 +5541,7 @@ export class BuildWardenDatabase {
    * Metadata is matched in SQL, so the other steps of a long run are not loaded.
    */
   getLatestUserCommandStep(runId: string, commandType: string): RunStepRecord | null {
-    return this.first<RunStepRecord>(
+    const step = this.first<RunStepRecord>(
       `
       select
         id,
@@ -5473,6 +5560,7 @@ export class BuildWardenDatabase {
       `,
       [runId, commandType],
     );
+    return step && restoreResponseImages(step, this.attachmentBlobs);
   }
 
   /** Latest steps in chronological order, truncated in SQL so large tool output is never loaded. Skips superseded progress rows. */
@@ -5723,7 +5811,8 @@ export class BuildWardenDatabase {
   getRunRewindHistory(runId: string): RunRewindArchive[] {
     return this.all<{ json: string }>("select archive_json as json from run_rewind_archives where run_id = ? order by rowid", [runId])
       .map((row) => this.parseJsonValue<RunRewindArchive>(row.json))
-      .filter((archive): archive is RunRewindArchive => archive !== null);
+      .filter((archive): archive is RunRewindArchive => archive !== null)
+      .map((archive) => ({ ...archive, steps: this.withResponseImages(archive.steps) }));
   }
 
   /**
@@ -5734,7 +5823,7 @@ export class BuildWardenDatabase {
   completeRunRewind(operation: PendingRunRewind, point: RunTurnRestorePoint): void {
     this.transaction(() => {
       const runId = operation.input.runId;
-      const steps = this.getRunSteps(runId);
+      const steps = this.getStoredRunSteps(runId);
       const boundary = steps.findIndex((step) => step.id === point.stepId);
       if (boundary < 0) throw new Error("The rewind prompt is no longer in active history.");
       const discarded = steps.slice(boundary);

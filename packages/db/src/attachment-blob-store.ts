@@ -214,11 +214,13 @@ export const collectAttachmentBlobIds = (metadataJson: string, into: Set<string>
   if (visualReply && typeof visualReply === "object" && isAttachmentBlobId((visualReply as AttachmentRecord).blobId)) {
     into.add((visualReply as AttachmentRecord).blobId as string);
   }
-  const attachments = (metadata as Record<string, unknown>).attachments;
-  if (!Array.isArray(attachments)) return;
-  for (const attachment of attachments) {
-    if (!attachment || typeof attachment !== "object") continue;
-    const blobId = (attachment as AttachmentRecord).blobId;
-    if (isAttachmentBlobId(blobId)) into.add(blobId);
+  const { attachments, responseImages } = metadata as Record<string, unknown>;
+  for (const files of [attachments, responseImages]) {
+    if (!Array.isArray(files)) continue;
+    for (const file of files) {
+      if (!file || typeof file !== "object") continue;
+      const blobId = (file as AttachmentRecord).blobId;
+      if (isAttachmentBlobId(blobId)) into.add(blobId);
+    }
   }
 };
