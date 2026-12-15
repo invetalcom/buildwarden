@@ -8,6 +8,9 @@ import type {
   BookmarkSummary,
 } from "@buildwarden/shared";
 
+type RetentionRun = Pick<RunRecord, "id" | "kind" | "parentRunId" | "listVisibility" | "updatedAt">;
+type RetentionChat = Pick<ChatRecord, "id" | "runId" | "updatedAt">;
+
 interface DataRetentionLoopInput {
   loop: ProjectLoopRecord;
   runIds: string[];
@@ -20,8 +23,8 @@ export interface DataRetentionCleanupPlan extends DataRetentionCleanupImpact {
 export interface BuildDataRetentionCleanupPlanInput {
   dayCount: number;
   cutoffAt: string;
-  runs: RunRecord[];
-  chats: ChatRecord[];
+  runs: RetentionRun[];
+  chats: RetentionChat[];
   bookmarks: BookmarkSummary[];
   chatBookmarks: ChatBookmarkSummary[];
   projectLabThreads: ProjectLabThreadRecord[];
@@ -59,7 +62,7 @@ export const buildDataRetentionCleanupPlan = ({
   if (!Number.isFinite(cutoffMs)) throw new Error("The data-retention cutoff is invalid.");
 
   const runsById = new Map(runs.map((run) => [run.id, run]));
-  const groupsByRootRunId = new Map<string, RunRecord[]>();
+  const groupsByRootRunId = new Map<string, RetentionRun[]>();
   for (const run of runs) {
     const configuredRootRunId = rootRunIdByRunId.get(run.id) ?? run.id;
     const rootRunId = runsById.has(configuredRootRunId) ? configuredRootRunId : run.id;
@@ -78,7 +81,7 @@ export const buildDataRetentionCleanupPlan = ({
   const protectedRootRunIds = new Set(
     [...protectedRunIds].map((runId) => rootRunIdByRunId.get(runId) ?? runId),
   );
-  const chatsByRunId = new Map<string, ChatRecord[]>();
+  const chatsByRunId = new Map<string, RetentionChat[]>();
   for (const chat of chats) {
     if (!chat.runId) continue;
     const runChats = chatsByRunId.get(chat.runId) ?? [];

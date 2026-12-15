@@ -4240,7 +4240,7 @@ describe("AppController settings and lightweight workflows", () => {
       { id: "favorite-chat", runId: favoriteChatRun.id, updatedAt: "2020-01-01T00:00:00.000Z" },
     ] as ChatRecord[];
     const harness = createHarness({
-      listRunsForProject: vi.fn(() => [bookmarkedRun, forLaterRun, favoriteChatRun]),
+      listRetentionInputs: vi.fn(() => ({ runs: [bookmarkedRun, forLaterRun, favoriteChatRun], chats, coordinators: new Map() })),
       listAllChats: vi.fn(() => chats),
       listBookmarks: vi.fn(() => [{ id: "bookmark-1", originalRunId: bookmarkedRun.id }]),
       listChatBookmarks: vi.fn(() => [{ id: "chat-bookmark-1", originalChatId: "favorite-chat" }]),
@@ -4277,7 +4277,7 @@ describe("AppController settings and lightweight workflows", () => {
     let runExists = true;
     let chatExists = true;
     const harness = createHarness({
-      listRunsForProject: vi.fn(() => [oldRun]),
+      listRetentionInputs: vi.fn(() => ({ runs: [oldRun], chats: [oldChat], coordinators: new Map() })),
       listAllChats: vi.fn(() => [oldChat]),
       listBookmarks: vi.fn(() => []),
       listChatBookmarks: vi.fn(() => []),

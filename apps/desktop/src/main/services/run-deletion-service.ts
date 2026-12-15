@@ -191,11 +191,16 @@ export class RunDeletionService extends AppService<
     }
 
     const projects = this.db.listProjects();
-    const runs = projects.flatMap((project) => this.db.listRunsForProject(project.id));
+    const { runs, chats, coordinators } = this.db.listRetentionInputs();
     const runsById = new Map(runs.map((run) => [run.id, run]));
     const rootRunIdByRunId = new Map<string, string>();
     for (const run of runs) {
-      const rootRunId = this.resolveRetentionRootRunId(run);
+      let rootRunId = retentionRootRunId(run);
+      for (let depth = 0; depth < 16; depth += 1) {
+        const parent = coordinators.get(rootRunId);
+        if (!parent) break;
+        rootRunId = parent;
+      }
       rootRunIdByRunId.set(run.id, runsById.has(rootRunId) ? rootRunId : run.id);
     }
 
@@ -208,7 +213,7 @@ export class RunDeletionService extends AppService<
       dayCount,
       cutoffAt,
       runs,
-      chats: this.db.listAllChats(),
+      chats,
       bookmarks: this.db.listBookmarks(),
       chatBookmarks: this.db.listChatBookmarks(),
       projectLabThreads,

@@ -841,7 +841,9 @@ describe("data retention", () => {
     db.createRun({ ...runInput, kind: "council-review", parentRunId: child.id, rootRunId: coordinator.id });
     vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 100 * 24 * 60 * 60 * 1_000 });
     try {
+      const perRun = vi.spyOn(db, "getOrchestrationTaskByChildRunId");
       const plan = (serviceOf(controller, "runDeletion") as unknown as { createDataRetentionCleanupPlan(days: number): { deletionRootRunIds: string[]; runIds: string[] } }).createDataRetentionCleanupPlan(30);
+      expect(perRun).not.toHaveBeenCalled();
       expect(plan.deletionRootRunIds).toEqual([coordinator.id]);
       expect(plan.runIds).toHaveLength(3);
     } finally {

@@ -1687,6 +1687,21 @@ export class BuildWardenDatabase {
     return { ...page, nextOffset: offset + 12_000 < page.totalChars ? offset + 12_000 : null };
   }
 
+  /** Retention planning needs dates and ownership, never prompts, transcripts or derived summaries. */
+  listRetentionInputs() {
+    const runs = this.all<Pick<RunRecord, "id" | "kind" | "parentRunId" | "listVisibility" | "updatedAt">>(
+      "select id, run_kind as kind, parent_run_id as parentRunId, list_visibility as listVisibility, updated_at as updatedAt from runs",
+    );
+    const chats = this.all<Pick<ChatRecord, "id" | "runId" | "updatedAt">>(
+      "select id, run_id as runId, updated_at as updatedAt from chats",
+    );
+    const parents = this.all<{ child: string; coordinator: string }>(
+      `select t.child_run_id as child, o.coordinator_run_id as coordinator
+       from orchestration_tasks t join orchestrations o on o.id = t.orchestration_id where t.child_run_id is not null`,
+    );
+    return { runs, chats, coordinators: new Map(parents.map(({ child, coordinator }) => [child, coordinator])) };
+  }
+
   listAllChats(scope: "all" | "standalone" = "all"): ChatRecord[] {
     return this.all<ChatRecord>(
       `
