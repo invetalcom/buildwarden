@@ -47,7 +47,8 @@ import {
 import { APPROVAL_DECISION_LABELS, firstMetadataString } from "./run-activity-tool-model";
 export type ActivityRenderContext = {
   run: RunActivityRun;
-  runDurationLabel: string | null;
+  /** Each finished turn's duration, by the id of the step that ended it. */
+  turnDurationLabels: ReadonlyMap<string, string>;
   rowTime: (time: string | null | undefined) => string | null | undefined;
   readOnly: boolean;
   restorablePromptStepId: string | null;
@@ -500,7 +501,7 @@ const TurnEndActivityEntry = ({
       time={context.rowTime(new Date(entry.step.createdAt).toLocaleTimeString(APP_LOCALE))}
       className="agent-log-row--turn-end"
     >
-      <TurnEndDivider title={title} content={content} durationLabel={context.runDurationLabel} cancelled={cancelled} />
+      <TurnEndDivider title={title} content={content} durationLabel={context.turnDurationLabels.get(entry.step.id) ?? null} cancelled={cancelled} />
     </AgentLogRow>
   );
 };

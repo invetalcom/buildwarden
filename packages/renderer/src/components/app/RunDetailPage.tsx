@@ -161,21 +161,6 @@ type RunDetailModelOption = {
   executionProfile?: ModelExecutionProfile;
 };
 
-const formatRunDuration = (startedAt: string | null, finishedAt: string | null) => {
-  if (!startedAt || !finishedAt) return null;
-  const startedMs = Date.parse(startedAt);
-  const finishedMs = Date.parse(finishedAt);
-  if (!Number.isFinite(startedMs) || !Number.isFinite(finishedMs) || finishedMs < startedMs) return null;
-  const totalSeconds = Math.max(0, Math.round((finishedMs - startedMs) / 1000));
-  const seconds = totalSeconds % 60;
-  const totalMinutes = Math.floor(totalSeconds / 60);
-  const minutes = totalMinutes % 60;
-  const hours = Math.floor(totalMinutes / 60);
-  if (hours > 0) return `${hours}h ${minutes}m ${seconds}s`;
-  if (minutes > 0) return `${minutes}m ${seconds}s`;
-  return `${seconds}s`;
-};
-
 const getLatestUserCommandOptions = (steps: RunDetail["steps"]) => {
   const latestUserStep = [...steps].reverse().find((step) => safeParseMetadata(step.metadataJson).source === "user");
   const metadata = latestUserStep ? safeParseMetadata(latestUserStep.metadataJson) : {};
@@ -1194,8 +1179,6 @@ export const RunDetailPage = ({
 
   const showModifiedFilesSummary =
     !isRunActive && runDetail.diffSummaryPending !== true && diffStats.totalFiles > 0 && !isGitDiffPanelVisible;
-  const fallbackFinishedAt = orderedSteps[orderedSteps.length - 1]?.createdAt ?? runDetail.run.updatedAt;
-  const runDurationLabel = formatRunDuration(runDetail.run.startedAt ?? runDetail.run.createdAt, runDetail.run.finishedAt ?? fallbackFinishedAt);
   const modifiedFilesSummary = showModifiedFilesSummary ? (
       <div
         ref={modifiedFilesRef}
@@ -1405,7 +1388,7 @@ export const RunDetailPage = ({
       readOnly={readOnly}
       density={timelineDensity}
       subagentFocus={subagentFocus}
-      runDurationLabel={runDurationLabel}
+      runStartedAt={runDetail.run.startedAt ?? runDetail.run.createdAt}
       restorablePromptStepId={readOnly ? null : restorablePromptStepId}
       copiedStepId={copiedStepId}
       expandedReasoningStepIds={expandedReasoningStepIds}

@@ -89,6 +89,49 @@ export const isRunCompletionStatus = (step: RunActivityStep) => {
 export const isRunCancellationStep = (step: Pick<RunActivityStep, "eventType" | "title">) =>
   (step.eventType === "status" || step.eventType === "error") && step.title.trim().toLowerCase() === "run cancelled";
 
+/** "1h 2m 3s", "4m 5s" or "6s" between two ISO times; null when either is missing or out of order. */
+export const formatElapsedDuration = (startedAt: string | null | undefined, finishedAt: string | null | undefined): string | null => {
+  if (!startedAt || !finishedAt) return null;
+  const startedMs = Date.parse(startedAt);
+  const finishedMs = Date.parse(finishedAt);
+  if (!Number.isFinite(startedMs) || !Number.isFinite(finishedMs) || finishedMs < startedMs) return null;
+  const totalSeconds = Math.max(0, Math.round((finishedMs - startedMs) / 1000));
+  const seconds = totalSeconds % 60;
+  const totalMinutes = Math.floor(totalSeconds / 60);
+  const minutes = totalMinutes % 60;
+  const hours = Math.floor(totalMinutes / 60);
+  if (hours > 0) return `${hours}h ${minutes}m ${seconds}s`;
+  if (minutes > 0) return `${minutes}m ${seconds}s`;
+  return `${seconds}s`;
+};
+
+/**
+ * How long each turn took, keyed by the id of the step that ended it. A turn starts at its prompt;
+ * the first one starts when the run did (`runStartedAt`), unless older history is not loaded, in
+ * which case the first loaded prompt is a follow-up like any other.
+ */
+export const buildTurnDurationLabels = (
+  steps: readonly RunActivityStep[],
+  runStartedAt: string | null | undefined,
+  hasEarlierSteps = false,
+): Map<string, string> => {
+  const labels = new Map<string, string>();
+  let turnStartedAt: string | null = hasEarlierSteps ? null : runStartedAt ?? null;
+  let firstTurn = !hasEarlierSteps;
+  for (const step of steps) {
+    if (step.eventType === "log" && safeParseMetadata(step.metadataJson).source === "user") {
+      if (!firstTurn || !turnStartedAt) turnStartedAt = step.createdAt;
+      continue;
+    }
+    if (isRunCompletionStatus(step) || isRunCancellationStep(step)) {
+      const label = formatElapsedDuration(turnStartedAt, step.createdAt);
+      if (label) labels.set(step.id, label);
+      firstTurn = false;
+    }
+  }
+  return labels;
+};
+
 const ORCHESTRATION_WAKE_MODES = new Set<string>(["all-terminal", "any-terminal", "attention", "adoption-decided"]);
 
 export const resolveRunStatusStepPresentation = (

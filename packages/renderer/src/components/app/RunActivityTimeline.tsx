@@ -26,6 +26,7 @@ import { canCancelToolBatchShell, summarizeToolBatchItems } from "./run-activity
 import {
   buildActivityEntries,
   buildTimelineRenderItems,
+  buildTurnDurationLabels,
   findFinalAnswerEntries,
   getLatestPlanDecisionText,
   getToolBatchStableId,
@@ -316,7 +317,7 @@ const areStableRenderContextFieldsEqual = (prev: TimelineRenderContext, next: Ti
   && prev.run.mode === next.run.mode
   && prev.run.worktreePath === next.run.worktreePath
   && prev.run.orchestrationStatus === next.run.orchestrationStatus
-  && prev.runDurationLabel === next.runDurationLabel
+  && prev.turnDurationLabels === next.turnDurationLabels
   && prev.rowTime === next.rowTime
   && prev.readOnly === next.readOnly
   && prev.restorablePromptStepId === next.restorablePromptStepId
@@ -651,7 +652,8 @@ type RunActivityTimelineProps = Readonly<{
   density?: RunTimelineDensity;
   busy?: boolean;
   showLoading?: boolean;
-  runDurationLabel?: string | null;
+  /** When the run's first turn started; later turns start at their prompts. */
+  runStartedAt?: string | null;
   restorablePromptStepId?: string | null;
   copiedStepId?: string | null;
   expandedReasoningStepIds?: Record<string, boolean>;
@@ -686,7 +688,7 @@ export const RunActivityTimeline = memo(function RunActivityTimeline({
   density = "comfortable",
   busy = false,
   showLoading = false,
-  runDurationLabel = null,
+  runStartedAt = null,
   restorablePromptStepId = null,
   copiedStepId,
   expandedReasoningStepIds,
@@ -719,6 +721,16 @@ export const RunActivityTimeline = memo(function RunActivityTimeline({
   const isRunActive = ["queued", "preparing", "running"].includes(run.status);
   const activityEntries = useMemo(() => buildActivityEntries(steps, { runActive: isRunActive }), [isRunActive, steps]);
   const finalAnswerEntries = useMemo(() => findFinalAnswerEntries(activityEntries, isRunActive), [activityEntries, isRunActive]);
+  // Steps stream in during a live turn without ending one; keep the same map while no duration
+  // changes, so rows compared by it do not all re-render on every step.
+  const turnDurationKey = useMemo(
+    () => JSON.stringify([...buildTurnDurationLabels(steps, runStartedAt, hasEarlierSteps)]),
+    [hasEarlierSteps, runStartedAt, steps],
+  );
+  const turnDurationLabels = useMemo(
+    () => new Map(JSON.parse(turnDurationKey) as Array<[string, string]>) as ReadonlyMap<string, string>,
+    [turnDurationKey],
+  );
   const activeCopiedStepId = copiedStepId ?? internalCopiedStepId;
   const activeReasoningStepIds = expandedReasoningStepIds ?? internalExpandedReasoningStepIds;
   const latestPlanDecisionText = useMemo(
@@ -816,7 +828,7 @@ export const RunActivityTimeline = memo(function RunActivityTimeline({
   const timelineRenderContext: TimelineRenderContext = useMemo(
     () => ({
       run,
-      runDurationLabel,
+      turnDurationLabels,
       rowTime,
       readOnly,
       restorablePromptStepId,
@@ -846,7 +858,7 @@ export const RunActivityTimeline = memo(function RunActivityTimeline({
     }),
     [
       run,
-      runDurationLabel,
+      turnDurationLabels,
       rowTime,
       readOnly,
       restorablePromptStepId,
