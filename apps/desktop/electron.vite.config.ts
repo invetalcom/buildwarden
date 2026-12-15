@@ -126,7 +126,9 @@ export default defineConfig({
         exclude: internalPackages,
       },
       rolldownOptions: {
-        output: { minify: nodeMinify },
+        // The window runs its preload sandboxed, and a sandboxed preload must be one CommonJS script
+        // that requires nothing but "electron".
+        output: { minify: nodeMinify, format: "cjs", entryFileNames: "[name].cjs", codeSplitting: false },
         input: {
           index: resolve(__dirname, "src/preload/index.ts"),
         },

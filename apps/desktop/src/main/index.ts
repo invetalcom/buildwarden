@@ -2555,10 +2555,10 @@ const createMainWindow = (scheme: DesignScheme, beforeRendererLoad?: () => Promi
     titleBarOverlay: USE_CUSTOM_WINDOWS_TITLEBAR ? colors.titleBarOverlay : undefined,
     ...(iconPath ? { icon: iconPath } : {}),
     webPreferences: {
-      preload: join(mainDir, "../preload/index.mjs"),
+      preload: join(mainDir, "../preload/index.cjs"),
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: false,
+      sandbox: true,
     },
   });
 
