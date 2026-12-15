@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { readClaudeSubscription } from "@buildwarden/provider-claude-code";
+import { claudeCodeSpawnOptions, discoverClaudeCodeModels, listClaudeCodeSlashCommands, readClaudeSubscription } from "@buildwarden/provider-claude-code";
 
 const mocks = vi.hoisted(() => ({ query: vi.fn(), close: vi.fn(), usage: vi.fn(), spawn: vi.fn() }));
 vi.mock("@anthropic-ai/claude-agent-sdk", () => ({ query: mocks.query, createSdkMcpServer: vi.fn(), tool: vi.fn() }));
@@ -45,4 +45,17 @@ it("launches Windows npm shims through the Windows command resolver", async () =
   launch({ command: "node", args: [binary, "--output-format", "stream-json"], cwd: ".", env: {} });
   expect(mocks.spawn).toHaveBeenCalledWith(expect.stringMatching(/cmd.exe$/i), ["/d", "/s", "/c", expect.stringContaining('"C:/Program Files/Claude/claude.cmd"')], expect.objectContaining({ windowsHide: true }));
   expect(mocks.spawn.mock.calls[0]![1][3]).not.toContain("node");
+});
+
+it("gives every SDK launch of a Windows npm shim the command resolver", async () => {
+  vi.spyOn(process, "platform", "get").mockReturnValue("win32");
+  mocks.query.mockImplementation(() => { throw new Error("stop"); });
+  const binary = "C:/Users/dev/AppData/Roaming/npm/claude.cmd";
+  await discoverClaudeCodeModels({ config: { claudeBinaryPath: binary }, timeoutMs: 1_000 }).catch(() => undefined);
+  await listClaudeCodeSlashCommands({ config: { claudeBinaryPath: binary }, timeoutMs: 1_000 }).catch(() => undefined);
+
+  expect(mocks.query).toHaveBeenCalledTimes(2);
+  for (const [input] of mocks.query.mock.calls) expect(typeof input.options.spawnClaudeCodeProcess).toBe("function");
+  expect(claudeCodeSpawnOptions("C:/tools/claude.exe")).toEqual({});
+  expect(claudeCodeSpawnOptions(binary).spawnClaudeCodeProcess).toBeTypeOf("function");
 });

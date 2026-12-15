@@ -478,6 +478,29 @@ export const resolveClaudeCodeProcessLaunch = (binaryPath: string, args: string[
   return { command: binaryPath, args };
 };
 
+/**
+ * The SDK starts its executable without a shell, and Node cannot start a `.cmd` or `.bat` wrapper
+ * (what an npm install puts on PATH) that way on Windows. Every `query()` spreads these options so
+ * such a wrapper runs through cmd.exe, as `resolveClaudeCodeProcessLaunch` does for direct launches.
+ */
+export const claudeCodeSpawnOptions = (binaryPath: string): Pick<ClaudeAgentOptions, "spawnClaudeCodeProcess"> => {
+  if (process.platform !== "win32" || !/\.(?:cmd|bat)$/i.test(binaryPath)) return {};
+  return {
+    spawnClaudeCodeProcess: (options) => {
+      const args = options.args[0] === binaryPath ? options.args.slice(1) : options.args;
+      const launch = resolveClaudeCodeProcessLaunch(binaryPath, args);
+      return spawn(launch.command, launch.args, {
+        cwd: options.cwd,
+        env: options.env,
+        signal: options.signal,
+        stdio: ["pipe", "pipe", "pipe"],
+        windowsHide: true,
+        ...(launch.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
+      });
+    },
+  };
+};
+
 type ParsedClaudeCodeVersion = {
   major: number;
   minor: number;
@@ -645,6 +668,7 @@ export async function discoverClaudeCodeModels(input: {
     options: {
       persistSession: false,
       pathToClaudeCodeExecutable: binaryPath,
+      ...claudeCodeSpawnOptions(binaryPath),
       abortController,
       settingSources: ["user", "project", "local"],
       allowedTools: [],
@@ -801,20 +825,7 @@ export async function readClaudeSubscription(input: {
       options: {
         // Run launch arguments (resume, hooks, MCP, prompts) do not belong in a limits probe.
         cwd: input.cwd, persistSession: false, pathToClaudeCodeExecutable: binaryPath, abortController,
-        ...(process.platform === "win32" && /\.(?:cmd|bat)$/i.test(binaryPath) ? {
-          spawnClaudeCodeProcess: (options: Parameters<NonNullable<ClaudeAgentOptions["spawnClaudeCodeProcess"]>>[0]) => {
-            const args = options.args[0] === binaryPath ? options.args.slice(1) : options.args;
-            const launch = resolveClaudeCodeProcessLaunch(binaryPath, args);
-            return spawn(launch.command, launch.args, {
-              cwd: options.cwd,
-              env: options.env,
-              signal: options.signal,
-              stdio: ["pipe", "pipe", "pipe"],
-              windowsHide: true,
-              ...(launch.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
-            });
-          },
-        } : {}),
+        ...claudeCodeSpawnOptions(binaryPath),
         settingSources: ["user"], settings: { disableAllHooks: true }, tools: [], allowedTools: [], mcpServers: {},
         ...(hasClaudeManagedMcpConfig() ? {} : { strictMcpConfig: true }),
         env: { ...buildClaudeProcessEnv(input.networkProxy), ENABLE_CLAUDEAI_MCP_SERVERS: "false", FORCE_CODE_TERMINAL: undefined, CLAUDE_CODE_AUTO_CONNECT_IDE: "0", CLAUDE_CODE_IDE_SKIP_AUTO_INSTALL: "1" },
@@ -849,6 +860,7 @@ export async function listClaudeCodeSlashCommands(input: {
       ...(input.cwd ? { cwd: input.cwd } : {}),
       persistSession: false,
       pathToClaudeCodeExecutable: binaryPath,
+      ...claudeCodeSpawnOptions(binaryPath),
       abortController,
       settingSources: ["user", "project", "local"],
       allowedTools: [],
@@ -2643,6 +2655,7 @@ const buildClaudeTurnSdkOptions = (
   const sdkOptions: ClaudeAgentOptions = {
     cwd: options.cwd,
     pathToClaudeCodeExecutable: binaryPath,
+    ...claudeCodeSpawnOptions(binaryPath),
     model: normalizeClaudeCodeModelId(options.modelId || CLAUDE_DEFAULT_MODEL),
     ...(effort ? { effort: effort as ClaudeAgentOptions["effort"] } : {}),
     ...(settings ? { settings } : {}),
@@ -3310,6 +3323,7 @@ export async function generateUtilityTextWithClaudeCode(
         ...launchOptions,
         extraArgs,
         pathToClaudeCodeExecutable: binaryPath,
+        ...claudeCodeSpawnOptions(binaryPath),
         cwd: input.cwd,
         model: normalizeClaudeCodeModelId(input.modelId || CLAUDE_DEFAULT_MODEL),
         env: buildClaudeProcessEnv(input.networkProxy),
