@@ -489,14 +489,19 @@ export const resolveClaudeCodeProcessLaunch = (binaryPath: string, args: string[
  * The SDK starts its executable without a shell, and Node cannot start a `.cmd` or `.bat` wrapper
  * (what an npm install puts on PATH) that way on Windows. Every `query()` spreads these options so
  * such a wrapper runs through cmd.exe, as `resolveClaudeCodeProcessLaunch` does for direct launches.
+ * The SDK reads stderr only from processes it starts itself, so this one reads it: a full pipe would
+ * block the CLI. `onStderr` gets the text, as the SDK's `stderr` option would.
  */
-export const claudeCodeSpawnOptions = (binaryPath: string): Pick<ClaudeAgentOptions, "spawnClaudeCodeProcess"> => {
+export const claudeCodeSpawnOptions = (
+  binaryPath: string,
+  onStderr?: (data: string) => void,
+): Pick<ClaudeAgentOptions, "spawnClaudeCodeProcess"> => {
   if (process.platform !== "win32" || !/\.(?:cmd|bat)$/i.test(binaryPath)) return {};
   return {
     spawnClaudeCodeProcess: (options) => {
       const args = options.args[0] === binaryPath ? options.args.slice(1) : options.args;
       const launch = resolveClaudeCodeProcessLaunch(binaryPath, args);
-      return spawn(launch.command, launch.args, {
+      const child = spawn(launch.command, launch.args, {
         cwd: options.cwd,
         env: options.env,
         signal: options.signal,
@@ -504,6 +509,10 @@ export const claudeCodeSpawnOptions = (binaryPath: string): Pick<ClaudeAgentOpti
         windowsHide: true,
         ...(launch.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
       });
+      child.stderr.setEncoding("utf8");
+      child.stderr.on("data", (data: string) => onStderr?.(data));
+      child.stderr.on("error", () => undefined);
+      return child;
     },
   };
 };
@@ -2792,9 +2801,15 @@ async function executeClaudeTurn(options: ClaudeTurnExecutionOptions): Promise<C
       resume: sdkOptions.resume,
       permissionMode: sdkOptions.permissionMode,
     });
+    const logSdkStderr = (data: string) => devLogger.log("sdk.stderr", data);
     claudeQuery = query({
       prompt: buildClaudeSdkPrompt(options),
-      options: { ...sdkOptions, stderr: (data) => devLogger.log("sdk.stderr", data) },
+      options: {
+        ...sdkOptions,
+        // A Windows npm shim is started by claudeCodeSpawnOptions, which must forward stderr itself.
+        ...claudeCodeSpawnOptions(sdkOptions.pathToClaudeCodeExecutable ?? "", logSdkStderr),
+        stderr: logSdkStderr,
+      },
     });
     const steering = options.steering;
     const activeQuery = claudeQuery;

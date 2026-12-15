@@ -1,3 +1,4 @@
+import { PassThrough } from "node:stream";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { claudeCodeSpawnOptions, discoverClaudeCodeModels, listClaudeCodeSlashCommands, readClaudeSubscription } from "@buildwarden/provider-claude-code";
 
@@ -42,6 +43,7 @@ it("launches Windows npm shims through the Windows command resolver", async () =
   const binary = "C:/Program Files/Claude/claude.cmd";
   await expect(readClaudeSubscription({ cwd: ".", config: { claudeBinaryPath: binary } })).rejects.toThrow("stop");
   const launch = mocks.query.mock.calls[0]![0].options.spawnClaudeCodeProcess;
+  mocks.spawn.mockReturnValue({ stderr: new PassThrough() });
   launch({ command: "node", args: [binary, "--output-format", "stream-json"], cwd: ".", env: {} });
   expect(mocks.spawn).toHaveBeenCalledWith(expect.stringMatching(/cmd.exe$/i), ["/d", "/s", "/c", expect.stringContaining('"C:/Program Files/Claude/claude.cmd"')], expect.objectContaining({ windowsHide: true }));
   expect(mocks.spawn.mock.calls[0]![1][3]).not.toContain("node");
@@ -58,4 +60,22 @@ it("gives every SDK launch of a Windows npm shim the command resolver", async ()
   for (const [input] of mocks.query.mock.calls) expect(typeof input.options.spawnClaudeCodeProcess).toBe("function");
   expect(claudeCodeSpawnOptions("C:/tools/claude.exe")).toEqual({});
   expect(claudeCodeSpawnOptions(binary).spawnClaudeCodeProcess).toBeTypeOf("function");
+});
+
+it("reads the stderr of a Windows npm shim it starts, so the CLI cannot block on a full pipe", () => {
+  vi.spyOn(process, "platform", "get").mockReturnValue("win32");
+  const stderr = new PassThrough();
+  mocks.spawn.mockReturnValue({ stderr });
+  const received: string[] = [];
+  const binary = "C:/Users/dev/AppData/Roaming/npm/claude.cmd";
+  const { spawnClaudeCodeProcess } = claudeCodeSpawnOptions(binary, (data) => received.push(data));
+  spawnClaudeCodeProcess!({ command: binary, args: ["--print"], cwd: ".", env: {}, signal: new AbortController().signal });
+
+  stderr.write("warning: slow network\n");
+  expect(received).toEqual(["warning: slow network\n"]);
+  // Without a callback the pipe is still drained.
+  const quiet = new PassThrough();
+  mocks.spawn.mockReturnValue({ stderr: quiet });
+  claudeCodeSpawnOptions(binary).spawnClaudeCodeProcess!({ command: binary, args: [], cwd: ".", env: {}, signal: new AbortController().signal });
+  expect(quiet.listenerCount("data")).toBe(1);
 });
