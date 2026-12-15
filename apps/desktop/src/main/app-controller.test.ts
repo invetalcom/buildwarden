@@ -3863,6 +3863,7 @@ describe("AppController settings and lightweight workflows", () => {
       deleteRun: vi.fn(),
     });
     tempDirs.push(harness.logDir);
+    harness.settings.selectedRunId = run.id;
     harness.lifecycle.onRunDeleted.mockImplementation(() => {
       throw new Error("cleanup failed");
     });
@@ -3883,6 +3884,7 @@ describe("AppController settings and lightweight workflows", () => {
       deleteRun: vi.fn(),
     });
     tempDirs.push(harness.logDir);
+    harness.settings.selectedRunId = run.id;
     const resources = vi.spyOn(internalsOf(harness.controller) as unknown as {
       deleteRunResources: (repoPath: string, run: RunRecord, context: string) => Promise<void>;
     }, "deleteRunResources").mockResolvedValue();

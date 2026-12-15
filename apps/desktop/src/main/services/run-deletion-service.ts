@@ -413,8 +413,10 @@ export class RunDeletionService extends AppService<
     }
     this.services.processes.ownedProcessRegistryInstance?.forgetOwner({ kind: "run", id: runId });
     this.notifyRunDeleted(runId);
-    this.db.deleteSetting(SELECTED_RUN_KEY);
-    this.db.setSetting(SELECTED_PROJECT_KEY, project.id);
+    if (this.db.getSettings()[SELECTED_RUN_KEY] === runId) {
+      this.db.deleteSetting(SELECTED_RUN_KEY);
+      this.db.setSetting(SELECTED_PROJECT_KEY, project.id);
+    }
   }
 
   private async removeRunWorktreeForDeletion(repoPath: string, run: RunRecord, branchName: string | undefined): Promise<void> {

@@ -681,6 +681,14 @@ describe("chats", () => {
 });
 
 describe("run deletion", () => {
+  it("preserves another run's selection", async () => {
+    const { controller, db, runInput } = await setup();
+    const selected = db.createRun(runInput);
+    db.setSetting("selectedRunId", selected.id);
+    await controller.deleteRun(db.createRun(runInput).id);
+    expect(db.getSettings().selectedRunId).toBe(selected.id);
+  });
+
   it("keeps recovery state if deleting the run rolls back", async () => {
     const { controller, db, runInput, provider } = await setup();
     const run = db.createRun(runInput);

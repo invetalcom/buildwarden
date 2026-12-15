@@ -99,8 +99,11 @@ export class OrchestrationRecoveryService extends AppService<
       await this.db.flushDurable();
       this.db.completeOrchestrationCleanupJob(jobId);
       for (const id of runIds) this.services.runDeletion.notifyRunDeleted(id);
-      this.db.deleteSetting(SELECTED_RUN_KEY);
-      this.db.setSetting(SELECTED_PROJECT_KEY, project.id);
+      const selected = this.db.getSettings()[SELECTED_RUN_KEY];
+      if (selected && runIds.includes(selected)) {
+        this.db.deleteSetting(SELECTED_RUN_KEY);
+        this.db.setSetting(SELECTED_PROJECT_KEY, project.id);
+      }
       this.events.publish("orchestration", {
         projectId: project.id,
         coordinatorRunId: coordinator.id,
