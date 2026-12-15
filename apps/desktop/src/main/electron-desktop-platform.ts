@@ -1,4 +1,3 @@
-import { spawn } from "node:child_process";
 import { existsSync, statSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import {
@@ -18,6 +17,7 @@ import type {
   ProjectForgeDesktopNotification,
 } from "./desktop-platform-services";
 import { logError, logInfo, logWarn } from "./logger";
+import { spawnDetached } from "./spawn-detached";
 
 export const isSafeExternalUrl = (raw: string): boolean => {
   try {
@@ -122,30 +122,20 @@ export class ElectronDesktopPlatformServices implements DesktopPlatformServices 
     }
   }
 
-  launchIdeWithFolder(executablePath: string, folderPath: string): Promise<void> {
-    return new Promise((resolve, reject) => {
+  async launchIdeWithFolder(executablePath: string, folderPath: string): Promise<void> {
+    try {
       if (process.platform === "darwin" && executablePath.endsWith(".app")) {
-        const child = spawn("/usr/bin/open", ["-a", executablePath, folderPath], { detached: true, stdio: "ignore" });
-        child.once("error", reject);
-        child.unref();
-        resolve();
+        await spawnDetached("/usr/bin/open", ["-a", executablePath, folderPath], {});
         return;
       }
-
-      const child = spawn(executablePath, [folderPath], {
-        detached: true,
-        stdio: "ignore",
-        windowsHide: true,
-      });
-      child.once("error", (error) => {
-        reject(new Error(`Could not start the IDE executable. Check the path in Settings (${error.message}).`));
-      });
-      child.unref();
-      resolve();
-    });
+      await spawnDetached(executablePath, [folderPath], { windowsHide: true });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      throw new Error(`Could not start the IDE executable. Check the path in Settings (${message}).`);
+    }
   }
 
-  openSystemTerminalAtPath(dirPath: string): ExternalUrlOpenResult {
+  async openSystemTerminalAtPath(dirPath: string): Promise<ExternalUrlOpenResult> {
     const trimmed = dirPath?.trim() ?? "";
     try {
       if (!trimmed || !existsSync(trimmed) || !statSync(trimmed).isDirectory()) {
@@ -156,20 +146,15 @@ export class ElectronDesktopPlatformServices implements DesktopPlatformServices 
         const commandProcessor = configured && isAbsolute(configured) && existsSync(configured)
           ? configured
           : "C:\\Windows\\System32\\cmd.exe";
-        spawn(commandProcessor, ["/c", "start", "", commandProcessor, "/k"], {
-          cwd: trimmed,
-          detached: true,
-          stdio: "ignore",
-          windowsHide: false,
-        }).unref();
+        await spawnDetached(commandProcessor, ["/c", "start", "", commandProcessor, "/k"], { cwd: trimmed, windowsHide: false });
       } else if (process.platform === "darwin") {
-        spawn("/usr/bin/open", ["-a", "Terminal", "."], { cwd: trimmed, detached: true, stdio: "ignore" }).unref();
+        await spawnDetached("/usr/bin/open", ["-a", "Terminal", "."], { cwd: trimmed });
       } else {
         const executable = ["/usr/bin/x-terminal-emulator", "/bin/x-terminal-emulator"].find(existsSync);
         if (!executable) {
           return { ok: false, error: "No supported system terminal executable was found." };
         }
-        spawn(executable, [], { cwd: trimmed, detached: true, stdio: "ignore" }).unref();
+        await spawnDetached(executable, [], { cwd: trimmed });
       }
       return { ok: true };
     } catch (error) {
