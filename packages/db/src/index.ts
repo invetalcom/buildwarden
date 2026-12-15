@@ -5185,7 +5185,7 @@ export class BuildWardenDatabase {
     // A run stopped while it asked something would read as waiting for input again once it is live.
     if (LIVE_RUN_STATUSES.has(status) && !LIVE_RUN_STATUSES.has(existing.status)) this.closeRunUserInputRequests(runId);
 
-    this.run(
+    const update = () => this.run(
       `
       update runs
       set status = ?, summary = ?, error_message = ?, last_provider_response_id = ?, input_tokens = ?, output_tokens = ?, updated_at = ?, started_at = ?, finished_at = ?
@@ -5206,6 +5206,16 @@ export class BuildWardenDatabase {
         runId,
       ],
     );
+    // A normal follow-up can resume an interrupted session. Record it only when
+    // its worker starts, in the same transaction as the status transition.
+    if (status === "running" && existing.status !== "running" && this.isRunSessionInterrupted(runId)) {
+      this.transaction(() => {
+        update();
+        this.appendRunStep(runId, "status", "Session continued", "A new turn started.", JSON.stringify({ recoveredInterruptedSession: true }));
+      });
+    } else {
+      update();
+    }
     return this.getRun(runId);
   }
 
@@ -5630,12 +5640,13 @@ export class BuildWardenDatabase {
       `select (coalesce(json_extract(metadata_json, '$.recoveredInterruptedSession'), 0) = 1
            or coalesce(json_extract(metadata_json, '$.resumedFromCheckpoint'), 0) = 1) as recovered
        from run_steps
-       where run_id = ? and json_valid(metadata_json)
+       where run_id = ? and event_type = 'status' and json_valid(metadata_json)
+         and (select status from runs where id = ?) not in ('running', 'completed')
          and (json_extract(metadata_json, '$.sessionInterrupted') = 1
            or json_extract(metadata_json, '$.recoveredInterruptedSession') = 1
            or json_extract(metadata_json, '$.resumedFromCheckpoint') = 1)
        order by rowid desc limit 1`,
-      [runId],
+      [runId, runId],
     );
     return latest?.recovered === 0;
   }
