@@ -663,6 +663,29 @@ describe("chats", () => {
   });
 });
 
+describe("run deletion", () => {
+  it("keeps recovery state if deleting the run rolls back", async () => {
+    const { controller, db, runInput, provider } = await setup();
+    const run = db.createRun(runInput);
+    db.setRunCheckpointJson(run.id, '{"round":2}');
+    db.setRunPromptRestorePoint(run.id, { createdAt: run.createdAt, commandType: "initial", patch: "saved" });
+    db.upsertProviderSessionRuntime({
+      ownerId: run.id, ownerKind: "run", providerAccountId: provider.id, providerType: "codex-cli", harnessType: "codex-app-server",
+      status: "ready", cwd: run.worktreePath, modelId: "default", runtimeMode: "ask", resumeCursor: { threadId: "thread-1" },
+    });
+    const raw = new DatabaseSync(db.getFilePath());
+    try {
+      raw.exec("create trigger fail_delete before delete on runs begin select raise(abort, 'forced rollback'); end");
+    } finally {
+      raw.close();
+    }
+    await expect(controller.deleteRun(run.id)).rejects.toThrow("forced rollback");
+    expect(db.getRunCheckpointJson(run.id)).toBe('{"round":2}');
+    expect(db.getRunPromptRestorePoint(run.id)?.patch).toBe("saved");
+    expect(db.getProviderSessionRuntime(run.id, "run")?.resumeCursor).toEqual({ threadId: "thread-1" });
+  });
+});
+
 describe("requests and issues", () => {
   it("reuses one retried run-chat creation for all waiting callers", async () => {
     const { controller, runInput, db, provider, model } = await setup();

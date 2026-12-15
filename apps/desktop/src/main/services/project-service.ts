@@ -62,7 +62,7 @@ const readLegacyProjectRunBaseBranches = (
 
 /** Adds and removes projects and manages their Git branches. */
 export class ProjectService extends AppService<
-  "chats" | "orchestrationRecovery" | "orchestrationRemote" | "projectLoops" | "runDeletion" | "settings" | "turnState" | "workspaceGuard"
+  "chats" | "orchestrationRecovery" | "orchestrationRemote" | "projectLoops" | "runDeletion" | "settings" | "workspaceGuard"
 > {
   /** Consolidates the former per-run base setting into the single editable project base branch. */
   async migrateProjectBaseBranches(): Promise<void> {
@@ -510,9 +510,6 @@ export class ProjectService extends AppService<
       for (const chat of this.db.getChatsForRun(run.id)) {
         await this.services.chats.deleteChat(chat.id);
       }
-      this.services.turnState.clearRunCheckpoint(run.id);
-      this.services.turnState.clearRunPromptRestorePoint(run.id);
-      this.db.deleteProviderSessionRuntime(run.id, "run");
     }
 
     const recovery = this.services.orchestrationRecovery;

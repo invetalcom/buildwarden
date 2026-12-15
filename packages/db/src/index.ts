@@ -3711,6 +3711,7 @@ export class BuildWardenDatabase {
     const runIds = this.all<{ id: string }>("select id from runs where project_id = ?", [projectId]).map(({ id }) => id);
     for (const runId of runIds) {
       this.derivedRunStateCache.delete(runId);
+      this.deleteProviderSessionRuntime(runId, "run");
     }
 
     this.deleteOrchestrationRowsForProject(projectId);

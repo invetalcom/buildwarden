@@ -3890,8 +3890,7 @@ describe("AppController settings and lightweight workflows", () => {
       await expect(harness.controller.deleteRun(run.id)).resolves.toBeUndefined();
       expect(cleanup).toHaveBeenCalledTimes(2);
       expect(resources).toHaveBeenCalledWith(project.repoPath, run, "run", {});
-      expect(harness.db.deleteProviderSessionRuntime).toHaveBeenCalledWith("chat-1", "chat");
-      expect(harness.db.deleteProviderSessionRuntime).toHaveBeenCalledWith("chat-2", "chat");
+      expect(harness.db.deleteProviderSessionRuntime).not.toHaveBeenCalled();
       expect(harness.db.deleteRun).toHaveBeenCalledWith(run.id);
       expect(harness.lifecycle.onRunDeleted).toHaveBeenCalledWith(run.id);
       expect(harness.calls.deleteSetting).toHaveBeenCalledWith("selectedRunId");

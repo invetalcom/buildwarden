@@ -79,11 +79,7 @@ export class OrchestrationRecoveryService extends AppService<
 
       const runChatIds: string[] = [];
       for (const id of existingRunIds) {
-        this.services.turnState.clearRunCheckpoint(id);
-        this.services.turnState.clearRunPromptRestorePoint(id);
-        this.db.deleteProviderSessionRuntime(id, "run");
         for (const runChat of this.db.getChatsForRun(id)) {
-          this.db.deleteProviderSessionRuntime(runChat.id, "chat");
           runChatIds.push(runChat.id);
         }
       }

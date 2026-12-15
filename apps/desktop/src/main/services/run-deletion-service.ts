@@ -38,7 +38,6 @@ export class RunDeletionService extends AppService<
   | "runEvents"
   | "runForge"
   | "titles"
-  | "turnState"
   | "workspaceGuard"
 > {
   notifyRunDeleted(runId: string): void {
@@ -391,12 +390,7 @@ export class RunDeletionService extends AppService<
       }
     }
     await this.deleteRunResources(project.repoPath, run, "run", options);
-    this.services.turnState.clearRunCheckpoint(runId);
-    this.services.turnState.clearRunPromptRestorePoint(runId);
-    this.db.deleteProviderSessionRuntime(runId, "run");
-    for (const runChat of runChats) {
-      this.db.deleteProviderSessionRuntime(runChat.id, "chat");
-    }
+    // The database removes recovery state, including chat sessions, in the deletion transaction.
     this.db.deleteRun(runId);
     for (const runChat of runChats) {
       await this.services.chats.removeChatWorkspaceBestEffort(runChat.id);
