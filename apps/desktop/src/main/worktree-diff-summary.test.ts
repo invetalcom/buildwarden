@@ -1,7 +1,7 @@
 import { appendFile, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { computeWorktreeDiff, computeWorktreeDiffSummary } from "@buildwarden/git-service";
+import { computeWorktreeDiff, computeWorktreeDiffSummary, isDependencyLinkPath } from "@buildwarden/git-service";
 import { simpleGit } from "simple-git";
 import { afterEach, describe, expect, it } from "vitest";
 
@@ -94,4 +94,13 @@ describe("worktree diff summary", () => {
       deletions: 0,
     });
   });
+});
+
+it("treats only the link and the paths under it as a dependency link, as Git writes them", () => {
+  const isLink = isDependencyLinkPath(["node_modules"]);
+  expect(isLink("node_modules")).toBe(true);
+  expect(isLink("node_modules/react/index.js")).toBe(true);
+  // On POSIX this is a file named "node_modules\\file.ts" next to the link, not inside it.
+  expect(isLink("node_modules\\file.ts")).toBe(false);
+  expect(isLink("node_modules_backup/a.ts")).toBe(false);
 });

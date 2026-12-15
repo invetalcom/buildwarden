@@ -878,11 +878,12 @@ const mergeNumstatFiles = (groups: readonly RunWorktreeDiffFileStat[][]): RunWor
   };
 };
 
-/** Like a commit, which never takes the shared dependency links, diffs leave them out. */
-const isDependencyLinkPath = (dependencyLinks: readonly string[]) => (path: string): boolean => {
-  const posixPath = path.replace(/\\/g, "/");
-  return dependencyLinks.some((link) => posixPath === link || posixPath.startsWith(`${link}/`));
-};
+/**
+ * Like a commit, which never takes the shared dependency links, diffs leave them out. Git reports
+ * paths with "/" on every platform; a backslash is part of a file name on POSIX, so it is kept.
+ */
+export const isDependencyLinkPath = (dependencyLinks: readonly string[]) => (path: string): boolean =>
+  dependencyLinks.some((link) => path === link || path.startsWith(`${link}/`));
 
 const withoutDependencyLinks = async (worktreePath: string, paths: readonly string[]): Promise<string[]> => {
   const isDependencyLink = isDependencyLinkPath(await listWorktreeDependencyLinks(worktreePath));
