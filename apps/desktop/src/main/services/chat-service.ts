@@ -446,7 +446,7 @@ export class ChatService extends AppService<
   }
 
   async listChats(): Promise<ChatRecord[]> {
-    return this.db.listChats().map((s) => this.db.getChat(s.id));
+    return this.db.listAllChats("standalone");
   }
 
   async listChatsWithSteps(): Promise<ChatSearchDetail[]> {

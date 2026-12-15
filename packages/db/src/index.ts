@@ -1687,7 +1687,7 @@ export class BuildWardenDatabase {
     return { ...page, nextOffset: offset + 12_000 < page.totalChars ? offset + 12_000 : null };
   }
 
-  listAllChats(): ChatRecord[] {
+  listAllChats(scope: "all" | "standalone" = "all"): ChatRecord[] {
     return this.all<ChatRecord>(
       `
       select
@@ -1706,6 +1706,7 @@ export class BuildWardenDatabase {
         started_at as startedAt,
         finished_at as finishedAt
       from chats
+      ${scope === "standalone" ? "where run_id is null" : ""}
       order by updated_at desc
       `,
     );
