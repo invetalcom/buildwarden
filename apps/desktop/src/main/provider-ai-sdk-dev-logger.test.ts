@@ -76,7 +76,11 @@ describe.each([
     const blocker = join(root, "not-a-folder");
     writeFileSync(blocker, "");
     const logger = create({ logDirPath: join(blocker, "logs"), runId: "run-1", providerType: "openai", modelId: "gpt", sessionType: "chat" });
-    const loggedFetch = logger.createLoggedFetch((async () => new Response("ok")) as typeof fetch);
+    const baseFetch = (async () => new Response("ok")) as typeof fetch;
+    const loggedFetch = logger.createLoggedFetch(baseFetch);
+    // Nothing can be logged, so responses are not read a second time for the log.
+    expect(logger.enabled).toBe(false);
+    expect(loggedFetch).toBe(baseFetch);
     await expect((await loggedFetch("https://example.test")).text()).resolves.toBe("ok");
   });
 });

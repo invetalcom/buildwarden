@@ -62,18 +62,20 @@ const bodyToString = (body: BodyInit | null | undefined): string | undefined => 
 };
 
 export const createDevLogger = ({ logDirPath, runId, providerType, modelId, sessionType }: DevLoggerInput) => {
-  const enabled = Boolean(logDirPath?.trim());
+  const logDir = logDirPath?.trim() ?? "";
   const fileName = devLogFileName([sessionType, runId, providerType, modelId]);
-  let filePath = enabled ? join(logDirPath!.trim(), fileName) : "";
-
-  if (enabled) {
+  let filePath = "";
+  if (logDir) {
     try {
-      mkdirSync(logDirPath!.trim(), { recursive: true });
+      mkdirSync(logDir, { recursive: true });
+      filePath = join(logDir, fileName);
     } catch {
       // An unavailable diagnostics folder must not stop the request.
-      filePath = "";
     }
   }
+  // Without a folder to write to, requests are not instrumented: reading every response body for a
+  // log that is thrown away would only cost time and memory.
+  const enabled = Boolean(filePath);
 
   const log = (event: string, data: unknown) => {
     if (!filePath) {
