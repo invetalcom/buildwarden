@@ -223,6 +223,13 @@ export const RunFilePanel = ({
 }: RunFilePanelProps) => {
   const buildwarden = useBuildWardenClient();
   const [selectedView, setSelectedView] = useState<FilePanelView>(initialView);
+  // A new target, run or initial view opens the initial view again. This happens while rendering, not
+  // in an effect: a mount effect could run after a quick click and undo the view the user picked.
+  const [viewOpenedFor, setViewOpenedFor] = useState({ initialView, runId, target });
+  if (viewOpenedFor.initialView !== initialView || viewOpenedFor.runId !== runId || viewOpenedFor.target !== target) {
+    setViewOpenedFor({ initialView, runId, target });
+    setSelectedView(initialView);
+  }
   const [reloadKey, setReloadKey] = useState(0);
   const [result, setResult] = useState<RunWorkspaceFileResult | null>(null);
   const [loading, setLoading] = useState(false);
@@ -244,10 +251,6 @@ export const RunFilePanel = ({
     .some((file) => file.path.replace(/\\/g, "/") === displayPath.replace(/\\/g, "/"));
   const view: FilePanelView = hasFileDiff && (deleted || selectedView === "diff") ? "diff" : "file";
   const message = unavailableMessage(result, loading, error);
-
-  useEffect(() => {
-    setSelectedView(initialView);
-  }, [initialView, runId, target]);
 
   useEffect(() => {
     setResult(null);
