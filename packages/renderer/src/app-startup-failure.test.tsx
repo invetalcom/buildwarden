@@ -57,6 +57,16 @@ describe("App startup failure", () => {
     return refreshSnapshot;
   };
 
+  it("marks the page ready only after a successful snapshot", async () => {
+    let resolve!: (snapshot: typeof EMPTY_SNAPSHOT) => void;
+    const pending = new Promise<typeof EMPTY_SNAPSHOT>((done) => { resolve = done; });
+    await mount({ refreshSnapshot: () => pending });
+    expect(container?.querySelector('[data-ui="content"]')).not.toBeNull();
+    expect(container?.querySelector("[data-startup-ready]")).toBeNull();
+    await act(async () => resolve(EMPTY_SNAPSHOT));
+    expect(container?.querySelector("[data-startup-ready]")).not.toBeNull();
+  });
+
   it("releases scheduled work when a failed startup check is skipped", async () => {
     const release = vi.fn(async () => []);
     await mount({
@@ -74,6 +84,7 @@ describe("App startup failure", () => {
     const refreshSnapshot = await mount();
     await vi.waitFor(() => expect(container?.textContent).not.toContain("Checking saved data"));
 
+    expect(container?.querySelector("[data-startup-ready]")).toBeNull();
     expect(refreshSnapshot).toHaveBeenCalledOnce();
     expect(container?.textContent).toContain("Select project");
   });

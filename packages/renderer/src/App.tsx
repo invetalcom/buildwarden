@@ -5626,6 +5626,8 @@ export const App = () => {
             <PastedTextAttachmentThresholdProvider threshold={pastedTextAttachmentThreshold}>
               <FollowUpDeliveryProvider delivery={followUpDelivery}>
                 {renderMainContent()}
+                {snapshotLoadedSuccessfully && (!isAgentRunDetailView || runDetail?.run.id === selectedRunId)
+                  && (!isChatDetailView || chatDetail?.chat.id === selectedChat?.id) ? <span hidden data-startup-ready="" /> : null}
               </FollowUpDeliveryProvider>
             </PastedTextAttachmentThresholdProvider>
           </RunToolCallCollapseThresholdProvider>

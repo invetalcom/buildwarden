@@ -10,13 +10,15 @@ Package the app (`pnpm --filter @buildwarden/desktop exec electron-builder --win
 pnpm benchmark:startup apps/desktop/release/win-unpacked/BuildWarden.exe --runs=5
 ```
 
+The populated scenario adds 5,000 completed runs and 2,000 chats to the isolated warm profile. Content timing waits for a successful first snapshot and the page inside its Suspense boundary. Earlier measurements based on the shell alone may understate that time.
+
 Each run starts the packaged archive with a fresh profile and prints, in milliseconds from the main process's first module:
 
 | Field | Moment |
 | --- | --- |
 | `readyMs` | Electron's `ready` event |
-| `windowMs` | the main window's first paint (`ready-to-show`) |
-| `contentMs` | the app shell with its first page, after the first snapshot |
+| `windowMs` | first window paint from `ready-to-show` or browser paint timing when available |
+| `contentMs` | the first page committed to the DOM after hydration, independent of paint |
 | `interactiveMs` | the page answers within 50 ms, so typing is not held up by startup work |
 
 The scenarios are a fresh profile without the compile cache (`disabled`), the same profile again (`disabled-warm-profile`), and a fresh profile that fills the compile cache (`cold`) before a second start reuses it (`warm`). With `--runs=N` each line is the median of N runs.

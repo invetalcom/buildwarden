@@ -6,6 +6,7 @@
 //   interactiveMs  the page answering within 50 ms, so typing is not held up by startup work
 // Inspector attachment time and OS process creation are excluded. No production files change.
 // --runs=N repeats each scenario and prints the median.
+import { DatabaseSync } from "node:sqlite";
 import { spawn } from "node:child_process";
 import { mkdtempSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -38,15 +39,28 @@ function instrument(executablePath, profilePath) {
   // A fresh profile also opens a hidden window that migrates old storage; only the app window counts.
   app.on("browser-window-created", (_event, window) => {
     window.webContents.setBackgroundThrottling(false);
-    window.once("ready-to-show", async () => {
+    // Some already-visible native windows never emit ready-to-show. Track paint
+    // independently so a missing paint observation cannot suppress page timing.
+    let windowMs;
+    window.once("ready-to-show", () => { windowMs ??= since(); });
+    window.webContents.on("dom-ready", async () => {
       if (!/index\.html(?:$|[?#])/.test(window.webContents.getURL())) return;
-      const windowMs = since();
       const run = (code) => window.webContents.executeJavaScript(code);
       try {
         let contentMs;
         for (let attempt = 0; attempt < 1500 && contentMs === undefined; attempt += 1) {
-          if (await run("Boolean(document.querySelector('div[data-ui=\"content\"]'))")) contentMs = since();
-          else await wait(10);
+          if (await run("Boolean(document.querySelector('[data-startup-ready]'))")) {
+            // Hidden windows can suppress animation frames. Time the committed
+            // content here and report the first paint separately when available.
+            contentMs = since();
+          } else await wait(10);
+        }
+        if (windowMs === undefined) {
+          const paint = await run("performance.getEntriesByName('first-paint')[0]?.startTime");
+          if (typeof paint === "number") {
+            const age = await run("performance.now()") - paint;
+            windowMs = Math.round(since() - age);
+          }
         }
         let interactiveMs;
         for (let attempt = 0; contentMs !== undefined && attempt < 1500 && interactiveMs === undefined; attempt += 1) {
@@ -155,17 +169,44 @@ const median = (values) => {
   return sorted.length % 2 ? sorted[middle] : Math.round((sorted[middle - 1] + sorted[middle]) / 2);
 };
 
+// Only seed the disposable profile just initialized by this package. No user database is copied.
+const populate = (profile) => {
+  const db = new DatabaseSync(join(profile, "data", "buildwarden.sqlite"));
+  try {
+    db.exec(`
+      begin;
+      insert into projects (id,name,repo_path,default_branch,created_at,updated_at)
+        values ('bench','Benchmark','benchmark','main',datetime('now'),datetime('now'));
+      insert into provider_accounts (id,provider_type,label,api_key_ref,created_at,updated_at)
+        values ('bench','codex-cli','Benchmark','',datetime('now'),datetime('now'));
+      insert into models (id,provider_account_id,model_id,display_name,created_at,updated_at)
+        values ('bench','bench','default','Default',datetime('now'),datetime('now'));
+      with recursive ids(i) as (values(1) union all select i+1 from ids where i<5000)
+      insert into runs (id,project_id,provider_account_id,model_id,harness_type,prompt,status,branch_name,worktree_path,workspace_type,created_at,updated_at)
+        select 'run-'||i,'bench','bench','bench','codex-app-server','Task '||i,'completed','main','benchmark','local',datetime('now'),datetime('now') from ids;
+      insert into chats (id,provider_account_id,model_id,prompt,status,created_at,updated_at)
+        select id,'bench','bench',prompt,'completed',created_at,updated_at from runs limit 2000;
+      commit;
+    `);
+  } finally {
+    db.close();
+  }
+};
+
 // Each scenario starts from its own profile: the first run of "cold" fills the compile cache that "warm" reuses.
 const scenarios = [
   { label: "disabled", profile: "disabled", disabled: true },
   { label: "disabled-warm-profile", profile: "disabled", disabled: true },
   { label: "cold", profile: "cached", disabled: false },
   { label: "warm", profile: "cached", disabled: false },
+  { label: "populated", profile: "cached", disabled: false },
 ];
 const samples = new Map(scenarios.map(({ label }) => [label, []]));
 for (let index = 0; index < runs; index += 1) {
   for (const { label, profile, disabled } of scenarios) {
-    const result = await measure(join(root, `${profile}-${index}`), disabled);
+    const path = join(root, `${profile}-${index}`);
+    if (label === "populated") populate(path);
+    const result = await measure(path, disabled);
     samples.get(label).push(result);
     if (runs > 1) console.log(JSON.stringify({ label, run: index + 1, ...result }));
   }
