@@ -152,6 +152,22 @@ describe("attachment blob references", () => {
     expect(blobFiles(db)).toHaveLength(0);
   });
 
+  it("backfills existing tool screenshot references after the v2 backfill completed", async () => {
+    const db = await makeDb();
+    const { run } = makeFixture(db);
+    const blob = db.putAttachmentBlob(bytes(64 * 1024, 3));
+    const step = db.appendRunStep(run.id, "tool-result", "Browser", "[Image]", JSON.stringify({
+      toolResultImages: [{ ...blob, mimeType: "image/png" }],
+    }));
+    withRaw(db, (raw) => raw.exec("delete from attachment_blob_refs"));
+    db.markDataMigrationComplete("attachment-blob-refs-v2");
+
+    await expect(backfillAttachmentBlobRefs(db)).resolves.toEqual({ skipped: false });
+    expect(refsOf(db)).toEqual([{ ownerTable: "run_steps", ownerId: step.id, blobId: blob.blobId }]);
+    expect(db.collectUnreferencedAttachmentBlobs(0, later()).removed).toBe(0);
+    await expect(backfillAttachmentBlobRefs(db)).resolves.toEqual({ skipped: true });
+  });
+
   it("backfills every kind of reference a step can hold", async () => {
     const db = await makeDb();
     const { run } = makeFixture(db);

@@ -259,7 +259,7 @@ export type AttachmentOwnerTable = (typeof ATTACHMENT_OWNER_TABLES)[number];
 export const OWNER_ATTACHMENT_MIGRATION = "owner-attachment-blobs-v1";
 export const RESPONSE_IMAGE_MIGRATION = "response-image-blobs-v1";
 /** Marks that every step written before the reference triggers existed has its rows in attachment_blob_refs. */
-export const ATTACHMENT_BLOB_REFS_MIGRATION = "attachment-blob-refs-v2";
+export const ATTACHMENT_BLOB_REFS_MIGRATION = "attachment-blob-refs-v3";
 
 /**
  * Rows of attachment_blob_refs for steps: one per entry of `attachments`, `toolResultImages` and `responseImages` with a text
