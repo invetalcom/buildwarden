@@ -5,6 +5,7 @@ export * from "./design-theme";
 export * from "./design-scheme";
 export * from "./home-layout";
 export * from "./visual-reply";
+export * from "./dev-log";
 import { VISUAL_REPLY_TOOL_NAME, type VisualReplyFrame } from "./visual-reply";
 import type { DesignBackgroundImageMimeType } from "./design-theme";
 import type { SessionTitleFields } from "./session-titles";

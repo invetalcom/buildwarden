@@ -1,5 +1,6 @@
 import { appendFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
+import { devLogFileName } from "@buildwarden/shared";
 
 export const createDevLogger = (input: {
   logDirPath?: string;
@@ -8,9 +9,7 @@ export const createDevLogger = (input: {
   sessionType: "run" | "chat";
 }) => {
   const directory = input.logDirPath?.trim();
-  const fileName = [input.sessionType, input.runId, "claude-code", input.modelId]
-    .map((part) => encodeURIComponent(part).replace(/\*/g, "%2A"))
-    .join("-") + ".jsonl";
+  const fileName = devLogFileName([input.sessionType, input.runId, "claude-code", input.modelId]);
   let filePath = directory ? join(directory, fileName) : null;
   try {
     if (directory) mkdirSync(directory, { recursive: true });

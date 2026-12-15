@@ -1,7 +1,7 @@
 import { sessionInstructionPrompt } from "@buildwarden/agent-runtime";
 import { getCursorAgentBinaryPath, getDefaultCursorAgentBinaryPath } from "./configuration";
 export { getCursorAgentBinaryPath, getDefaultCursorAgentBinaryPath, getCursorAgentBinaryPathCandidates } from "./configuration";
-import { markAgentProcess, presentToolResult, requestOneTimeApproval, RESPONSE_PRESENTATION_INSTRUCTIONS, toolPresentation } from "@buildwarden/shared";
+import { devLogFileName, markAgentProcess, presentToolResult, requestOneTimeApproval, RESPONSE_PRESENTATION_INSTRUCTIONS, toolPresentation } from "@buildwarden/shared";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import {
   listProcesses,
@@ -476,19 +476,28 @@ export const createCursorDevLogger = (input: {
 }): CursorDevLogger => {
   const enabled = Boolean(input.logDirPath?.trim());
   const logDirPath = input.logDirPath?.trim() ?? "";
-  const filePath = enabled ? join(logDirPath, `${input.sessionType}-${input.runId}-${PROVIDER}-${input.modelId}.jsonl`) : "";
+  let filePath = enabled ? join(logDirPath, devLogFileName([input.sessionType, input.runId, PROVIDER, input.modelId])) : "";
 
   if (enabled) {
-    mkdirSync(logDirPath, { recursive: true });
+    try {
+      mkdirSync(logDirPath, { recursive: true });
+    } catch {
+      // An unavailable diagnostics folder must not stop the turn.
+      filePath = "";
+    }
   }
 
   return {
     enabled,
     log: (event, data) => {
-      if (!enabled) {
+      if (!filePath) {
         return;
       }
-      appendFileSync(filePath, toJsonLine(event, data), "utf8");
+      try {
+        appendFileSync(filePath, toJsonLine(event, data), "utf8");
+      } catch {
+        // Diagnostic logging must not interrupt a turn.
+      }
     },
   };
 };

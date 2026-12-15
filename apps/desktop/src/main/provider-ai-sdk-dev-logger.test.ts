@@ -1,8 +1,9 @@
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { createDevLogger } from "../../../../packages/provider-ai-sdk/src/dev-logger";
+import { createDevLogger as createAzureDevLogger } from "../../../../packages/provider-azure-legacy/src/dev-logger";
 
 const roots: string[] = [];
 
@@ -36,5 +37,46 @@ describe.each(["chat", "run"] as const)("AI SDK %s dev logging", (sessionType) =
       { ts: expect.any(String), event: "session.start", data: { modelId } },
       { ts: expect.any(String), event: "session.end", data: { modelId } },
     ]);
+  });
+});
+
+describe.each([
+  ["AI SDK", createDevLogger],
+  ["Azure Legacy", createAzureDevLogger],
+] as const)("%s logged fetch", (_name, create) => {
+  it("logs requests for slash model IDs without leaking credentials", async () => {
+    const root = mkdtempSync(join(tmpdir(), "buildwarden-dev-fetch-logs-"));
+    roots.push(root);
+    const logDirPath = join(root, "logs");
+    const logger = create({ logDirPath, runId: "run-1", providerType: "openrouter", modelId: "anthropic/claude-sonnet", sessionType: "run" });
+    const baseFetch = (async () => new Response("{}", { status: 200, headers: { "set-cookie": "session=abc" } })) as typeof fetch;
+    const loggedFetch = logger.createLoggedFetch(baseFetch);
+
+    const response = await loggedFetch("https://example.test/v1/chat?key=secret-key&x=1", {
+      method: "POST",
+      headers: { Authorization: "Bearer sk-secret", "api-key": "azure-secret", "content-type": "application/json" },
+      body: "{}",
+    });
+    expect(response.status).toBe(200);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    const [file] = readdirSync(logDirPath);
+    expect(file).toBe("run-run-1-openrouter-anthropic%2Fclaude-sonnet.jsonl");
+    const text = readFileSync(join(logDirPath, file!), "utf8");
+    expect(text).not.toContain("sk-secret");
+    expect(text).not.toContain("azure-secret");
+    expect(text).not.toContain("secret-key");
+    expect(text).not.toContain("session=abc");
+    expect(text).toContain("application/json");
+  });
+
+  it("keeps requests working when the log folder cannot be written", async () => {
+    const root = mkdtempSync(join(tmpdir(), "buildwarden-dev-fetch-logs-"));
+    roots.push(root);
+    const blocker = join(root, "not-a-folder");
+    writeFileSync(blocker, "");
+    const logger = create({ logDirPath: join(blocker, "logs"), runId: "run-1", providerType: "openai", modelId: "gpt", sessionType: "chat" });
+    const loggedFetch = logger.createLoggedFetch((async () => new Response("ok")) as typeof fetch);
+    await expect((await loggedFetch("https://example.test")).text()).resolves.toBe("ok");
   });
 });
