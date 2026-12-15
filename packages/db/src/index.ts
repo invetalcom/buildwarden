@@ -863,6 +863,8 @@ export class BuildWardenDatabase {
       this.db.function("history_contains", { deterministic: true }, (text, query) =>
         String(text ?? "").toLowerCase().includes(String(query ?? "")) ? 1 : 0);
       // The same for a step's response text, which leaves out display-only image bytes.
+      this.db.function("history_source", { deterministic: true }, (content, metadataJson) =>
+        getResponseSourceText({ content: String(content ?? ""), metadataJson: String(metadataJson ?? "") }));
       this.db.function("history_source_contains", { deterministic: true }, (content, metadataJson, query) =>
         getResponseSourceText({ content: String(content ?? ""), metadataJson: String(metadataJson ?? "") })
           .toLowerCase().includes(String(query ?? "")) ? 1 : 0);
@@ -1543,12 +1545,17 @@ export class BuildWardenDatabase {
       return;
     }
     this.historySearchIndex = "fts";
+    // Rebuild old raw-text entries in bounded background batches.
     this.exec(`
       create table if not exists history_index_map (step_key text primary key, fts_rowid integer not null);
       create table if not exists history_index_queue (step_key text primary key);
       create table if not exists history_index_backfill (source text primary key, cursor text not null default '', done integer not null default 0);
       insert or ignore into history_index_backfill (source) values ('run_steps'), ('chat_steps');
     `);
+    if (!this.isDataMigrationComplete("history-source-v1")) {
+      this.exec("delete from history_fts; delete from history_index_map; update history_index_backfill set cursor = '', done = 0");
+      this.markDataMigrationComplete("history-source-v1");
+    }
     for (const [table, prefix] of [["run_steps", "r"], ["chat_steps", "c"]] as const) {
       const trigger = `bw_history_queue_${table}`;
       this.exec(`
@@ -1557,7 +1564,7 @@ export class BuildWardenDatabase {
           insert or ignore into history_index_queue (step_key) values ('${prefix}:' || new.id);
         end;
         drop trigger if exists ${trigger}_update;
-        create trigger ${trigger}_update after update of content, title, event_type on ${table}
+        create trigger ${trigger}_update after update of content, metadata_json, title, event_type on ${table}
         when new.event_type in ${HISTORY_SEARCH_EVENT_TYPES} or old.event_type in ${HISTORY_SEARCH_EVENT_TYPES} begin
           insert or ignore into history_index_queue (step_key) values ('${prefix}:' || new.id);
         end;
@@ -1582,9 +1589,9 @@ export class BuildWardenDatabase {
     const id = stepKey.slice(separator + 1);
     const row = this.first<{ ownerId: string; text: string }>(
       kind === "r"
-        ? `select run_id as ownerId, substr(title || char(10) || content, 1, ${String(HISTORY_SEARCH_MAX_STEP_CHARS)}) as text
+        ? `select run_id as ownerId, substr(title || char(10) || history_source(content, metadata_json), 1, ${String(HISTORY_SEARCH_MAX_STEP_CHARS)}) as text
            from run_steps where id = ? and event_type in ${HISTORY_SEARCH_EVENT_TYPES}`
-        : `select chat_id as ownerId, substr(title || char(10) || content, 1, ${String(HISTORY_SEARCH_MAX_STEP_CHARS)}) as text
+        : `select chat_id as ownerId, substr(title || char(10) || history_source(content, metadata_json), 1, ${String(HISTORY_SEARCH_MAX_STEP_CHARS)}) as text
            from chat_steps where id = ? and event_type in ${HISTORY_SEARCH_EVENT_TYPES}`,
       [id],
     );
@@ -1656,7 +1663,7 @@ export class BuildWardenDatabase {
         select 0 as ordinal, null as stepRowId, length(prompt) as size from target
         union all
         select row_number() over (order by created_at, rowid), rowid,
-          2 + length(created_at) + 1 + length(event_type) + 2 + length(title) + 1 + length(content)
+          2 + length(created_at) + 1 + length(event_type) + 2 + length(title) + 1 + length(history_source(content, metadata_json))
         from ${table} where ${owner} = ? and exists (select 1 from target)
       ),
       spans as (
@@ -1667,7 +1674,7 @@ export class BuildWardenDatabase {
       select (select coalesce(sum(size), 0) from sizes) as totalChars,
         coalesce((select group_concat(piece, '') from (
           select substr(case when ordinal = 0 then (select prompt from target) else
-            char(10) || char(10) || s.created_at || ' ' || s.event_type || ': ' || s.title || char(10) || s.content end,
+            char(10) || char(10) || s.created_at || ' ' || s.event_type || ': ' || s.title || char(10) || history_source(s.content, s.metadata_json) end,
             max(pageStart - startAt, 0) + 1,
             min(startAt + size, pageEnd) - max(startAt, pageStart)) as piece
           from spans cross join bounds left join ${table} s on s.rowid = spans.stepRowId

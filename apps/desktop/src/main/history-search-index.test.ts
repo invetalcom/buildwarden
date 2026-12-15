@@ -30,6 +30,21 @@ const fixture = async () => {
 };
 
 describe("transcript search", () => {
+  it("searches and pages original response text without display images", async () => {
+    const { db, project, runInput, search } = await fixture();
+    const run = db.createRun({ ...runInput, projectId: project.id, prompt: "Images" });
+    const step = db.appendRunStep(run.id, "output", "Preview", "data:image/png;base64,QWJjZGVm", '{"responseSourceText":"original source"}');
+    expect(search("QWJjZGVm").items).toEqual([]);
+    expect(search("original source").items).toHaveLength(1);
+    const page = db.readProjectHistoryPage(project.id, "run", run.id, 0);
+    expect(page.text).toContain("original source");
+    expect(page.text).not.toContain("QWJjZGVm");
+    expect(page.totalChars).toBe(page.text.length);
+    db.updateRunStep(step.id, { metadataJson: '{"responseSourceText":"corrected text"}' });
+    expect(search("corrected text").items).toHaveLength(1);
+    expect(search("original source").items).toEqual([]);
+  });
+
   it("reports remaining queued updates even after backfill finished", async () => {
     const { db, project, runInput } = await fixture();
     const run = db.createRun({ ...runInput, projectId: project.id, prompt: "Queue" });
