@@ -175,14 +175,16 @@ export class RunRecoveryService extends AppService<
     // A failing lookup must leave the interrupted run recoverable.
     const networkProxy = await this.services.settings.resolveNetworkProxyRuntimeConfig();
     using startAttempt = this.services.activeWorkers.beginRunStart(run.id);
-    this.db.updateRunStatus(run.id, "preparing", { errorMessage: null });
-    await this.services.runEvents.appendRunEvent(
-      run.id,
-      "status",
-      "Recovery confirmed",
-      "Starting a new turn with the saved provider session and current workspace state.",
-      { recoveredInterruptedSession: true, recoveryKind: "provider-session" },
-    );
+    this.db.transaction(() => {
+      this.db.updateRunStatus(run.id, "preparing", { errorMessage: null });
+      this.db.appendRunStep(
+        run.id,
+        "status",
+        "Recovery confirmed",
+        "Starting a new turn with the saved provider session and current workspace state.",
+        JSON.stringify({ recoveredInterruptedSession: true, recoveryKind: "provider-session" }),
+      );
+    });
 
     await this.startRecoveryWorker(run, provider, startAttempt, () => this.services.runWorkerHost.startWorker(run, provider, model, apiKey ?? "", networkProxy, {
       promptOverride: this.buildInterruptedRunRecoveryPrompt(run),
@@ -343,14 +345,16 @@ export class RunRecoveryService extends AppService<
 
     const networkProxy = await this.services.settings.resolveNetworkProxyRuntimeConfig();
     using startAttempt = this.services.activeWorkers.beginRunStart(run.id);
-    this.db.updateRunStatus(run.id, "preparing", { errorMessage: null });
-    await this.services.runEvents.appendRunEvent(
-      run.id,
-      "status",
-      origin === "manual" ? "Recovery confirmed" : "Run resumed from checkpoint",
-      checkpoint.memo || "Restarted from the last completed tool round.",
-      { resumedFromCheckpoint: true, recoveredInterruptedSession: origin === "manual", round: checkpoint.round },
-    );
+    this.db.transaction(() => {
+      this.db.updateRunStatus(run.id, "preparing", { errorMessage: null });
+      this.db.appendRunStep(
+        run.id,
+        "status",
+        origin === "manual" ? "Recovery confirmed" : "Run resumed from checkpoint",
+        checkpoint.memo || "Restarted from the last completed tool round.",
+        JSON.stringify({ resumedFromCheckpoint: true, recoveredInterruptedSession: origin === "manual", round: checkpoint.round }),
+      );
+    });
 
     await this.startRecoveryWorker(run, provider, startAttempt, () => this.services.runWorkerHost.startWorker(run, provider, model, apiKey ?? "", networkProxy, {
       providerOptions: this.services.turnState.getLatestRunExecutionOptions(run.id, provider),

@@ -424,6 +424,11 @@ describe("run turns", () => {
     if (kind === "checkpoint") {
       vi.spyOn(serviceOf(controller, "turnState"), "getRunCheckpoint").mockReturnValue({ round: 2, memo: "Saved round" } as never);
     }
+    vi.spyOn(db, "appendRunStep").mockImplementationOnce(() => { throw new Error("event write failed"); });
+    await expect(controller.recoverInterruptedRun(run.id)).rejects.toThrow("event write failed");
+    expect(db.getRun(run.id).status).toBe("cancelled");
+    expect(db.isRunSessionInterrupted(run.id)).toBe(true);
+
     vi.spyOn(serviceOf(controller, "skills"), "prepareSessionSkills").mockRejectedValueOnce(new Error("skills unavailable"));
 
     await expect(controller.recoverInterruptedRun(run.id)).rejects.toThrow("skills unavailable");
