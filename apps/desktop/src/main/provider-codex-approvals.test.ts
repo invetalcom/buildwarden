@@ -1,7 +1,10 @@
 import { EventEmitter } from "node:events";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
-import type { RunUserInputAnswers, RunUserInputRequest, ShellApprovalDecision } from "@buildwarden/shared";
+import type { HarnessRunChunk, RunUserInputAnswers, RunUserInputRequest, ShellApprovalDecision } from "@buildwarden/shared";
 import { CodexAppServerSession } from "@buildwarden/provider-codex-cli";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -161,5 +164,40 @@ describe("Codex approval requests", () => {
     resolveAnswer({ approval: "Allow once" });
     await new Promise((resolve) => setImmediate(resolve));
     expect(responses).toEqual([]);
+  });
+});
+
+describe("Codex file change snapshots", () => {
+  it("reads a changed file before accepting the change, so its diff keeps the old text", async () => {
+    const cwd = mkdtempSync(join(tmpdir(), "buildwarden-codex-change-"));
+    try {
+      writeFileSync(join(cwd, "notes.txt"), "old line\n");
+      const stdout = new PassThrough();
+      const stdin = new PassThrough();
+      const chunks: HarnessRunChunk[] = [];
+      // Codex applies the patch as soon as BuildWarden accepts it.
+      stdin.on("data", (data) => {
+        if (String(data).includes("\"accept\"")) writeFileSync(join(cwd, "notes.txt"), "new line\n");
+      });
+      const child = Object.assign(new EventEmitter(), {
+        stdout, stdin, stderr: new PassThrough(), killed: true, kill: () => true,
+      }) as unknown as ChildProcessWithoutNullStreams;
+      const session = new CodexAppServerSession(child, "thread", cwd, undefined, async () => ({ approval: "Allow once" }), (chunk) => chunks.push(chunk));
+      sessions.push(session);
+      const item = { type: "fileChange", id: "change-1", status: "inProgress", changes: [{ path: join(cwd, "notes.txt"), kind: { type: "update" } }] };
+      stdout.write(`${JSON.stringify({ method: "item/started", params: { threadId: "thread", item } })}\n`);
+      stdout.write(`${JSON.stringify({ id: "approve", method: "item/fileChange/requestApproval", params: { threadId: "thread", itemId: "change-1" } })}\n`);
+      await vi.waitFor(() => expect(chunks.some((chunk) => chunk.type === "tool-call")).toBe(true));
+      // The completion may arrive before the reads have finished.
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      stdout.write(`${JSON.stringify({ method: "item/completed", params: { threadId: "thread", item: { ...item, status: "completed" } } })}\n`);
+
+      await vi.waitFor(() => expect(chunks.some((chunk) => chunk.type === "diff-updated")).toBe(true));
+      const diff = chunks.find((chunk) => chunk.type === "diff-updated");
+      expect(diff?.value).toContain("-old line");
+      expect(diff?.value).toContain("+new line");
+    } finally {
+      rmSync(cwd, { recursive: true, force: true });
+    }
   });
 });
