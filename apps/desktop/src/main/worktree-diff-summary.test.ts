@@ -82,6 +82,17 @@ describe("worktree diff summary", () => {
     expect(diff).not.toContain("node_modules");
   });
 
+  it("reports no diff when a shared dependency link is the only change", async () => {
+    const { repoPath } = await createRepository();
+    const shared = await mkdtemp(join(tmpdir(), "buildwarden-shared-modules-"));
+    tempDirectories.push(shared);
+    await writeFile(join(shared, "index.js"), "module.exports = 1;\n", "utf8");
+    await symlink(shared, join(repoPath, "node_modules"), process.platform === "win32" ? "junction" : "dir");
+
+    expect(await computeWorktreeDiff(repoPath)).toBe("");
+    expect(await computeWorktreeDiffSummary(repoPath)).toMatchObject({ files: [], totalFiles: 0 });
+  });
+
   it("preserves previous and current paths for staged renames", async () => {
     const { repoPath, git } = await createRepository();
     await git.mv("old.ts", "renamed.ts");

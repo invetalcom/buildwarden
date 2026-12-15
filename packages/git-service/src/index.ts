@@ -936,7 +936,8 @@ export async function computeWorktreeDiff(worktreePath: string): Promise<string>
   const isDependencyLink = isDependencyLinkPath(dependencyLinks);
   sections.push(...await renderUntrackedDiffSections(worktreePath, status.not_added.filter((path) => !isDependencyLink(path))));
 
-  if (sections.length === 0 && !status.isClean()) {
+  // A worktree whose only change is a dependency link has no diff, so no status summary either.
+  if (sections.length === 0 && status.files.some((file) => !isDependencyLink(file.path))) {
     sections.push(await formatGitStatusSummary(worktreePath));
   }
 
