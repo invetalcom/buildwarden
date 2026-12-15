@@ -20,6 +20,7 @@ import {
   pruneOldToolOutputs,
   requestAiSdkModelsApiAvailableModels,
   requestOpenRouterAvailableModels,
+  shouldRetryProviderRequest,
   splitSystemMessagesIntoInstructions,
 } from "../../../../packages/provider-ai-sdk/src";
 
@@ -638,5 +639,24 @@ describe("buildAiSdkProviderOptions prompt cache key", () => {
     expect(buildAiSdkProviderOptions("google", "gemini-2.5-pro", { thinkingBudget: 8_192 }, undefined)).toEqual({
       google: { thinkingConfig: { thinkingBudget: 8_192 } },
     });
+  });
+});
+
+describe("shouldRetryProviderRequest", () => {
+  const apiCallError = (statusCode: number, isRetryable: boolean) =>
+    Object.assign(new Error("Provider request failed"), { name: "AI_APICallError", statusCode, isRetryable });
+
+  it("retries AI SDK errors by statusCode and isRetryable, not only by message text", () => {
+    expect(shouldRetryProviderRequest(apiCallError(429, true))).toBe(true);
+    expect(shouldRetryProviderRequest(apiCallError(503, false))).toBe(true);
+    expect(shouldRetryProviderRequest(Object.assign(new Error("Provider request failed"), { isRetryable: true }))).toBe(true);
+    expect(shouldRetryProviderRequest(apiCallError(400, false))).toBe(false);
+    expect(shouldRetryProviderRequest(Object.assign(new Error("x"), { status: 502 }))).toBe(true);
+  });
+
+  it("looks through wrapping errors", () => {
+    expect(shouldRetryProviderRequest(Object.assign(new Error("Failed after 3 attempts"), { lastError: apiCallError(500, true) }))).toBe(true);
+    expect(shouldRetryProviderRequest(new Error("Stream failed", { cause: apiCallError(429, true) }))).toBe(true);
+    expect(shouldRetryProviderRequest(new Error("Stream failed", { cause: apiCallError(401, false) }))).toBe(false);
   });
 });
