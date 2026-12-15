@@ -646,7 +646,7 @@ export const App = () => {
         setStartupAutomationState({ status: "ready" });
         // Release the automation scheduler in the background without holding up the UI.
         void buildwarden.resolveStartupAutomationCatchUp([]).catch((caught) => {
-          console.warn("Could not release startup automation scheduler.", caught);
+          setStartupAutomationState({ status: "error", message: caught instanceof Error ? caught.message : "Could not release startup automation scheduler." });
         });
       } else {
         setStartupAutomationState({ status: "review", items });
@@ -1407,16 +1407,12 @@ export const App = () => {
   }, [buildwarden, loadSnapshot, purgeDeletedRunState, startupDataRetentionState]);
 
   const resolveStartupAutomations = useCallback(async (start: boolean) => {
-    if (startupAutomationState.status === "error") {
-      setStartupAutomationState({ status: "ready" });
-      return;
-    }
-    if (startupAutomationState.status !== "review") return;
-    const items = startupAutomationState.items;
-    if (items.length > 0) setStartupAutomationState({ status: "starting", items });
+    if (startupAutomationState.status !== "review" && startupAutomationState.status !== "error") return;
+    const items = startupAutomationState.status === "review" ? startupAutomationState.items : [];
+    setStartupAutomationState({ status: "starting", items });
     try {
       await buildwarden.resolveStartupAutomationCatchUp(start ? items.map((item) => item.automationId) : []);
-      await loadSnapshot();
+      if (items.length) await loadSnapshot();
       setStartupAutomationState({ status: "ready" });
     } catch (caught) {
       setStartupAutomationState({ status: "error", message: caught instanceof Error ? caught.message : "Could not resolve missed automations." });

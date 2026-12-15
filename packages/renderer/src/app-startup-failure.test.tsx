@@ -4,6 +4,7 @@ import type { DesktopApi } from "@buildwarden/shared";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { EMPTY_SNAPSHOT } from "./components/app/app-model";
 import { App } from "./App";
 import { BuildWardenClientProvider } from "./lib/buildwarden-client";
 import { createElectronBuildWardenClient, type BuildWardenClient } from "./lib/buildwarden-client-core";
@@ -23,12 +24,12 @@ afterEach(async () => {
 });
 
 describe("App startup failure", () => {
-  it("releases the retention gate when the initial snapshot cannot load", async () => {
+  const mount = async (overrides: Partial<DesktopApi> = {}) => {
     const capabilities = createElectronBuildWardenClient({} as DesktopApi).capabilities;
     const refreshSnapshot = vi.fn(async () => {
       throw new Error("Snapshot unavailable");
     });
-    const client = new Proxy({ capabilities, refreshSnapshot } as unknown as BuildWardenClient, {
+    const client = new Proxy({ capabilities, refreshSnapshot, ...overrides } as unknown as BuildWardenClient, {
       get: (target, property) => {
         if (property in target) return Reflect.get(target, property);
         if (typeof property === "string" && property.startsWith("on")) return () => () => undefined;
@@ -53,6 +54,24 @@ describe("App startup failure", () => {
         </BuildWardenClientProvider>,
       );
     });
+    return refreshSnapshot;
+  };
+
+  it("releases scheduled work when a failed startup check is skipped", async () => {
+    const release = vi.fn(async () => []);
+    await mount({
+      refreshSnapshot: async () => EMPTY_SNAPSHOT,
+      getStartupAutomationCatchUp: async () => { throw new Error("Unavailable"); },
+      resolveStartupAutomationCatchUp: release,
+    });
+    const skip = [...container!.querySelectorAll("button")].find((button) => button.textContent === "Continue without starting");
+    await act(async () => skip!.click());
+    expect(release).toHaveBeenCalledWith([]);
+    expect(container?.textContent).not.toContain("Continue without starting");
+  });
+
+  it("releases the retention gate when the initial snapshot cannot load", async () => {
+    const refreshSnapshot = await mount();
     await vi.waitFor(() => expect(container?.textContent).not.toContain("Checking saved data"));
 
     expect(refreshSnapshot).toHaveBeenCalledOnce();
