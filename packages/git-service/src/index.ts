@@ -732,8 +732,9 @@ const countBufferLines = (bytes: Buffer): number => {
   return bytes[bytes.byteLength - 1] === 0x0a ? lines : lines + 1;
 };
 
+/** Git status already reports these paths with "/"; a backslash is part of a POSIX file name. */
 const summarizeUntrackedFile = async (worktreePath: string, filePath: string): Promise<RunWorktreeDiffFileStat | null> => {
-  const posixPath = filePath.replace(/\\/g, "/");
+  const posixPath = filePath;
   const absPath = resolve(worktreePath, filePath);
   try {
     const info = await lstat(absPath);
@@ -759,7 +760,8 @@ const summarizeUntrackedFile = async (worktreePath: string, filePath: string): P
 
 const renderUntrackedDiffSections = async (worktreePath: string, filePaths: readonly string[]): Promise<string[]> => {
   const sections = await mapWithConcurrency(filePaths, 16, async (filePath) => {
-    const posixPath = filePath.replace(/\\/g, "/");
+    // A Git path, already with "/"; see summarizeUntrackedFile.
+    const posixPath = filePath;
     const absPath = resolve(worktreePath, filePath);
     try {
       const info = await lstat(absPath);

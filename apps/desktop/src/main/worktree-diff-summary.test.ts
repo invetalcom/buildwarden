@@ -93,6 +93,21 @@ describe("worktree diff summary", () => {
     expect(await computeWorktreeDiffSummary(repoPath)).toMatchObject({ files: [], totalFiles: 0 });
   });
 
+  // Windows cannot name a file with a backslash, so this is POSIX only.
+  it.skipIf(process.platform === "win32")("keeps an untracked file whose name contains a backslash next to a dependency link", async () => {
+    const { repoPath } = await createRepository();
+    const shared = await mkdtemp(join(tmpdir(), "buildwarden-shared-modules-"));
+    tempDirectories.push(shared);
+    await symlink(shared, join(repoPath, "node_modules"), "dir");
+    await writeFile(join(repoPath, "node_modules\\file.ts"), "export const kept = true;\n", "utf8");
+
+    expect(await computeWorktreeDiffSummary(repoPath)).toMatchObject({ files: [{ path: "node_modules\\file.ts", additions: 1 }], totalFiles: 1 });
+    const diff = await computeWorktreeDiff(repoPath);
+    expect(diff).toContain("diff --git a/node_modules\\file.ts b/node_modules\\file.ts");
+    expect(diff).toContain("+export const kept = true;");
+    expect(diff).not.toContain("node_modules/file.ts");
+  });
+
   it("preserves previous and current paths for staged renames", async () => {
     const { repoPath, git } = await createRepository();
     await git.mv("old.ts", "renamed.ts");
