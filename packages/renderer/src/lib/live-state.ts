@@ -32,11 +32,11 @@ const upsertOrderedRecord = <RecordType extends { id: string; createdAt: string 
 
 /** The first collection wins ID conflicts and must contain the freshest records. */
 export const mergeOrderedRecords = <RecordType extends { id: string; createdAt: string }>(
-  older: readonly RecordType[],
-  current: readonly RecordType[],
+  freshest: readonly RecordType[],
+  others: readonly RecordType[],
 ): RecordType[] => {
-  const byId = new Map(current.map((record) => [record.id, record]));
-  for (const record of older) byId.set(record.id, record);
+  const byId = new Map(others.map((record) => [record.id, record]));
+  for (const record of freshest) byId.set(record.id, record);
   // Array.sort is stable: equal timestamps retain the DB page/insertion order.
   return [...byId.values()].sort((left, right) => left.createdAt.localeCompare(right.createdAt));
 };

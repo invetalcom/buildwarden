@@ -123,7 +123,7 @@ export const useRunDetail = (client: BuildWardenClient, runId: string | null): R
         return;
       }
       setDetail((detail) => detail?.run.id === runId && detail.historyPage?.beforeCursor === request.beforeCursor
-        ? { ...detail, steps: mergeOrderedRecords(result.steps, detail.steps), historyPage: result.page }
+        ? { ...detail, steps: mergeOrderedRecords(detail.steps, result.steps), historyPage: result.page }
         : detail);
       setHistoryError(null);
     } catch (err) {

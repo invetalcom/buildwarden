@@ -102,7 +102,7 @@ export const useChatDetail = (client: BuildWardenClient, chatId: string | null):
         return;
       }
       setDetail((detail) => detail?.chat.id === chatId && detail.historyPage?.beforeCursor === request.beforeCursor
-        ? { ...detail, steps: mergeOrderedRecords(result.steps, detail.steps), historyPage: result.page }
+        ? { ...detail, steps: mergeOrderedRecords(detail.steps, result.steps), historyPage: result.page }
         : detail);
       setHistoryError(null);
     } catch (caught) {
