@@ -1,12 +1,15 @@
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { execFileSync } from "node:child_process";
 import { readProjectSourceCandidates } from "@buildwarden/git-service";
 import { buildDependencyGraphSnapshotForProjectGraph, gitGraphSources, listDependencySourceFilesForProjectGraph } from "./project-graph-utils";
 
 const tempDirs: string[] = [];
+
+const git = (cwd: string, ...args: string[]) =>
+  execFileSync("git", args, { cwd, windowsHide: true, encoding: "utf8" }).trim();
 
 const makeTempDir = async () => {
   const path = await mkdtemp(join(tmpdir(), "buildwarden-project-graph-"));
@@ -15,13 +18,25 @@ const makeTempDir = async () => {
 };
 
 afterEach(async () => {
+  vi.unstubAllEnvs();
   await Promise.all(tempDirs.splice(0).map((path) => rm(path, { recursive: true, force: true })));
 });
 
+const makeGitRepo = async () => {
+  // Isolate fixture writes and the Git service's reads from the caller's checkout.
+  for (const key of Object.keys(process.env)) {
+    if (/^GIT_(DIR|COMMON_DIR|WORK_TREE|IMPLICIT_WORK_TREE|INDEX_FILE|OBJECT_DIRECTORY|ALTERNATE_OBJECT_DIRECTORIES)$/i.test(key)) {
+      vi.stubEnv(key, undefined);
+    }
+  }
+  const repo = await makeTempDir();
+  git(repo, "init", "-q");
+  return repo;
+};
+
 describe("project graph utils", () => {
   it("honors Git exclusions while including untracked sources", async () => {
-    const repoPath = await makeTempDir();
-    execFileSync("git", ["init", "-q"], { cwd: repoPath, windowsHide: true });
+    const repoPath = await makeGitRepo();
     await writeFile(join(repoPath, ".gitignore"), "ignored.ts\n");
     await writeFile(join(repoPath, "ignored.ts"), "");
     await writeFile(join(repoPath, "source.ts"), "");
@@ -31,10 +46,8 @@ describe("project graph utils", () => {
   });
 
   it("resolves imports into initialized submodules and skips empty checkouts", async () => {
-    const repo = await makeTempDir();
+    const repo = await makeGitRepo();
     const lib = join(repo, "lib");
-    const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, windowsHide: true, encoding: "utf8" }).trim();
-    git(repo, "init", "-q");
     await mkdir(lib);
     git(lib, "init", "-q");
     await writeFile(join(lib, "dep.ts"), "export const dep = 1;");
