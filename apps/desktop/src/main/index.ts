@@ -3,7 +3,8 @@ import { configureMcpStdioRelay } from "@buildwarden/agent-runtime";
 import { OutsideAgentMcp } from "./outside-agent-mcp";
 import { registerUserInputRemoteOperations } from "./user-input-remote";
 import { startAttachmentStorageMaintenance } from "./attachment-storage-maintenance";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync } from "node:fs";
+import { WindowThemeCache } from "./window-theme-cache";
 import { dirname, join } from "node:path";
 import { remoteSnapshotUpdate } from "./remote-snapshot";
 import { fileURLToPath } from "node:url";
@@ -37,7 +38,6 @@ import {
   isUpdateRunOrganizationInput,
   type UpdateRunOrganizationInput,
   getDefaultDesignScheme,
-  isUiTheme,
   parseSupportedIdeKind,
   parseRemoteAccessEnabledSetting,
   parseRemoteAccessExposure,
@@ -46,7 +46,6 @@ import {
   remoteAccessAlternativePorts,
   normalizeRemoteAccessWebOrigin,
   parseDesignScheme,
-  parseDesignSchemeJson,
   serializeDesignScheme,
   uiThemeToLegacyDarkMode,
   WINDOWS_TITLEBAR_OVERLAY_HEIGHT,
@@ -428,32 +427,6 @@ const applyWindowTheme = (scheme: DesignScheme) => {
   if (Math.abs(mainWindow.webContents.getZoomFactor() - scale) > 0.001) mainWindow.webContents.setZoomFactor(scale);
 };
 
-/**
- * Last applied theme, cached outside the database so the window can be created
- * with the right chrome immediately at boot, before the database has loaded.
- */
-const themeCachePath = (): string => join(app.getPath("userData"), "window-theme.json");
-
-const readCachedDesignScheme = (): DesignScheme => {
-  try {
-    const rawText = readFileSync(themeCachePath(), "utf8");
-    const raw = JSON.parse(rawText) as { uiTheme?: unknown; designScheme?: unknown };
-    const scheme = parseDesignSchemeJson(typeof raw.designScheme === "string" ? raw.designScheme : JSON.stringify(raw.designScheme));
-    if (scheme) return scheme;
-    return getDefaultDesignScheme(isUiTheme(raw.uiTheme) ? raw.uiTheme : "dark");
-  } catch {
-    return getDefaultDesignScheme("dark");
-  }
-};
-
-const writeCachedDesignScheme = (scheme: DesignScheme): void => {
-  try {
-    writeFileSync(themeCachePath(), JSON.stringify({ uiTheme: scheme.mode, designScheme: scheme }));
-  } catch {
-    // Best-effort cache; boot falls back to dark when missing.
-  }
-};
-
 const designSchemesForMenu = (activeScheme: DesignScheme): readonly DesignScheme[] =>
   DESIGN_SCHEME_PRESETS.some((scheme) => scheme.id === activeScheme.id)
     ? DESIGN_SCHEME_PRESETS
@@ -501,7 +474,8 @@ const bootstrap = async (): Promise<void> => {
   // Show the window and start loading the renderer immediately; the database
   // and controller initialize in parallel. The preload bridge retries briefly
   // when an IPC handler has not been registered yet.
-  currentDesignScheme = readCachedDesignScheme();
+  const themeCache = new WindowThemeCache(join(userDataPath, "window-theme.json"));
+  currentDesignScheme = themeCache.read();
   if (!headless) {
     registerRendererProtocol();
     // The main window exists first, so the short-lived migration window can neither be taken for
@@ -652,7 +626,7 @@ const bootstrap = async (): Promise<void> => {
     await controller.setAppSetting(APP_SETTING_KEYS.uiTheme, nextScheme.mode);
     await controller.setAppSetting(APP_SETTING_KEYS.darkMode, uiThemeToLegacyDarkMode(nextScheme.mode));
     currentDesignScheme = parseDesignScheme(db.getSettings());
-    writeCachedDesignScheme(currentDesignScheme);
+    void themeCache.write(currentDesignScheme);
     desktopPlatform.installApplicationMenu({
       logDirPath,
       designSchemeId: currentDesignScheme.id,
@@ -671,7 +645,7 @@ const bootstrap = async (): Promise<void> => {
   ]);
   const refreshAppMenu = () => {
     currentDesignScheme = parseDesignScheme(db.getSettings());
-    writeCachedDesignScheme(currentDesignScheme);
+    void themeCache.write(currentDesignScheme);
     desktopPlatform.installApplicationMenu({
       logDirPath,
       designSchemeId: currentDesignScheme.id,
@@ -2521,6 +2495,7 @@ const bootstrap = async (): Promise<void> => {
         } catch (error) {
           logError("Failed to flush database during shutdown.", { error });
         }
+        await runShutdownStep("Window theme cache", () => themeCache.flush());
         await runShutdownStep("Application logger", () => flushAppLogger());
       } finally {
         appShutdownComplete = true;
