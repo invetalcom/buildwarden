@@ -106,6 +106,19 @@ export const formatElapsedDuration = (startedAt: string | null | undefined, fini
 };
 
 /**
+ * Whether a step is the prompt that starts a turn: an initial or follow-up command from any source
+ * (the user, a council repair, an orchestration), or an older user prompt without a command type.
+ * A steer joins the running turn.
+ */
+const startsTurn = (step: RunActivityStep): boolean => {
+  if (step.eventType !== "log") return false;
+  const metadata = safeParseMetadata(step.metadataJson);
+  if (metadata.commandType === "steer") return false;
+  if (metadata.commandType === "initial" || metadata.commandType === "follow-up") return true;
+  return metadata.source === "user";
+};
+
+/**
  * How long each turn took, keyed by the id of the step that ended it. A turn starts at its prompt;
  * the first one starts when the run did (`runStartedAt`), unless older history is not loaded, in
  * which case the first loaded prompt is a follow-up like any other.
@@ -119,7 +132,7 @@ export const buildTurnDurationLabels = (
   let turnStartedAt: string | null = hasEarlierSteps ? null : runStartedAt ?? null;
   let firstTurn = !hasEarlierSteps;
   for (const step of steps) {
-    if (step.eventType === "log" && safeParseMetadata(step.metadataJson).source === "user") {
+    if (startsTurn(step)) {
       if (!firstTurn || !turnStartedAt) turnStartedAt = step.createdAt;
       continue;
     }

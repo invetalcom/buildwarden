@@ -45,6 +45,17 @@ describe("turn durations", () => {
     expect(buildTurnDurationLabels(turns.slice(2), "2026-05-30T12:00:01.000Z", true).get("done-2")).toBe("45s");
   });
 
+  it("starts a turn at a council or orchestration follow-up, not at a steer", () => {
+    const steps = [
+      at(step("prompt-1", "log", { source: "user", commandType: "initial" }, "Start"), "2026-05-30T12:00:00.000Z"),
+      done("done-1", "2026-05-30T12:01:00.000Z"),
+      at(step("repair", "log", { source: "council", commandType: "follow-up" }, "Fix the findings"), "2026-05-30T12:10:00.000Z"),
+      at(step("steer", "log", { source: "user", commandType: "steer" }, "Also check tests"), "2026-05-30T12:10:30.000Z"),
+      done("done-2", "2026-05-30T12:11:00.000Z"),
+    ];
+    expect(buildTurnDurationLabels(steps, "2026-05-30T12:00:00.000Z").get("done-2")).toBe("1m 0s");
+  });
+
   it("shows each turn's own duration on its divider", () => {
     const markup = renderToStaticMarkup(
       <RunActivityTimeline steps={turns} run={{ id: "run-turns", status: "completed", mode: "code" }} runStartedAt="2026-05-30T12:00:00.000Z" />,
