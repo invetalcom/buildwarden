@@ -136,6 +136,7 @@ export type AzureLegacyCompletionState = {
   shellValidationsAttempted: string[];
   shellValidationSucceeded: boolean;
   shellValidationFailed: boolean;
+  /** Failed tool calls of the latest tool round; a failure earlier in the run does not count. */
   toolFailures: number;
   latestRoundHadEdits: boolean;
   latestRoundHadFollowupInspection: boolean;
@@ -284,8 +285,27 @@ const trackShellValidation = (state: AzureLegacyCompletionState, toolResult: { o
   const command = typeof toolResult.metadata?.command === "string" ? toolResult.metadata.command : "";
   if (!isLikelyValidationCommand(command)) return;
   state.shellValidationsAttempted.push(command);
-  if (toolResult.ok) state.shellValidationSucceeded = true;
-  else state.shellValidationFailed = true;
+  // The latest validation decides: a passing run after a failing one clears the failure.
+  if (toolResult.ok) {
+    state.shellValidationSucceeded = true;
+    state.shellValidationFailed = false;
+  } else {
+    state.shellValidationFailed = true;
+  }
+};
+
+/** Starts a round of tool calls; only its failures hold back the next final answer. */
+export const beginToolRound = (state: AzureLegacyCompletionState): void => {
+  state.toolFailures = 0;
+};
+
+/**
+ * Records that the agent was told to continue. A failed tool call is reported once: the agent may
+ * decide that it does not matter (a read of a file that does not exist), and asking again until the
+ * round limit would only end the run with an error.
+ */
+export const noteContinuationSent = (state: AzureLegacyCompletionState): void => {
+  if (!state.shellValidationFailed) state.toolFailures = 0;
 };
 
 const completionHasFailure = (state: AzureLegacyCompletionState): boolean => state.toolFailures > 0 || state.shellValidationFailed;
@@ -361,7 +381,18 @@ export const buildContinuationPrompt = (state: AzureLegacyCompletionState): stri
   return "You are not done yet. In code mode, after modifying files you must verify the result before finishing. Run relevant validation if available, or inspect changed files and affected references before concluding.";
 };
 
-const serializeCheckpointMessage = (message: OpenAI.Chat.ChatCompletionMessageParam): AzureLegacyResumeCheckpointMessage => {
+/**
+ * A run's first user message is a list of parts (task and environment). A checkpoint keeps their
+ * text; images are not stored, as a resumed run cannot send them again anyway.
+ */
+const checkpointText = (content: OpenAI.Chat.ChatCompletionMessageParam["content"]): string | null => {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return null;
+  const text = content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n\n");
+  return text || null;
+};
+
+export const serializeCheckpointMessage = (message: OpenAI.Chat.ChatCompletionMessageParam): AzureLegacyResumeCheckpointMessage => {
   if (message.role === "tool") return {
     role: "tool",
     content: typeof message.content === "string" ? message.content : JSON.stringify(message.content ?? ""),
@@ -378,7 +409,7 @@ const serializeCheckpointMessage = (message: OpenAI.Chat.ChatCompletionMessagePa
   };
   if (message.role === "system" || message.role === "user") return {
     role: message.role,
-    content: typeof message.content === "string" ? message.content : null,
+    content: checkpointText(message.content),
   };
   return { role: "system", content: typeof message.content === "string" ? message.content : null };
 };
@@ -654,6 +685,7 @@ const runAzureLegacyAgent = async (
           role: "user",
           content: continuationPrompt,
         });
+        noteContinuationSent(completionState);
         onChunk({
           type: "status",
           value: continuationPrompt,
@@ -676,6 +708,7 @@ const runAzureLegacyAgent = async (
       tool_calls: toolCalls,
     });
 
+    beginToolRound(completionState);
     const toolResultsForCheckpoint = await executeAzureLegacyToolCalls(
       toolCalls,
       messages,
