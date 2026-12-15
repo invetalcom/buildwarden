@@ -80,6 +80,21 @@ describe("App startup failure", () => {
     expect(container?.textContent).not.toContain("Continue without starting");
   });
 
+  it("opens the app with a nonblocking error when Continue cannot reread missed work", async () => {
+    const release = vi.fn(async () => { throw new Error("Scheduler unavailable"); });
+    await mount({
+      refreshSnapshot: async () => EMPTY_SNAPSHOT,
+      getStartupAutomationCatchUp: async () => { throw new Error("Unavailable"); },
+      resolveStartupAutomationCatchUp: release,
+    });
+    const skip = [...container!.querySelectorAll("button")].find((button) => button.textContent === "Continue without starting");
+    await act(async () => skip!.click());
+    expect(release).toHaveBeenCalledWith([]);
+    expect(container?.textContent).not.toContain("Continue without starting");
+    expect(container?.textContent).toContain("Select project");
+    expect(container?.textContent).toContain("Scheduler unavailable");
+  });
+
   it("releases the retention gate when the initial snapshot cannot load", async () => {
     const refreshSnapshot = await mount();
     await vi.waitFor(() => expect(container?.textContent).not.toContain("Checking saved data"));

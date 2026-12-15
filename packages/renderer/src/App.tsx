@@ -1417,7 +1417,14 @@ export const App = () => {
       if (items.length) await loadSnapshot();
       setStartupAutomationState({ status: "ready" });
     } catch (caught) {
-      setStartupAutomationState({ status: "error", message: caught instanceof Error ? caught.message : "Could not resolve missed automations." });
+      const message = caught instanceof Error ? caught.message : "Could not resolve missed automations.";
+      // The scheduler releases its startup gate even when rereading missed work fails.
+      if (startupAutomationState.status === "error" && !start) {
+        setStartupAutomationState({ status: "ready" });
+        setError(message);
+      } else {
+        setStartupAutomationState({ status: "error", message });
+      }
     }
   }, [buildwarden, loadSnapshot, startupAutomationState]);
 
