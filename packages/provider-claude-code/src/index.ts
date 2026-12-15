@@ -376,7 +376,14 @@ export const splitLaunchArgs = (value: string): string[] => {
   return args;
 };
 
-const quoteWindowsShellArg = (value: string): string => `"${value.replace(/"/g, '""')}"`;
+/**
+ * Quotes one argument for cmd.exe and the program a shim starts, which splits its command line by the
+ * Microsoft C runtime rules: quotes are doubled, and backslashes are doubled where they come before a
+ * quote, the closing one included. Otherwise `C:\work dir\` would escape its closing quote and take
+ * the next argument with it.
+ */
+const quoteWindowsShellArg = (value: string): string =>
+  `"${value.replace(/(\\*)"/g, '$1$1""').replace(/(\\+)$/, "$1$1")}"`;
 
 export const normalizeClaudeCodeModelId = (modelId: string): string => {
   const trimmed = modelId.trim();

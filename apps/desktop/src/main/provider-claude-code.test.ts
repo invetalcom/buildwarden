@@ -1,3 +1,7 @@
+import { execFile } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import type { HarnessToolContext, RunUserInputAnswers, RunUserInputRequest } from "@buildwarden/shared";
 import {
@@ -137,6 +141,26 @@ describe("ClaudeCodeProviderAdapter", () => {
       expect(launch.windowsVerbatimArguments).toBe(true);
     } else {
       expect(launch.command).toBe(binaryPath);
+    }
+  });
+
+  it.runIf(process.platform === "win32")("passes arguments with trailing backslashes and quotes intact through a shim", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "buildwarden-claude-shim-"));
+    try {
+      // A shim like npm's: it hands its arguments to node, which prints what it received.
+      const script = join(dir, "print-args.js");
+      writeFileSync(script, "console.log(JSON.stringify(process.argv.slice(2)));\n");
+      const shim = join(dir, "claude.cmd");
+      writeFileSync(shim, `@"${process.execPath}" "${script}" %*\r\n`);
+      const args = ["--add-dir", "C:\\work dir\\", "--name", 'say "hi"\\', "--last"];
+      const launch = resolveClaudeCodeProcessLaunch(shim, args);
+      const output = await new Promise<string>((resolve, reject) => {
+        execFile(launch.command, launch.args, { windowsVerbatimArguments: launch.windowsVerbatimArguments === true, windowsHide: true },
+          (error, stdout) => (error ? reject(error) : resolve(stdout)));
+      });
+      expect(JSON.parse(output.trim())).toEqual(args);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 
