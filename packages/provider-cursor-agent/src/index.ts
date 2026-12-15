@@ -6,6 +6,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import {
   listProcesses,
   preflightRequiredMcpServers,
+  prewarmProcessList,
   runTextGenerationProcess,
   startHarnessMcp,
   terminateAgentProcesses,
@@ -1688,6 +1689,8 @@ class CursorAcpJsonRpcConnection {
       windowsHide: true,
       windowsVerbatimArguments: this.launch.windowsVerbatimArguments,
     });
+    // The end of the turn lists processes to stop only the agent; get that ready meanwhile.
+    prewarmProcessList();
     markAgentProcess(child);
     child.stdin.on("error", (error) => {
       this.devLogger?.log("cursor.stdin.error", { message: error.message });

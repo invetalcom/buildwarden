@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { join } from "node:path";
 import { isLauncherProcessName, looksLikeAgentProcess } from "@buildwarden/shared";
+import { WindowsProcessListHost } from "./windows-process-list-host";
 
 /**
  * - `agent`: end only the agent CLI (and the shells that launched it). Commands it started, such as
@@ -32,6 +33,27 @@ const WINDOWS_LIST_SCRIPT =
   "ForEach-Object { [pscustomobject]@{ i = [int]$_.ProcessId; p = [int]$_.ParentProcessId; n = [string]$_.Name; c = $_.CommandLine } } | " +
   "ConvertTo-Json -Compress";
 
+const windowsPowershellPath = (): string =>
+  join(process.env.SystemRoot ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+
+let windowsListHost: WindowsProcessListHost | null = null;
+const getWindowsListHost = (): WindowsProcessListHost => {
+  // The first run of the query in a session loads and compiles what it needs (about 60 ms more);
+  // do that while the turn runs.
+  windowsListHost ??= new WindowsProcessListHost(windowsPowershellPath(), WINDOWS_LIST_SCRIPT, LIST_TIMEOUT_MS, undefined,
+    `$null = $(${WINDOWS_LIST_SCRIPT})`);
+  return windowsListHost;
+};
+
+/**
+ * Starts the PowerShell host that lists processes on Windows, so the listing when the agent's turn
+ * ends does not wait for PowerShell to start. Call it when an agent process starts; elsewhere it
+ * does nothing.
+ */
+export const prewarmProcessList = (platform: NodeJS.Platform = process.platform): void => {
+  if (platform === "win32") getWindowsListHost().prewarm();
+};
+
 const parseWindowsProcessList = (json: string): ProcessListEntry[] => {
   const parsed = JSON.parse(json) as unknown;
   const rows = Array.isArray(parsed) ? parsed : parsed ? [parsed] : [];
@@ -41,6 +63,15 @@ const parseWindowsProcessList = (json: string): ProcessListEntry[] => {
     if (typeof value.i !== "number" || typeof value.p !== "number") return [];
     return [{ pid: value.i, ppid: value.p, name: typeof value.n === "string" ? value.n : "", commandLine: typeof value.c === "string" ? value.c : null }];
   });
+};
+
+const parseWindowsProcessListOrNull = (json: string): ProcessListEntry[] | null => {
+  try {
+    const entries = parseWindowsProcessList(json);
+    return entries.length > 0 ? entries : null;
+  } catch {
+    return null;
+  }
 };
 
 /** Parses `ps -A -o pid=,ppid=,lstart=,args=` run with `LC_ALL=C` (lstart: `Thu Nov  9 07:22:45 2026`). */
@@ -69,8 +100,10 @@ const run = (file: string, args: string[], env?: NodeJS.ProcessEnv): Promise<str
 export const listProcesses = async (platform: NodeJS.Platform = process.platform): Promise<ProcessListEntry[] | null> => {
   try {
     if (platform === "win32") {
-      const powershell = join(process.env.SystemRoot ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
-      const output = await run(powershell, ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", WINDOWS_LIST_SCRIPT]);
+      const warm = await getWindowsListHost().list();
+      const fromHost = warm?.trim() ? parseWindowsProcessListOrNull(warm) : null;
+      if (fromHost) return fromHost;
+      const output = await run(windowsPowershellPath(), ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", WINDOWS_LIST_SCRIPT]);
       return output ? parseWindowsProcessList(output) : null;
     }
     // LC_ALL=C keeps lstart in the fixed English format the parser reads.
