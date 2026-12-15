@@ -25,7 +25,11 @@ export const IntegratedRemoteApp = ({ children, standaloneNotifications = false 
   const initialized = registry.instances.some((entry) => entry.snapshot);
   useEffect(() => { void manager.start(); return manager.stop; }, [manager]);
   useEffect(() => { setActiveBuildWardenClient(client); return () => setActiveBuildWardenClient(null); }, [client]);
-  const connectionError = useConnectionError(registry.instances);
+  const historyWarning = workspace.historyWarning;
+  const historyError = useMemo(() => historyWarning
+    ? { message: historyWarning, onDismiss: workspace.dismissHistoryWarning }
+    : undefined, [historyWarning, workspace]);
+  const connectionError = useConnectionError(registry.instances) ?? historyError;
   const manageInstances = useCallback(() => setManage(true), []);
   // The registry publishes after every host refresh; a context that only changes when what it
   // shows changes keeps the whole app below it from re-rendering for each refresh.

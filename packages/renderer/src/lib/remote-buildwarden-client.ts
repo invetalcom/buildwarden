@@ -62,6 +62,13 @@ class RemoteOperationError extends Error {
   }
 }
 
+export class RemoteHistoryUpdateRequiredError extends RemoteOperationError {
+  constructor() {
+    super("Update the BuildWarden host to list or search history without downloading every transcript.", "method-not-found");
+    this.name = "RemoteHistoryUpdateRequiredError";
+  }
+}
+
 /**
  * Runs an operation that hosts of an earlier version do not have. Such a host answers
  * "method-not-found"; `olderHost` then gets the same result from operations it does have.
@@ -543,7 +550,7 @@ export const createRemoteBuildWardenClient = (options: RemoteBuildWardenClientOp
     const payload = await response.json() as RemoteRpcResponse;
     if (!payload.ok) {
       if (payload.error.code === "method-not-found" && ["listBookmarkEntries", "getBookmarkWithSteps", "searchBookmarks", "listChats", "searchChats"].includes(method)) {
-        throw new RemoteOperationError("Update the BuildWarden host to list or search history without downloading every transcript.", payload.error.code);
+        throw new RemoteHistoryUpdateRequiredError();
       }
       throw new RemoteOperationError(payload.error.message, payload.error.code);
     }
