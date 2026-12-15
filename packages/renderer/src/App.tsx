@@ -226,7 +226,9 @@ import { useWelcomeFlow } from "./components/app/use-welcome-flow";
 import { buildProviderAccountConfig } from "./lib/provider-account-config";
 // Dialogs that are closed at launch load with their first use, outside the startup bundle.
 const RunActionDialogs = lazy(() => import("./components/app/RunActionDialogs").then((m) => ({ default: m.RunActionDialogs })));
-import { RunDetailHeader, RunPaneDropPreviewOverlay, type RunPanelToggleItem } from "./components/app/RunDetailHeader";
+import type { RunPanelToggleItem } from "./components/app/RunDetailHeader";
+const RunDetailHeader = lazy(() => import("./components/app/RunDetailHeader").then((m) => ({ default: m.RunDetailHeader })));
+const RunPaneDropPreviewOverlay = lazy(() => import("./components/app/RunDetailHeader").then((m) => ({ default: m.RunPaneDropPreviewOverlay })));
 const RunDetailPage = lazy(() => import("./components/app/RunDetailPage").then((m) => ({ default: m.RunDetailPage })));
 const SettingsPage = lazy(() => import("./components/app/SettingsPage").then((m) => ({ default: m.SettingsPage })));
 import { Sidebar } from "./components/app/Sidebar";

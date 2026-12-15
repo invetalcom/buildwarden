@@ -47,7 +47,7 @@ describe("fork refresh", () => {
     try {
       await act(async () => root.render(<BuildWardenClientProvider client={client}><App /></BuildWardenClientProvider>));
       await act(async () => [...container.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent === "Open run")!.click());
-      expect(view.current!.runDetail.run.id).toBe("run");
+      await vi.waitFor(() => expect(view.current!.runDetail.run.id).toBe("run"), { timeout: 5_000 });
 
       refreshSnapshot.mockRejectedValueOnce(new Error("Host unavailable"));
       await act(async () => { await view.current!.onForkRun!(runRecord("run") as unknown as RunListItem, "answer"); });
