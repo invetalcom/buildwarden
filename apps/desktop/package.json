@@ -131,7 +131,8 @@
     ],
     "win": {
       "icon": "build/icon.ico",
-      "signExecutable": false,
+      "signExecutable": true,
+      "signExts": [".node", "winpty.dll", "conpty.dll"],
       "files": [
         "!**/node_modules/node-pty/prebuilds/darwin-*/**",
         "!**/node_modules/node-pty/prebuilds/win32-!(${arch})/**"

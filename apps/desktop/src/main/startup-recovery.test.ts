@@ -36,6 +36,20 @@ const fixture = async () => {
 };
 
 describe("startup recovery", () => {
+  it("retires the previous interruption only once a follow-up starts", async () => {
+    const { db, addRun } = await fixture();
+    const { run } = addRun("codex-cli", "Continue");
+    db.updateRunStatus(run.id, "cancelled");
+    db.appendRunStep(run.id, "status", "Session interrupted", "", '{"sessionInterrupted":true}');
+    db.updateRunStatus(run.id, "preparing");
+    expect(db.isRunSessionInterrupted(run.id)).toBe(true);
+    db.updateRunStatus(run.id, "running");
+    db.updateRunStatus(run.id, "completed");
+    expect(db.isRunSessionInterrupted(run.id)).toBe(false);
+    db.updateRunStatus(run.id, "preparing");
+    expect(db.isRunSessionInterrupted(run.id)).toBe(false);
+  });
+
   it("marks every interrupted run and chat cancelled when one run's provider type is unknown", async () => {
     const { db, controller, addRun } = await fixture();
     // A provider type this version does not know, as a newer version may have stored it.

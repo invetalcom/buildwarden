@@ -10,13 +10,15 @@ Package the app (`pnpm --filter @buildwarden/desktop exec electron-builder --win
 pnpm benchmark:startup apps/desktop/release/win-unpacked/BuildWarden.exe --runs=5
 ```
 
+The populated scenario adds 5,000 completed runs and 2,000 chats to the isolated warm profile. Content timing waits for a successful first snapshot and the page inside its Suspense boundary. Earlier measurements based on the shell alone may understate that time.
+
 Each run starts the packaged archive with a fresh profile and prints, in milliseconds from the main process's first module:
 
 | Field | Moment |
 | --- | --- |
 | `readyMs` | Electron's `ready` event |
-| `windowMs` | the main window's first paint (`ready-to-show`) |
-| `contentMs` | the app shell with its first page, after the first snapshot |
+| `windowMs` | first window paint from `ready-to-show` or browser paint timing when available |
+| `contentMs` | the first page committed to the DOM after hydration, independent of paint |
 | `interactiveMs` | the page answers within 50 ms, so typing is not held up by startup work |
 
 The scenarios are a fresh profile without the compile cache (`disabled`), the same profile again (`disabled-warm-profile`), and a fresh profile that fills the compile cache (`cold`) before a second start reuses it (`warm`). With `--runs=N` each line is the median of N runs.
@@ -39,9 +41,12 @@ compares the built bundles with the limits in `scripts/bundle-size-limits.json`:
 
 The first start of a newly built `BuildWarden.exe` can take several seconds (about 8 s was observed) before any app code runs, while later starts take well under a second. The time is spent before the main process starts, so the app cannot shorten it.
 
-The cause is Windows Smart App Control (and Defender's reputation check in general). The release builds are not signed (`win.signExecutable` is `false`), and electron-builder writes the version resource and the asar integrity hash into the executable, so every build is a new, unknown, unsigned file. With Smart App Control on, Windows asks the cloud about the file on its first start, which costs the delay, and can block it instead: `Start-Process` then reports that "an application control policy has blocked this file", and Node's `spawn` fails with `UNKNOWN`. The `Microsoft-Windows-CodeIntegrity/Operational` event log shows the block (events 3033 and 3077). Whether Smart App Control is on is in `HKLM\SYSTEM\CurrentControlSet\Control\CI\Policy`, value `VerifiedAndReputablePolicyState` (0 off, 1 on, 2 evaluation).
+Windows reputation checks can delay unsigned builds. With Smart App Control on, Windows asks the cloud about the file on its first start, which costs the delay, and can block it instead: `Start-Process` then reports that "an application control policy has blocked this file", and Node's `spawn` fails with `UNKNOWN`. The `Microsoft-Windows-CodeIntegrity/Operational` event log shows the block (events 3033 and 3077). Whether Smart App Control is on is in `HKLM\SYSTEM\CurrentControlSet\Control\CI\Policy`, value `VerifiedAndReputablePolicyState` (0 off, 1 on, 2 evaluation).
 
-What helps:
+### Windows signing
 
-- Users: signing the Windows executable (and the unsigned native modules it loads, such as node-pty's) with a trusted code-signing certificate removes the reputation lookup. This is the only fix for released builds.
-- Benchmarks on a machine that blocks the build: copy `release/win-unpacked` elsewhere and replace `BuildWarden.exe` with `node_modules/electron/dist/electron.exe` of the same Electron version, renamed. It starts the same `resources/app.asar`, still counts as packaged, and Windows already knows the file. The figures above were measured this way.
+Set the Windows release secrets `WIN_CSC_LINK` (base64-encoded PFX) and `WIN_CSC_KEY_PASSWORD` (its password). The same environment variables work with local Windows builds. Keep both out of the repository. With a certificate, the release workflow verifies the package, app executable and unpacked node-pty binaries using the Windows SDK. Verification failure stops artifact upload. Without a certificate the workflow warns and preserves unsigned builds.
+
+Measure first launch on a newly signed package separately from the in-process benchmark. Signing alone does not guarantee a specific launch time.
+
+For benchmarks on a machine that blocks the build, copy `release/win-unpacked` elsewhere and replace `BuildWarden.exe` with `node_modules/electron/dist/electron.exe` of the same Electron version, renamed. It starts the same `resources/app.asar`, still counts as packaged, and Windows already knows the file. The figures above were measured this way.

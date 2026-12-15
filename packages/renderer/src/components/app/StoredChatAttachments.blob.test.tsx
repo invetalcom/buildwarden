@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import type { AttachmentBlobResult, DesktopApi, StoredChatAttachment } from "@buildwarden/shared";
+import { ToolResultImages } from "./ToolResultImages";
 import { StoredChatAttachments } from "./StoredChatAttachments";
 import { BuildWardenClientProvider } from "../../lib/buildwarden-client";
 import { createElectronBuildWardenClient } from "../../lib/buildwarden-client-core";
@@ -27,6 +28,27 @@ afterEach(async () => {
   await act(() => root.unmount());
   container.remove();
   resetStoredAttachmentCache();
+});
+
+it("waits for expansion before resolving a stored tool screenshot", async () => {
+  let finish!: (result: AttachmentBlobResult) => void;
+  const getAttachmentBlob = vi.fn(() => new Promise<AttachmentBlobResult>((resolve) => { finish = resolve; }));
+  const client = createElectronBuildWardenClient({ getAttachmentBlob } as unknown as DesktopApi);
+  const images = [{ mimeType: "image/png", blobId, byteLength: 10 }];
+  container = document.createElement("div");
+  root = createRoot(container);
+  const render = (expanded: boolean) => act(async () => root.render(
+    <BuildWardenClientProvider client={client}><ToolResultImages images={images} expanded={expanded} /></BuildWardenClientProvider>,
+  ));
+  await render(false);
+  expect(getAttachmentBlob).not.toHaveBeenCalled();
+  expect(container.textContent).toBe("");
+  await render(true);
+  expect(getAttachmentBlob).toHaveBeenCalledExactlyOnceWith(blobId);
+  expect(container.querySelector("[role='status']")?.textContent).toContain("Loading screenshot");
+  await act(async () => finish({ blobId, dataBase64: btoa("screenshot") }));
+  expect(container.querySelector("[role='status']")).toBeNull();
+  expect(container.querySelector("img")?.getAttribute("src")).toMatch(/^(blob:|data:)/);
 });
 
 it("loads a stored file once it is shown and renders its preview", async () => {

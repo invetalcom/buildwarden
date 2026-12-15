@@ -62,7 +62,23 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Build release artifact
+        if: runner.os != 'Windows'
         run: ${{ matrix.command }}
+
+      - name: Build and verify Windows release
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+        run: |
+          if (-not $env:WIN_CSC_LINK) {
+            if ($env:WIN_CSC_KEY_PASSWORD) { throw "Missing Windows signing certificate" }
+            Write-Output "::warning::No Windows signing certificate configured. Building unsigned."
+          }
+          ${{ matrix.command }}
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if ($env:WIN_CSC_LINK) { ./scripts/verify-windows-signatures.ps1 }
 
       - name: Upload release artifact
         uses: actions/upload-artifact@v7

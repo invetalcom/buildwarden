@@ -511,7 +511,11 @@ export class AutomationService extends AppService<
           if (!current.enabled || current.trigger.kind !== "schedule" || Date.parse(current.nextRunAt) > now.getTime() ||
             this.automationsBeingDeleted.has(current.id)) continue;
           this.consumeDueAutomationOccurrence(current, current.nextRunAt, now);
-          if (this.wasSkippedAtStartup(current)) continue;
+          if (this.wasSkippedAtStartup(current)) {
+            // The startup dialog has already closed, so refresh the schedule without a run-start notification.
+            this.events.publish("automation", { projectId: current.projectId, automationId: current.id, workflowRunId: null });
+            continue;
+          }
           await this.executeProjectAutomation(current);
         } catch (error) {
           try {

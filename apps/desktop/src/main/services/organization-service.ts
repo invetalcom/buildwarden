@@ -38,10 +38,6 @@ export class OrganizationService extends AppService<"automationWorkflows" | "pro
     return Promise.resolve();
   }
 
-  getBookmarksWithSteps(): Promise<BookmarkRecord[]> {
-    return Promise.resolve(this.db.getBookmarksWithSteps());
-  }
-
   addChatBookmark(chatId: string): Promise<void> {
     this.db.addChatBookmark(chatId);
     return Promise.resolve();
@@ -59,10 +55,6 @@ export class OrganizationService extends AppService<"automationWorkflows" | "pro
 
   isChatBookmarked(chatId: string): Promise<boolean> {
     return Promise.resolve(this.db.isChatBookmarked(chatId));
-  }
-
-  getChatBookmarksWithSteps(): Promise<ChatBookmarkRecord[]> {
-    return Promise.resolve(this.db.getChatBookmarksWithSteps());
   }
 
   async listBookmarkEntries(): Promise<BookmarkListEntry[]> {

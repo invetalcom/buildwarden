@@ -3,7 +3,8 @@ import { configureMcpStdioRelay } from "@buildwarden/agent-runtime";
 import { OutsideAgentMcp } from "./outside-agent-mcp";
 import { registerUserInputRemoteOperations } from "./user-input-remote";
 import { startAttachmentStorageMaintenance } from "./attachment-storage-maintenance";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync } from "node:fs";
+import { WindowThemeCache } from "./window-theme-cache";
 import { dirname, join } from "node:path";
 import { remoteSnapshotUpdate } from "./remote-snapshot";
 import { fileURLToPath } from "node:url";
@@ -37,7 +38,6 @@ import {
   isUpdateRunOrganizationInput,
   type UpdateRunOrganizationInput,
   getDefaultDesignScheme,
-  isUiTheme,
   parseSupportedIdeKind,
   parseRemoteAccessEnabledSetting,
   parseRemoteAccessExposure,
@@ -46,7 +46,6 @@ import {
   remoteAccessAlternativePorts,
   normalizeRemoteAccessWebOrigin,
   parseDesignScheme,
-  parseDesignSchemeJson,
   serializeDesignScheme,
   uiThemeToLegacyDarkMode,
   WINDOWS_TITLEBAR_OVERLAY_HEIGHT,
@@ -428,32 +427,6 @@ const applyWindowTheme = (scheme: DesignScheme) => {
   if (Math.abs(mainWindow.webContents.getZoomFactor() - scale) > 0.001) mainWindow.webContents.setZoomFactor(scale);
 };
 
-/**
- * Last applied theme, cached outside the database so the window can be created
- * with the right chrome immediately at boot, before the database has loaded.
- */
-const themeCachePath = (): string => join(app.getPath("userData"), "window-theme.json");
-
-const readCachedDesignScheme = (): DesignScheme => {
-  try {
-    const rawText = readFileSync(themeCachePath(), "utf8");
-    const raw = JSON.parse(rawText) as { uiTheme?: unknown; designScheme?: unknown };
-    const scheme = parseDesignSchemeJson(typeof raw.designScheme === "string" ? raw.designScheme : JSON.stringify(raw.designScheme));
-    if (scheme) return scheme;
-    return getDefaultDesignScheme(isUiTheme(raw.uiTheme) ? raw.uiTheme : "dark");
-  } catch {
-    return getDefaultDesignScheme("dark");
-  }
-};
-
-const writeCachedDesignScheme = (scheme: DesignScheme): void => {
-  try {
-    writeFileSync(themeCachePath(), JSON.stringify({ uiTheme: scheme.mode, designScheme: scheme }));
-  } catch {
-    // Best-effort cache; boot falls back to dark when missing.
-  }
-};
-
 const designSchemesForMenu = (activeScheme: DesignScheme): readonly DesignScheme[] =>
   DESIGN_SCHEME_PRESETS.some((scheme) => scheme.id === activeScheme.id)
     ? DESIGN_SCHEME_PRESETS
@@ -501,7 +474,8 @@ const bootstrap = async (): Promise<void> => {
   // Show the window and start loading the renderer immediately; the database
   // and controller initialize in parallel. The preload bridge retries briefly
   // when an IPC handler has not been registered yet.
-  currentDesignScheme = readCachedDesignScheme();
+  const themeCache = new WindowThemeCache(join(userDataPath, "window-theme.json"));
+  currentDesignScheme = themeCache.read();
   if (!headless) {
     registerRendererProtocol();
     // The main window exists first, so the short-lived migration window can neither be taken for
@@ -652,7 +626,7 @@ const bootstrap = async (): Promise<void> => {
     await controller.setAppSetting(APP_SETTING_KEYS.uiTheme, nextScheme.mode);
     await controller.setAppSetting(APP_SETTING_KEYS.darkMode, uiThemeToLegacyDarkMode(nextScheme.mode));
     currentDesignScheme = parseDesignScheme(db.getSettings());
-    writeCachedDesignScheme(currentDesignScheme);
+    void themeCache.write(currentDesignScheme);
     desktopPlatform.installApplicationMenu({
       logDirPath,
       designSchemeId: currentDesignScheme.id,
@@ -671,7 +645,7 @@ const bootstrap = async (): Promise<void> => {
   ]);
   const refreshAppMenu = () => {
     currentDesignScheme = parseDesignScheme(db.getSettings());
-    writeCachedDesignScheme(currentDesignScheme);
+    void themeCache.write(currentDesignScheme);
     desktopPlatform.installApplicationMenu({
       logDirPath,
       designSchemeId: currentDesignScheme.id,
@@ -825,9 +799,6 @@ const bootstrap = async (): Promise<void> => {
     validateHistoryPageArgs,
   );
   remoteOperations.register("listChats", () => controller.listChats(), validateNoRemoteArgs);
-  remoteOperations.register("listChatsWithSteps", () => controller.listChatsWithSteps(), validateNoRemoteArgs);
-  remoteOperations.register("getBookmarksWithSteps", () => controller.getBookmarksWithSteps(), validateNoRemoteArgs);
-  remoteOperations.register("getChatBookmarksWithSteps", () => controller.getChatBookmarksWithSteps(), validateNoRemoteArgs);
   remoteOperations.register("listBookmarkEntries", () => controller.listBookmarkEntries(), validateNoRemoteArgs);
   remoteOperations.register("getBookmarkWithSteps", (bookmarkId) => controller.getBookmarkWithSteps(bookmarkId), validateSingleRemoteStringArg);
   remoteOperations.register("searchBookmarks", (query) => controller.searchBookmarks(query), validateSingleRemoteStringArg);
@@ -2318,14 +2289,12 @@ const bootstrap = async (): Promise<void> => {
   ipcMain.handle(IPC_CHANNELS.removeBookmark, (_, runId: string) => controller.removeBookmark(runId));
   ipcMain.handle(IPC_CHANNELS.removeBookmarkById, (_, bookmarkId: string) => controller.removeBookmarkById(bookmarkId));
   ipcMain.handle(IPC_CHANNELS.isBookmarked, (_, runId: string) => controller.isBookmarked(runId));
-  ipcMain.handle(IPC_CHANNELS.getBookmarksWithSteps, () => controller.getBookmarksWithSteps());
   ipcMain.handle(IPC_CHANNELS.addChatBookmark, (_, chatId: string) => controller.addChatBookmark(chatId));
   ipcMain.handle(IPC_CHANNELS.removeChatBookmark, (_, chatId: string) => controller.removeChatBookmark(chatId));
   ipcMain.handle(IPC_CHANNELS.removeChatBookmarkById, (_, bookmarkId: string) =>
     controller.removeChatBookmarkById(bookmarkId),
   );
   ipcMain.handle(IPC_CHANNELS.isChatBookmarked, (_, chatId: string) => controller.isChatBookmarked(chatId));
-  ipcMain.handle(IPC_CHANNELS.getChatBookmarksWithSteps, () => controller.getChatBookmarksWithSteps());
   ipcMain.handle(IPC_CHANNELS.listBookmarkEntries, () => controller.listBookmarkEntries());
   ipcMain.handle(IPC_CHANNELS.getBookmarkWithSteps, (_, bookmarkId: string) => controller.getBookmarkWithSteps(bookmarkId));
   ipcMain.handle(IPC_CHANNELS.searchBookmarks, (_, query: string) => controller.searchBookmarks(query));
@@ -2393,7 +2362,6 @@ const bootstrap = async (): Promise<void> => {
     controller.queueChatFollowUp(chatId, prompt, options, delivery));
   ipcMain.handle(IPC_CHANNELS.updateChatFollowUpQueue, (_, chatId: string, action) => controller.updateChatFollowUpQueue(chatId, action));
   ipcMain.handle(IPC_CHANNELS.listChats, () => controller.listChats());
-  ipcMain.handle(IPC_CHANNELS.listChatsWithSteps, () => controller.listChatsWithSteps());
   ipcMain.handle(IPC_CHANNELS.searchChats, (_, query: string) => controller.searchChats(query));
   ipcMain.handle(IPC_CHANNELS.deleteChat, (_, chatId: string) => controller.deleteChat(chatId));
   ipcMain.handle(IPC_CHANNELS.cancelChat, (_, chatId: string) => controller.cancelChat(chatId));
@@ -2521,6 +2489,7 @@ const bootstrap = async (): Promise<void> => {
         } catch (error) {
           logError("Failed to flush database during shutdown.", { error });
         }
+        await runShutdownStep("Window theme cache", () => themeCache.flush());
         await runShutdownStep("Application logger", () => flushAppLogger());
       } finally {
         appShutdownComplete = true;
@@ -2700,7 +2669,9 @@ const createMainWindow = (scheme: DesignScheme, beforeRendererLoad?: () => Promi
     void loadRenderer();
   } else {
     // The window paints its background meanwhile; the renderer loads once its storage is in place.
-    void (beforeRendererLoad?.() ?? Promise.resolve())
+    void Promise.resolve()
+      .then(beforeRendererLoad)
+      .catch((error: unknown) => logWarn("Renderer storage migration failed.", { error }))
       .then(() => (window.isDestroyed() ? undefined : loadRenderer()))
       .catch((error: unknown) => logError("Could not load the renderer.", { error }));
   }

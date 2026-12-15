@@ -67,6 +67,21 @@ const refsOf = (db: BuildWardenDatabase) => withRaw(db, (raw) =>
     Array<{ ownerTable: string; ownerId: string; blobId: string }>);
 
 describe("attachment blob references", () => {
+  it("stores tool screenshots by reference on write and during legacy migration", async () => {
+    const db = await makeDb();
+    const { run } = makeFixture(db);
+    const data = largeImage().dataBase64;
+    const metadata = JSON.stringify({ toolResultImages: [{ mimeType: "image/png", data }] });
+    const step = db.appendRunStep(run.id, "tool-result", "Browser", "[Image]", metadata);
+    expect(step.metadataJson).not.toContain(data);
+    const blobId = refsOf(db)[0]!.blobId;
+    expect(db.resolveAttachmentBlob(blobId)).toBe(data);
+    withRaw(db, (raw) => raw.prepare("update run_steps set metadata_json = ? where id = ?").run(metadata, step.id));
+    expect(db.migrateInlineAttachmentBatch("run_steps", 0)?.moved).toBe(1);
+    expect(db.getRunSteps(run.id).at(-1)?.metadataJson).toContain(blobId);
+    expect(refsOf(db)).toEqual([{ ownerTable: "run_steps", ownerId: step.id, blobId }]);
+  });
+
   it("follows steps as they are written, changed and deleted", async () => {
     const db = await makeDb();
     const { run, chat } = makeFixture(db);
@@ -135,6 +150,22 @@ describe("attachment blob references", () => {
     db.removeChatBookmark(chat.id);
     expect(db.collectUnreferencedAttachmentBlobs(60 * 60 * 1000, later())).toEqual({ removed: 2, removedBytes: 2 * 64 * 1024 });
     expect(blobFiles(db)).toHaveLength(0);
+  });
+
+  it("backfills existing tool screenshot references after the v2 backfill completed", async () => {
+    const db = await makeDb();
+    const { run } = makeFixture(db);
+    const blob = db.putAttachmentBlob(bytes(64 * 1024, 3));
+    const step = db.appendRunStep(run.id, "tool-result", "Browser", "[Image]", JSON.stringify({
+      toolResultImages: [{ ...blob, mimeType: "image/png" }],
+    }));
+    withRaw(db, (raw) => raw.exec("delete from attachment_blob_refs"));
+    db.markDataMigrationComplete("attachment-blob-refs-v2");
+
+    await expect(backfillAttachmentBlobRefs(db)).resolves.toEqual({ skipped: false });
+    expect(refsOf(db)).toEqual([{ ownerTable: "run_steps", ownerId: step.id, blobId: blob.blobId }]);
+    expect(db.collectUnreferencedAttachmentBlobs(0, later()).removed).toBe(0);
+    await expect(backfillAttachmentBlobRefs(db)).resolves.toEqual({ skipped: true });
   });
 
   it("backfills every kind of reference a step can hold", async () => {

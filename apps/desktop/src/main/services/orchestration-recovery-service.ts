@@ -79,11 +79,7 @@ export class OrchestrationRecoveryService extends AppService<
 
       const runChatIds: string[] = [];
       for (const id of existingRunIds) {
-        this.services.turnState.clearRunCheckpoint(id);
-        this.services.turnState.clearRunPromptRestorePoint(id);
-        this.db.deleteProviderSessionRuntime(id, "run");
         for (const runChat of this.db.getChatsForRun(id)) {
-          this.db.deleteProviderSessionRuntime(runChat.id, "chat");
           runChatIds.push(runChat.id);
         }
       }
@@ -103,8 +99,11 @@ export class OrchestrationRecoveryService extends AppService<
       await this.db.flushDurable();
       this.db.completeOrchestrationCleanupJob(jobId);
       for (const id of runIds) this.services.runDeletion.notifyRunDeleted(id);
-      this.db.deleteSetting(SELECTED_RUN_KEY);
-      this.db.setSetting(SELECTED_PROJECT_KEY, project.id);
+      const selected = this.db.getSettings()[SELECTED_RUN_KEY];
+      if (selected && runIds.includes(selected)) {
+        this.db.deleteSetting(SELECTED_RUN_KEY);
+        this.db.setSetting(SELECTED_PROJECT_KEY, project.id);
+      }
       this.events.publish("orchestration", {
         projectId: project.id,
         coordinatorRunId: coordinator.id,

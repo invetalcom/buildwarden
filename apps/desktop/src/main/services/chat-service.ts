@@ -4,7 +4,6 @@ import {
   type ChatHistoryPage,
   type ChatInput,
   type ChatRecord,
-  type ChatSearchDetail,
   type ChatStepRecord,
   type FollowUpChatOptions,
   isSkillSelection,
@@ -30,6 +29,7 @@ import type { ActiveWorker } from "./worker-payloads";
 
 /** Creates, continues and deletes chats, including the chats that belong to a run. */
 export class ChatService extends AppService<
+  | "runDeletion"
   | "activeWorkers"
   | "chatWorkerHost"
   | "followUps"
@@ -267,6 +267,7 @@ export class ChatService extends AppService<
       await pending.catch(() => undefined);
     }
 
+    this.services.runDeletion.requireRunAvailableForChat(runId);
     const existing = this.db.getLatestChatForRun(runId);
     if (existing) {
       return this.followUpChat(existing.id, input.prompt, {
@@ -314,6 +315,7 @@ export class ChatService extends AppService<
 
     // Run chats intentionally skip SELECTED_CHAT_KEY: they live in the run detail
     // panel and must not hijack the Chats page selection.
+    this.services.runDeletion.requireRunAvailableForChat(runId);
     const chat = this.db.createChat(provider.id, model.id, displayPrompt, runId);
 
     // History-replaying providers receive the context through prior messages (the hidden
@@ -443,11 +445,7 @@ export class ChatService extends AppService<
   }
 
   async listChats(): Promise<ChatRecord[]> {
-    return this.db.listChats().map((s) => this.db.getChat(s.id));
-  }
-
-  async listChatsWithSteps(): Promise<ChatSearchDetail[]> {
-    return this.db.listChatsWithSteps();
+    return this.db.listAllChats("standalone");
   }
 
   async searchChats(query: string): Promise<string[]> {

@@ -36,6 +36,7 @@ export {
   remoteDraftScope,
   isRemoteBrowserSetting,
   readRemoteUiSettings,
+  RemoteHistoryUpdateRequiredError,
   RemoteSessionExpiredError,
   type RemoteBuildWardenClientOptions,
 } from "./lib/remote-buildwarden-client";

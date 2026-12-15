@@ -12,6 +12,7 @@ import {
   REMOTE_STEP_DELTA_STREAM_ENCODING,
   REMOTE_STREAM_ENCODING_PARAM,
   StreamedStepEventEncoder,
+  isAutomationWorkflowChangedPayload,
   CHAT_ATTACHMENT_LIMITS,
   DEFAULT_REMOTE_ACCESS_PORT,
   REMOTE_ACCESS_HEALTH_PATH,
@@ -63,6 +64,7 @@ const MAX_WEBSOCKET_MESSAGE_BYTES = 65_536;
 const DEFAULT_PAIRING_TTL_MS = 5 * 60 * 1000;
 const DEFAULT_SESSION_TTL_MS = 90 * 24 * 60 * 60 * 1000;
 const DEFAULT_REMOTE_CLEANUP_INTERVAL_MS = 60 * 60 * 1000;
+const COMMAND_REPLAY_MS = 24 * 60 * 60 * 1000;
 const DEFAULT_REMOTE_RECORD_RETENTION_MS = 90 * 24 * 60 * 60 * 1000;
 // Every RPC request and inbound WebSocket message authenticates. Record a session's use
 // once per interval (and on a new address) instead of once per request.
@@ -182,7 +184,8 @@ export interface RemoteAuthStore {
   pruneRemoteAccessRecords(cutoffs: {
     expiredPairingGrantBefore: string;
     securityAuditBefore: string;
-    completedCommandBefore: string;
+    commandReplayBefore: string;
+    sessionExpiredAt: string;
   }): number;
 }
 
@@ -440,7 +443,8 @@ export class RemoteAuthService {
     this.options.store.pruneRemoteAccessRecords({
       expiredPairingGrantBefore: now.toISOString(),
       securityAuditBefore: retainedAfter,
-      completedCommandBefore: retainedAfter,
+      commandReplayBefore: new Date(nowMs - COMMAND_REPLAY_MS).toISOString(),
+      sessionExpiredAt: now.toISOString(),
     });
   }
 
@@ -604,6 +608,12 @@ export class RemoteOperationRegistry {
         const existing = this.idempotencyStore.getRemoteCommandIdempotency(sessionId, request.idempotencyKey);
         if (!existing || existing.method !== request.method || existing.requestHash !== requestHash) {
           return errorResponse(request.requestId, "idempotency-conflict", "The idempotency key belongs to another command.");
+        }
+        if (!existing.responseJson && existing.completedAt) {
+          return errorResponse(request.requestId, "idempotency-conflict", "This command already completed. Its replay result has expired.");
+        }
+        if (!existing.responseJson && Date.parse(existing.createdAt) < Date.now() - COMMAND_REPLAY_MS) {
+          return errorResponse(request.requestId, "idempotency-conflict", "The outcome of this earlier command is unknown. Check its state before trying again.");
         }
         if (!existing.responseJson) {
           return errorResponse(request.requestId, "command-in-progress", "The command is already in progress.");
@@ -1144,10 +1154,7 @@ const isRemoteEventPayload = (event: RemoteStreamEventType, payload: unknown): b
   if (event === "loop") {
     return isPlainObject(payload) && typeof payload.loopId === "string" && typeof payload.projectId === "string";
   }
-  if (event === "automation") {
-    return isPlainObject(payload) && typeof payload.workflowRunId === "string" && typeof payload.automationId === "string" &&
-      typeof payload.projectId === "string";
-  }
+  if (event === "automation") return isAutomationWorkflowChangedPayload(payload);
   if (event === "terminal-data") {
     return isPlainObject(payload) && typeof payload.sessionId === "string" && typeof payload.data === "string";
   }

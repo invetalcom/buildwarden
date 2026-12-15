@@ -3863,6 +3863,7 @@ describe("AppController settings and lightweight workflows", () => {
       deleteRun: vi.fn(),
     });
     tempDirs.push(harness.logDir);
+    harness.settings.selectedRunId = run.id;
     harness.lifecycle.onRunDeleted.mockImplementation(() => {
       throw new Error("cleanup failed");
     });
@@ -3883,6 +3884,7 @@ describe("AppController settings and lightweight workflows", () => {
       deleteRun: vi.fn(),
     });
     tempDirs.push(harness.logDir);
+    harness.settings.selectedRunId = run.id;
     const resources = vi.spyOn(internalsOf(harness.controller) as unknown as {
       deleteRunResources: (repoPath: string, run: RunRecord, context: string) => Promise<void>;
     }, "deleteRunResources").mockResolvedValue();
@@ -3890,8 +3892,7 @@ describe("AppController settings and lightweight workflows", () => {
       await expect(harness.controller.deleteRun(run.id)).resolves.toBeUndefined();
       expect(cleanup).toHaveBeenCalledTimes(2);
       expect(resources).toHaveBeenCalledWith(project.repoPath, run, "run", {});
-      expect(harness.db.deleteProviderSessionRuntime).toHaveBeenCalledWith("chat-1", "chat");
-      expect(harness.db.deleteProviderSessionRuntime).toHaveBeenCalledWith("chat-2", "chat");
+      expect(harness.db.deleteProviderSessionRuntime).not.toHaveBeenCalled();
       expect(harness.db.deleteRun).toHaveBeenCalledWith(run.id);
       expect(harness.lifecycle.onRunDeleted).toHaveBeenCalledWith(run.id);
       expect(harness.calls.deleteSetting).toHaveBeenCalledWith("selectedRunId");
@@ -4239,7 +4240,7 @@ describe("AppController settings and lightweight workflows", () => {
       { id: "favorite-chat", runId: favoriteChatRun.id, updatedAt: "2020-01-01T00:00:00.000Z" },
     ] as ChatRecord[];
     const harness = createHarness({
-      listRunsForProject: vi.fn(() => [bookmarkedRun, forLaterRun, favoriteChatRun]),
+      listRetentionInputs: vi.fn(() => ({ runs: [bookmarkedRun, forLaterRun, favoriteChatRun], chats, coordinators: new Map() })),
       listAllChats: vi.fn(() => chats),
       listBookmarks: vi.fn(() => [{ id: "bookmark-1", originalRunId: bookmarkedRun.id }]),
       listChatBookmarks: vi.fn(() => [{ id: "chat-bookmark-1", originalChatId: "favorite-chat" }]),
@@ -4276,7 +4277,7 @@ describe("AppController settings and lightweight workflows", () => {
     let runExists = true;
     let chatExists = true;
     const harness = createHarness({
-      listRunsForProject: vi.fn(() => [oldRun]),
+      listRetentionInputs: vi.fn(() => ({ runs: [oldRun], chats: [oldChat], coordinators: new Map() })),
       listAllChats: vi.fn(() => [oldChat]),
       listBookmarks: vi.fn(() => []),
       listChatBookmarks: vi.fn(() => []),

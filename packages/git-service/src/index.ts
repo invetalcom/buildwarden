@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, realpathSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, realpathSync } from "node:fs";
 import { access, copyFile, lstat, mkdtemp, readdir, readFile, readlink, rm, rmdir, stat, symlink, unlink, utimes, writeFile } from "node:fs/promises";
 import { execFile } from "node:child_process";
 import { tmpdir } from "node:os";
@@ -321,6 +321,40 @@ export const readProjectActivityLog = async (
     "--use-mailmap",
     "-z",
   ]);
+
+const isInitializedSubmodule = (repoPath: string, path: string): boolean => {
+  let directory = repoPath;
+  for (const part of path.split("/")) {
+    directory = join(directory, part);
+    if (!lstatSync(directory, { throwIfNoEntry: false })?.isDirectory()) return false;
+  }
+  // Without a checkout, Git would walk back up to the parent repository.
+  const marker = lstatSync(join(directory, ".git"), { throwIfNoEntry: false });
+  return Boolean(marker?.isFile() || marker?.isDirectory());
+};
+
+/** One scan per checkout. Git only lists a submodule's gitlink in its parent. */
+export const readProjectSourceCandidates = async (repoPath: string): Promise<string[]> => {
+  const output = await runGitRaw(createLocalGit(repoPath), ["ls-files", "--cached", "--others", "--exclude-standard", "--stage", "-t", "-z"]);
+  const paths: string[] = [];
+  const submodules = new Set<string>();
+  for (const entry of output.split("\0")) {
+    if (!entry) continue;
+    // Untracked entries have just a "? " tag. Tracked entries also have stage
+    // metadata ending at the first tab. Preserve any tabs in the path itself.
+    if (entry.startsWith("? ")) paths.push(entry.slice(2));
+    else {
+      const path = entry.slice(entry.indexOf("\t") + 1);
+      if (entry.startsWith("160000 ", 2)) submodules.add(path);
+      else paths.push(path);
+    }
+  }
+  for (const path of submodules) {
+    if (!isInitializedSubmodule(repoPath, path)) continue;
+    for (const child of await readProjectSourceCandidates(join(repoPath, path))) paths.push(`${path}/${child}`);
+  }
+  return paths;
+};
 
 export const readTrackedProjectFiles = async (repoPath: string): Promise<string[]> => {
   const output = await runGitRaw(createLocalGit(repoPath), ["ls-files", "-z"]);

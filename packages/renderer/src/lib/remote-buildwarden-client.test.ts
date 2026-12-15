@@ -72,39 +72,22 @@ describe("remote BuildWarden client", () => {
     expect(called.at(-1)).toBe("listAcpRegistryAgents");
   });
 
-  it("gets saved items and chat matches from a host that is too old to list and search them itself", async () => {
-    const savedRun = { id: "saved-run", originalRunId: "run", projectName: "Kanban", prompt: "Redesign", title: null, bookmarkedAt: "2026-10-28T10:00:00Z",
-      steps: [{ title: "Summary", eventType: "output", content: "Improved contrast" }] };
-    const savedChat = { id: "saved-chat", originalChatId: "chat", prompt: "Explain signals", title: null, bookmarkedAt: "2026-10-29T10:00:00Z", steps: [] };
-    const chats = [{ chat: { id: "chat-1", prompt: "Ideas", title: null }, steps: [{ title: "Reply", eventType: "output", content: "Use dependency tracking" }] }];
-    const olderHost: Record<string, unknown> = { getBookmarksWithSteps: [savedRun], getChatBookmarksWithSteps: [savedChat], listChatsWithSteps: chats };
+  it("never downloads all transcripts when the host lacks targeted history operations", async () => {
     const methods: string[] = [];
     const fetcher = vi.fn<typeof fetch>(async (_url, init) => {
-      const { method } = JSON.parse(String(init?.body)) as { method: string };
-      methods.push(method);
-      if (method in olderHost) return rpcResponse(olderHost[method]);
+      methods.push((JSON.parse(String(init?.body)) as { method: string }).method);
       return new Response(JSON.stringify({
         protocolVersion: REMOTE_ACCESS_PROTOCOL_VERSION, requestId: "request-id", ok: false,
-        error: { code: "method-not-found", message: "The requested operation is not available." },
+        error: { code: "method-not-found", message: "Unavailable" },
       } satisfies RemoteRpcResponse), { status: 200 });
     });
     const client = createRemoteBuildWardenClient({ fetch: fetcher, scopes: ["state:read"] });
-
-    const entries = await client.listBookmarkEntries();
-    expect(entries.map((entry) => entry.id)).toEqual(["saved-chat", "saved-run"]);
-    expect(entries.every((entry) => !("steps" in entry))).toBe(true);
-    await expect(client.getBookmarkWithSteps("saved-run")).resolves.toEqual(savedRun);
-    await expect(client.getBookmarkWithSteps("missing")).resolves.toBeNull();
-    await expect(client.searchBookmarks("CONTRAST")).resolves.toEqual(["saved-run"]);
-    await expect(client.listChats()).resolves.toEqual([chats[0]!.chat]);
-    await expect(client.searchChats("dependency")).resolves.toEqual(["chat-1"]);
-    expect(methods.slice(0, 3)).toEqual(["listBookmarkEntries", "getBookmarksWithSteps", "getChatBookmarksWithSteps"]);
-
-    // An empty text matches nothing, as on a current host, and loads no history for it.
-    methods.length = 0;
-    await expect(client.searchBookmarks("  ")).resolves.toEqual([]);
-    await expect(client.searchChats("")).resolves.toEqual([]);
-    expect(methods).toEqual(["searchBookmarks", "searchChats"]);
+    await expect(client.listBookmarkEntries()).rejects.toThrow("Update the BuildWarden host");
+    await expect(client.getBookmarkWithSteps("saved-run")).rejects.toThrow("Update the BuildWarden host");
+    await expect(client.searchBookmarks("contrast")).rejects.toThrow("Update the BuildWarden host");
+    await expect(client.listChats()).rejects.toThrow("Update the BuildWarden host");
+    await expect(client.searchChats("dependency")).rejects.toThrow("Update the BuildWarden host");
+    expect(methods).toEqual(["listBookmarkEntries", "getBookmarkWithSteps", "searchBookmarks", "listChats", "searchChats"]);
   });
 
   it("does not hide another failure of a saved-items request behind the older calls", async () => {
@@ -712,19 +695,25 @@ describe("remote BuildWarden client", () => {
       const emit = (type: string, event: { data?: string } = {}) => handlers.get(type)?.forEach((handler) => handler(event));
       const client = createRemoteBuildWardenClient({ fetch: vi.fn() as unknown as typeof fetch, webSocketFactory: () => socket as unknown as WebSocket });
       client.onRunEvent(vi.fn());
-      client.onAutomationWorkflowChanged(vi.fn());
+      const changed = vi.fn();
+      client.onAutomationWorkflowChanged(changed);
       socket.readyState = 1;
       emit("open");
       const hello = (capabilities: string[]) => emit("message", { data: JSON.stringify({
         protocolVersion: REMOTE_ACCESS_PROTOCOL_VERSION, type: "hello", info: { capabilities },
       }) });
-      return { sent: () => sent.map((message) => JSON.parse(message) as { events: string[] }), hello };
+      return { sent: () => sent.map((message) => JSON.parse(message) as { events: string[] }), hello, emit, changed };
     };
 
     const current = connect();
     expect(current.sent()[0]?.events).toEqual(["run"]);
     current.hello(["rpc", "events:run", "events:automation"]);
     expect(current.sent()[1]?.events).toEqual(["run", "automation"]);
+    const payload = { projectId: "project", automationId: "schedule", workflowRunId: null };
+    current.emit("message", { data: JSON.stringify({
+      protocolVersion: REMOTE_ACCESS_PROTOCOL_VERSION, type: "event", sequence: 1, event: "automation", payload,
+    }) });
+    expect(current.changed).toHaveBeenCalledExactlyOnceWith(payload);
 
     const older = connect();
     older.hello(["rpc", "events:run"]);

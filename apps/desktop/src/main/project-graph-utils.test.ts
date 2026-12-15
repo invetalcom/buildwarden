@@ -1,10 +1,15 @@
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
-import { buildDependencyGraphSnapshotForProjectGraph, listDependencySourceFilesForProjectGraph } from "./project-graph-utils";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { execFileSync } from "node:child_process";
+import { readProjectSourceCandidates } from "@buildwarden/git-service";
+import { buildDependencyGraphSnapshotForProjectGraph, gitGraphSources, listDependencySourceFilesForProjectGraph } from "./project-graph-utils";
 
 const tempDirs: string[] = [];
+
+const git = (cwd: string, ...args: string[]) =>
+  execFileSync("git", args, { cwd, windowsHide: true, encoding: "utf8" }).trim();
 
 const makeTempDir = async () => {
   const path = await mkdtemp(join(tmpdir(), "buildwarden-project-graph-"));
@@ -13,10 +18,55 @@ const makeTempDir = async () => {
 };
 
 afterEach(async () => {
+  vi.unstubAllEnvs();
   await Promise.all(tempDirs.splice(0).map((path) => rm(path, { recursive: true, force: true })));
 });
 
+const makeGitRepo = async () => {
+  // Isolate fixture writes and the Git service's reads from the caller's checkout.
+  for (const key of Object.keys(process.env)) {
+    if (/^GIT_(DIR|COMMON_DIR|WORK_TREE|IMPLICIT_WORK_TREE|INDEX_FILE|OBJECT_DIRECTORY|ALTERNATE_OBJECT_DIRECTORIES)$/i.test(key)) {
+      vi.stubEnv(key, undefined);
+    }
+  }
+  const repo = await makeTempDir();
+  git(repo, "init", "-q");
+  return repo;
+};
+
 describe("project graph utils", () => {
+  it("honors Git exclusions while including untracked sources", async () => {
+    const repoPath = await makeGitRepo();
+    await writeFile(join(repoPath, ".gitignore"), "ignored.ts\n");
+    await writeFile(join(repoPath, "ignored.ts"), "");
+    await writeFile(join(repoPath, "source.ts"), "");
+    const sources = gitGraphSources(repoPath, await readProjectSourceCandidates(repoPath));
+    expect(sources).toEqual(["source.ts"]);
+    expect(buildDependencyGraphSnapshotForProjectGraph(repoPath, sources).modules).toHaveLength(1);
+  });
+
+  it("resolves imports into initialized submodules and skips empty checkouts", async () => {
+    const repo = await makeGitRepo();
+    const lib = join(repo, "lib");
+    await mkdir(lib);
+    git(lib, "init", "-q");
+    await writeFile(join(lib, "dep.ts"), "export const dep = 1;");
+    git(lib, "add", "dep.ts");
+    git(lib, "-c", "user.name=Test", "-c", "user.email=test@example.org", "-c", "commit.gpgsign=false", "commit", "-qm", "Add dep");
+    const hash = git(lib, "rev-parse", "HEAD");
+    for (const path of ["lib", "empty"]) git(repo, "update-index", "--add", "--cacheinfo", `160000,${hash},${path}`);
+    await mkdir(join(repo, "empty"));
+    await writeFile(join(repo, "main.ts"), 'import { dep } from "./lib/dep";');
+    await writeFile(join(lib, ".gitignore"), "ignored.ts\n");
+    await writeFile(join(lib, "ignored.ts"), "");
+    await writeFile(join(lib, "new file.ts"), "");
+
+    const sources = gitGraphSources(repo, await readProjectSourceCandidates(repo));
+    expect(sources).toEqual(["lib/dep.ts", "lib/new file.ts", "main.ts"]);
+    const { modules } = buildDependencyGraphSnapshotForProjectGraph(repo, sources);
+    expect(modules.find((module) => module.source === "main.ts")?.dependencies).toEqual([{ resolved: "lib/dep.ts" }]);
+  });
+
   it("collects Java files and resolves package imports", async () => {
     const repoPath = await makeTempDir();
     await mkdir(join(repoPath, "src", "main", "java", "com", "example", "service"), { recursive: true });

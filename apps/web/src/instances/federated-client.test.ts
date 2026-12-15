@@ -1,7 +1,7 @@
 /** @vitest-environment happy-dom */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { APP_SETTING_KEYS, extractStoredAttachmentsFromMetadata, isAttachmentBlobId, type AppSnapshot } from "@buildwarden/shared";
-import type { BuildWardenClient } from "@buildwarden/renderer";
+import { createRemoteBuildWardenClient, type BuildWardenClient } from "@buildwarden/renderer";
 import { scopedId } from "../../../../packages/renderer/src/lib/instance-identity";
 import { runWorktreeTerminalSessionId } from "../../../../packages/renderer/src/components/app/run-worktree-terminal-session";
 import { FederatedWorkspace } from "./federated-client";
@@ -35,7 +35,6 @@ const setup = () => {
     createRun: vi.fn(async () => ({ id: "new", projectId: "project" })),
     followUpRun: vi.fn(async () => ({ id: "run" })),
     deleteRun: vi.fn(async () => undefined), setAppSetting: vi.fn(async () => undefined),
-    listChatsWithSteps: vi.fn(async () => [{ chat: { id: "chat" }, steps: [] }] ),
     listChats: vi.fn(async () => [{ id: "chat" }]),
     searchChats: vi.fn(async () => ["chat"]),
     listBookmarkEntries: vi.fn(async () => [{ id: "saved", originalRunId: "run", bookmarkedAt: "2026-10-28T10:00:00Z" }]),
@@ -204,12 +203,53 @@ describe("integrated multi-instance workspace", () => {
     await expect(client.deleteRun(scopedId("b", "run"))).rejects.toThrow("not connected");
     expect(a.deleteRun).not.toHaveBeenCalled(); expect(b.deleteRun).not.toHaveBeenCalled();
   });
-  it("combines search and chat history and preserves cached history during an outage", async () => {
-    const { client, b } = setup();
+  it("combines search and chat lists and preserves cached lists during an outage", async () => {
+    const { client, b, workspace } = setup();
     expect(await client.searchRunUserInput("hello")).toEqual([scopedId("a", "run"), scopedId("b", "run")]);
-    expect((await client.listChatsWithSteps()).map((item) => item.chat.id)).toEqual([scopedId("a", "chat"), scopedId("b", "chat")]);
-    b.listChatsWithSteps.mockRejectedValueOnce(new Error("offline"));
-    expect(await client.listChatsWithSteps()).toHaveLength(2);
+    expect((await client.listChats()).map((item) => item.id)).toEqual([scopedId("a", "chat"), scopedId("b", "chat")]);
+    b.listChats.mockRejectedValueOnce(new Error("offline"));
+    expect(await client.listChats()).toHaveLength(2);
+    expect(workspace.historyWarning).toBe("");
+  });
+  it("warns per outdated host without losing other hosts' history or fetching transcripts", async () => {
+    const { client, entries, workspace } = setup();
+    const calls: string[] = [];
+    const unsupported = new Set(["listChats", "listBookmarkEntries"]);
+    entries[1].client = createRemoteBuildWardenClient({
+      scopes: ["state:read"],
+      fetch: async (_url, init) => {
+        const { method } = JSON.parse(String(init?.body)) as { method: string };
+        calls.push(method);
+        return Response.json(unsupported.has(method)
+          ? { ok: false, error: { code: "method-not-found", message: "Unavailable" } }
+          : { ok: true, result: [] });
+      },
+    });
+    const changed = vi.fn();
+    workspace.subscribe(changed);
+    expect((await client.listChats()).map((chat) => chat.id)).toEqual([scopedId("a", "chat")]);
+    expect(changed).toHaveBeenCalledOnce();
+    expect(workspace.historyWarning).toContain("Same name (1.example)");
+    expect(workspace.historyWarning).not.toContain("0.example");
+    expect(workspace.historyWarning).toContain("Update the BuildWarden host");
+    expect(await client.listBookmarkEntries()).toHaveLength(1);
+    expect(calls).toEqual(["listChats", "listBookmarkEntries"]);
+    expect(workspace.historyWarning.split("\n")).toHaveLength(1);
+
+    unsupported.delete("listChats");
+    await client.listChats();
+    expect(workspace.historyWarning).toContain("1.example");
+    workspace.dismissHistoryWarning();
+    await client.listBookmarkEntries();
+    expect(workspace.historyWarning).toBe("");
+    unsupported.delete("listBookmarkEntries");
+    await client.listBookmarkEntries();
+    unsupported.add("listBookmarkEntries");
+    await client.listBookmarkEntries();
+    expect(workspace.historyWarning).toContain("1.example");
+    unsupported.clear();
+    await client.listBookmarkEntries();
+    expect(workspace.historyWarning).toBe("");
   });
   it("lists and searches saved items and chats on every host and opens one on its own host", async () => {
     const { client, a, b } = setup();

@@ -1,11 +1,11 @@
 import { APP_SETTING_KEYS, type AppSnapshot, type DesktopApi, type RunOrganizationSnapshot, type TokenUsageTotals } from "@buildwarden/shared";
-import { IncompleteHostSearchError, mapEntityIds, parseScopedId, scopedId, isRemoteBrowserSetting, readRemoteUiSettings, type BuildWardenClient } from "@buildwarden/renderer";
+import { IncompleteHostSearchError, RemoteHistoryUpdateRequiredError, mapEntityIds, parseScopedId, scopedId, isRemoteBrowserSetting, readRemoteUiSettings, type BuildWardenClient } from "@buildwarden/renderer";
 import { EMPTY_SNAPSHOT } from "@buildwarden/renderer/logic";
 import type { InstanceManager, ConnectedInstance } from "./instance-manager";
 
 type Method = keyof DesktopApi;
 type Callable = (...args: unknown[]) => unknown;
-const AGGREGATE_READS = new Set<Method>(["getAttentionInbox", "getBookmarksWithSteps", "getChatBookmarksWithSteps", "listBookmarkEntries", "listChats", "listChatsWithSteps", "searchBookmarks", "searchChats", "searchRunUserInput"]);
+const AGGREGATE_READS = new Set<Method>(["getAttentionInbox", "listBookmarkEntries", "listChats", "searchBookmarks", "searchChats", "searchRunUserInput"]);
 // These return bare ids, which carry no field name to recognize them by.
 const ID_LIST_READS = new Set<Method>(["searchBookmarks", "searchChats", "searchRunUserInput"]);
 // Each of these searches the unloaded steps of one list. A host that cannot answer leaves the search incomplete.
@@ -104,6 +104,7 @@ export class FederatedWorkspace {
   private lastRefresh = 0;
   private encodedSnapshots = new WeakMap<AppSnapshot, Map<string, AppSnapshot>>();
   private cache = new Map<string, unknown[]>();
+  private historyWarnings = new WeakMap<BuildWardenClient, Map<Method, string>>();
   private clients = new Map<string | null, BuildWardenClient>();
   private sharedEvents = new WeakMap<BuildWardenClient, Map<string, SharedEventSubscription>>();
   constructor(readonly manager: Pick<InstanceManager, "getSnapshot" | "subscribe" | "refresh">) {
@@ -178,6 +179,23 @@ export class FederatedWorkspace {
   private organization(snapshots: Array<RunOrganizationSnapshot | undefined>): RunOrganizationSnapshot {
     return { sections: snapshots.flatMap((snapshot) => snapshot?.sections ?? []), runs: snapshots.flatMap((snapshot) => snapshot?.runs ?? []) };
   }
+  get historyWarning(): string {
+    return this.manager.getSnapshot().instances.flatMap(({ client, status, connection }) => {
+      if (!client || status !== "online") return [];
+      const messages = this.historyWarnings.get(client);
+      const message = messages && [...messages.values()].find(Boolean);
+      return message ? [`${connection.name} (${new URL(connection.hostOrigin).host}) — ${message}`] : [];
+    }).join("\n");
+  }
+  dismissHistoryWarning = () => {
+    for (const { client, status } of this.manager.getSnapshot().instances) {
+      if (!client || status !== "online") continue;
+      // Keep a dismissed entry until this list succeeds so retries stay quiet.
+      const messages = this.historyWarnings.get(client);
+      messages?.forEach((_, method) => messages.set(method, ""));
+    }
+    this.notify();
+  };
   private async aggregate(method: Method, args: unknown[]): Promise<unknown[]> {
     const entries = this.manager.getSnapshot().instances;
     const searchedList = SEARCHED_LISTS.get(method);
@@ -192,8 +210,18 @@ export class FederatedWorkspace {
       try {
         const result = await rawClientCall(entry.client, method, args) as unknown[];
         const mapped = ID_LIST_READS.has(method) ? result.map((id) => scopedId(entry.connection.id, String(id))) : encode(entry.connection.id, result);
-        this.cache.set(key, mapped); return mapped;
-      } catch {
+        this.cache.set(key, mapped);
+        if (this.historyWarnings.get(entry.client)?.delete(method)) this.notify();
+        return mapped;
+      } catch (error) {
+        if ((method === "listBookmarkEntries" || method === "listChats") && error instanceof RemoteHistoryUpdateRequiredError) {
+          const messages = this.historyWarnings.get(entry.client) ?? new Map<Method, string>();
+          if (!messages.has(method)) {
+            messages.set(method, error.message);
+            this.historyWarnings.set(entry.client, messages);
+            this.notify();
+          }
+        }
         if (searchedList) incomplete = true;
         return this.cache.get(key) ?? [];
       }

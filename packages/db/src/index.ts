@@ -252,21 +252,21 @@ export { getAttachmentBlobDirectory, INLINE_ATTACHMENT_MAX_BASE64_CHARS, syncDir
 /** Step tables whose metadata may carry attachments. */
 export const ATTACHMENT_STEP_TABLES = ["run_steps", "chat_steps", "bookmark_steps", "chat_bookmark_steps"] as const;
 export type AttachmentStepTable = (typeof ATTACHMENT_STEP_TABLES)[number];
-export const INLINE_ATTACHMENT_MIGRATION = "attachment-blobs-v1";
+export const INLINE_ATTACHMENT_MIGRATION = "attachment-blobs-v2";
 /** Tables outside the history whose rows carry files, in attachments_json. */
 export const ATTACHMENT_OWNER_TABLES = ["project_tasks", "project_automations"] as const;
 export type AttachmentOwnerTable = (typeof ATTACHMENT_OWNER_TABLES)[number];
 export const OWNER_ATTACHMENT_MIGRATION = "owner-attachment-blobs-v1";
 export const RESPONSE_IMAGE_MIGRATION = "response-image-blobs-v1";
 /** Marks that every step written before the reference triggers existed has its rows in attachment_blob_refs. */
-export const ATTACHMENT_BLOB_REFS_MIGRATION = "attachment-blob-refs-v2";
+export const ATTACHMENT_BLOB_REFS_MIGRATION = "attachment-blob-refs-v3";
 
 /**
- * Rows of attachment_blob_refs for steps: one per entry of `attachments` and `responseImages` with a text
+ * Rows of attachment_blob_refs for steps: one per entry of `attachments`, `toolResultImages` and `responseImages` with a text
  * `blobId`, and one for `visualReply.blobId`. Matches collectAttachmentBlobIds. Invalid JSON yields no rows instead of
  * failing the write. `step` is either a table read as alias `s`, or `new` inside a trigger.
  */
-const ATTACHMENT_BLOB_REF_LISTS = ["attachments", "responseImages"] as const;
+const ATTACHMENT_BLOB_REF_LISTS = ["attachments", "responseImages", "toolResultImages"] as const;
 /** How often `where` appears in attachmentBlobRefRowsSql, so a caller binds its parameters that many times. */
 const ATTACHMENT_BLOB_REF_QUERIES = ATTACHMENT_BLOB_REF_LISTS.length + 1;
 const attachmentBlobRefRowsSql = (table: AttachmentStepTable, step: "new" | "table", where: string): string => {
@@ -680,7 +680,7 @@ export class BuildWardenDatabase {
     if (!ATTACHMENT_STEP_TABLES.includes(table)) throw new Error(`Unsupported attachment table: ${table}`);
     const rows = this.all<{ rowId: number; metadataJson: string }>(
       `select rowid as rowId, metadata_json as metadataJson from ${table}
-       where rowid > ? and metadata_json like '%"dataBase64"%'
+       where rowid > ? and (metadata_json like '%"dataBase64"%' or metadata_json like '%"toolResultImages"%')
        order by rowid limit ?`,
       [afterRowId, limit],
     );
@@ -863,6 +863,8 @@ export class BuildWardenDatabase {
       this.db.function("history_contains", { deterministic: true }, (text, query) =>
         String(text ?? "").toLowerCase().includes(String(query ?? "")) ? 1 : 0);
       // The same for a step's response text, which leaves out display-only image bytes.
+      this.db.function("history_source", { deterministic: true }, (content, metadataJson) =>
+        getResponseSourceText({ content: String(content ?? ""), metadataJson: String(metadataJson ?? "") }));
       this.db.function("history_source_contains", { deterministic: true }, (content, metadataJson, query) =>
         getResponseSourceText({ content: String(content ?? ""), metadataJson: String(metadataJson ?? "") })
           .toLowerCase().includes(String(query ?? "")) ? 1 : 0);
@@ -1489,7 +1491,8 @@ export class BuildWardenDatabase {
   searchProjectHistory(projectId: string, query: string, offset: number) {
     const useIndex = this.historySearchIndex === "fts" && Array.from(query).length >= 3;
     // Steps written since the last indexing pass become searchable before this query runs.
-    if (useIndex) this.drainHistorySearchQueue(5_000);
+    const queued = useIndex ? this.drainHistorySearchQueue(5_000)
+      : this.historySearchIndex === "fts" && Boolean(this.first("select 1 from history_index_queue limit 1"));
     const match = `"${query.replaceAll('"', '""')}"`;
     const rows = this.all<{ kind: "run" | "chat"; id: string; prompt: string; summary: string; status: string; snippet: string | null }>(
       `with entries as (
@@ -1519,7 +1522,7 @@ export class BuildWardenDatabase {
       items,
       nextOffset: rows.length > 20 ? offset + 20 : null,
       searchedTranscripts: useIndex,
-      ...(this.historySearchIndex === "fts" && !this.historySearchBackfillComplete() ? { indexIncomplete: true } : {}),
+      ...(this.historySearchIndex === "fts" && (queued || !this.historySearchBackfillComplete()) ? { indexIncomplete: true } : {}),
     };
   }
 
@@ -1542,12 +1545,17 @@ export class BuildWardenDatabase {
       return;
     }
     this.historySearchIndex = "fts";
+    // Rebuild old raw-text entries in bounded background batches.
     this.exec(`
       create table if not exists history_index_map (step_key text primary key, fts_rowid integer not null);
       create table if not exists history_index_queue (step_key text primary key);
       create table if not exists history_index_backfill (source text primary key, cursor text not null default '', done integer not null default 0);
       insert or ignore into history_index_backfill (source) values ('run_steps'), ('chat_steps');
     `);
+    if (!this.isDataMigrationComplete("history-source-v1")) {
+      this.exec("delete from history_fts; delete from history_index_map; update history_index_backfill set cursor = '', done = 0");
+      this.markDataMigrationComplete("history-source-v1");
+    }
     for (const [table, prefix] of [["run_steps", "r"], ["chat_steps", "c"]] as const) {
       const trigger = `bw_history_queue_${table}`;
       this.exec(`
@@ -1556,7 +1564,7 @@ export class BuildWardenDatabase {
           insert or ignore into history_index_queue (step_key) values ('${prefix}:' || new.id);
         end;
         drop trigger if exists ${trigger}_update;
-        create trigger ${trigger}_update after update of content, title, event_type on ${table}
+        create trigger ${trigger}_update after update of content, metadata_json, title, event_type on ${table}
         when new.event_type in ${HISTORY_SEARCH_EVENT_TYPES} or old.event_type in ${HISTORY_SEARCH_EVENT_TYPES} begin
           insert or ignore into history_index_queue (step_key) values ('${prefix}:' || new.id);
         end;
@@ -1581,9 +1589,9 @@ export class BuildWardenDatabase {
     const id = stepKey.slice(separator + 1);
     const row = this.first<{ ownerId: string; text: string }>(
       kind === "r"
-        ? `select run_id as ownerId, substr(title || char(10) || content, 1, ${String(HISTORY_SEARCH_MAX_STEP_CHARS)}) as text
+        ? `select run_id as ownerId, substr(title || char(10) || history_source(content, metadata_json), 1, ${String(HISTORY_SEARCH_MAX_STEP_CHARS)}) as text
            from run_steps where id = ? and event_type in ${HISTORY_SEARCH_EVENT_TYPES}`
-        : `select chat_id as ownerId, substr(title || char(10) || content, 1, ${String(HISTORY_SEARCH_MAX_STEP_CHARS)}) as text
+        : `select chat_id as ownerId, substr(title || char(10) || history_source(content, metadata_json), 1, ${String(HISTORY_SEARCH_MAX_STEP_CHARS)}) as text
            from chat_steps where id = ? and event_type in ${HISTORY_SEARCH_EVENT_TYPES}`,
       [id],
     );
@@ -1655,7 +1663,7 @@ export class BuildWardenDatabase {
         select 0 as ordinal, null as stepRowId, length(prompt) as size from target
         union all
         select row_number() over (order by created_at, rowid), rowid,
-          2 + length(created_at) + 1 + length(event_type) + 2 + length(title) + 1 + length(content)
+          2 + length(created_at) + 1 + length(event_type) + 2 + length(title) + 1 + length(history_source(content, metadata_json))
         from ${table} where ${owner} = ? and exists (select 1 from target)
       ),
       spans as (
@@ -1666,7 +1674,7 @@ export class BuildWardenDatabase {
       select (select coalesce(sum(size), 0) from sizes) as totalChars,
         coalesce((select group_concat(piece, '') from (
           select substr(case when ordinal = 0 then (select prompt from target) else
-            char(10) || char(10) || s.created_at || ' ' || s.event_type || ': ' || s.title || char(10) || s.content end,
+            char(10) || char(10) || s.created_at || ' ' || s.event_type || ': ' || s.title || char(10) || history_source(s.content, s.metadata_json) end,
             max(pageStart - startAt, 0) + 1,
             min(startAt + size, pageEnd) - max(startAt, pageStart)) as piece
           from spans cross join bounds left join ${table} s on s.rowid = spans.stepRowId
@@ -1679,7 +1687,22 @@ export class BuildWardenDatabase {
     return { ...page, nextOffset: offset + 12_000 < page.totalChars ? offset + 12_000 : null };
   }
 
-  listAllChats(): ChatRecord[] {
+  /** Retention planning needs dates and ownership, never prompts, transcripts or derived summaries. */
+  listRetentionInputs() {
+    const runs = this.all<Pick<RunRecord, "id" | "kind" | "parentRunId" | "listVisibility" | "updatedAt">>(
+      "select id, run_kind as kind, parent_run_id as parentRunId, list_visibility as listVisibility, updated_at as updatedAt from runs",
+    );
+    const chats = this.all<Pick<ChatRecord, "id" | "runId" | "updatedAt">>(
+      "select id, run_id as runId, updated_at as updatedAt from chats",
+    );
+    const parents = this.all<{ child: string; coordinator: string }>(
+      `select t.child_run_id as child, o.coordinator_run_id as coordinator
+       from orchestration_tasks t join orchestrations o on o.id = t.orchestration_id where t.child_run_id is not null`,
+    );
+    return { runs, chats, coordinators: new Map(parents.map(({ child, coordinator }) => [child, coordinator])) };
+  }
+
+  listAllChats(scope: "all" | "standalone" = "all"): ChatRecord[] {
     return this.all<ChatRecord>(
       `
       select
@@ -1698,6 +1721,7 @@ export class BuildWardenDatabase {
         started_at as startedAt,
         finished_at as finishedAt
       from chats
+      ${scope === "standalone" ? "where run_id is null" : ""}
       order by updated_at desc
       `,
     );
@@ -3711,6 +3735,7 @@ export class BuildWardenDatabase {
     const runIds = this.all<{ id: string }>("select id from runs where project_id = ?", [projectId]).map(({ id }) => id);
     for (const runId of runIds) {
       this.derivedRunStateCache.delete(runId);
+      this.deleteProviderSessionRuntime(runId, "run");
     }
 
     this.deleteOrchestrationRowsForProject(projectId);
@@ -5184,7 +5209,7 @@ export class BuildWardenDatabase {
     // A run stopped while it asked something would read as waiting for input again once it is live.
     if (LIVE_RUN_STATUSES.has(status) && !LIVE_RUN_STATUSES.has(existing.status)) this.closeRunUserInputRequests(runId);
 
-    this.run(
+    const update = () => this.run(
       `
       update runs
       set status = ?, summary = ?, error_message = ?, last_provider_response_id = ?, input_tokens = ?, output_tokens = ?, updated_at = ?, started_at = ?, finished_at = ?
@@ -5205,6 +5230,16 @@ export class BuildWardenDatabase {
         runId,
       ],
     );
+    // A normal follow-up can resume an interrupted session. Record it only when
+    // its worker starts, in the same transaction as the status transition.
+    if (status === "running" && existing.status !== "running" && this.isRunSessionInterrupted(runId)) {
+      this.transaction(() => {
+        update();
+        this.appendRunStep(runId, "status", "Session continued", "A new turn started.", JSON.stringify({ recoveredInterruptedSession: true }));
+      });
+    } else {
+      update();
+    }
     return this.getRun(runId);
   }
 
@@ -5629,12 +5664,13 @@ export class BuildWardenDatabase {
       `select (coalesce(json_extract(metadata_json, '$.recoveredInterruptedSession'), 0) = 1
            or coalesce(json_extract(metadata_json, '$.resumedFromCheckpoint'), 0) = 1) as recovered
        from run_steps
-       where run_id = ? and json_valid(metadata_json)
+       where run_id = ? and event_type = 'status' and json_valid(metadata_json)
+         and (select status from runs where id = ?) not in ('running', 'completed')
          and (json_extract(metadata_json, '$.sessionInterrupted') = 1
            or json_extract(metadata_json, '$.recoveredInterruptedSession') = 1
            or json_extract(metadata_json, '$.resumedFromCheckpoint') = 1)
        order by rowid desc limit 1`,
-      [runId],
+      [runId, runId],
     );
     return latest?.recovered === 0;
   }
@@ -6115,7 +6151,7 @@ export class BuildWardenDatabase {
     this.run(
       `update remote_command_idempotency
        set response_json = ?, completed_at = ?
-       where session_id = ? and idempotency_key = ? and response_json is null`,
+       where session_id = ? and idempotency_key = ? and completed_at is null and response_json is null`,
       [responseJson, completedAt, sessionId, idempotencyKey],
     );
     const completed = (this.first<{ count: number }>("select changes() as count")?.count ?? 0) > 0;
@@ -6125,7 +6161,8 @@ export class BuildWardenDatabase {
   pruneRemoteAccessRecords(cutoffs: {
     expiredPairingGrantBefore: string;
     securityAuditBefore: string;
-    completedCommandBefore: string;
+    commandReplayBefore: string;
+    sessionExpiredAt: string;
   }): number {
     let removed = 0;
     this.run(
@@ -6135,10 +6172,20 @@ export class BuildWardenDatabase {
     removed += this.first<{ count: number }>("select changes() as count")?.count ?? 0;
     this.run("delete from remote_security_audit where created_at < ?", [cutoffs.securityAuditBefore]);
     removed += this.first<{ count: number }>("select changes() as count")?.count ?? 0;
+    // Keep the key for as long as the session can retry. An interrupted command may
+    // already have taken effect, so age alone must never make its key reusable.
     this.run(
       `delete from remote_command_idempotency
-       where completed_at is not null and completed_at < ?`,
-      [cutoffs.completedCommandBefore],
+       where created_at < ? and not exists (
+         select 1 from remote_access_sessions s where s.id = session_id
+           and s.revoked_at is null and s.expires_at > ?
+       )`,
+      [cutoffs.commandReplayBefore, cutoffs.sessionExpiredAt],
+    );
+    removed += this.first<{ count: number }>("select changes() as count")?.count ?? 0;
+    this.run(
+      "update remote_command_idempotency set response_json = null where completed_at < ? and response_json is not null",
+      [cutoffs.commandReplayBefore],
     );
     removed += this.first<{ count: number }>("select changes() as count")?.count ?? 0;
     return removed;
@@ -7357,6 +7404,10 @@ export class BuildWardenDatabase {
     this.ensureColumn("chats", "run_id", "text");
     // Only after run_id exists: chats tables from before run-scoped chats lack it.
     this.exec("create index if not exists idx_chats_run_created_at on chats(run_id, created_at)");
+    // Older databases added run_id without a foreign key. Enforce ownership on insert there too.
+    this.exec(`create trigger if not exists require_chat_run before insert on chats
+      when new.run_id is not null and not exists (select 1 from runs where id = new.run_id)
+      begin select raise(abort, 'Run no longer exists.'); end`);
     for (const table of ["runs", "chats", "bookmarks", "chat_bookmarks"]) this.ensureColumn(table, "title", "text");
     for (const table of ["runs", "chats"]) this.ensureColumn(table, "title_request_id", "text");
     this.ensureColumn("run_restore_points", "head_sha", "text");
@@ -7884,6 +7935,7 @@ export const databaseSchemaSignature = (): string => {
     .update(JSON.stringify({
       ATTACHMENT_STEP_TABLES,
       ATTACHMENT_OWNER_TABLES,
+      ATTACHMENT_BLOB_REF_LISTS,
       ATTACHMENT_BLOB_REF_MARKER_SQL,
       HISTORY_SEARCH_EVENT_TYPES,
       DEFAULT_RUN_SECTION_COLOR,

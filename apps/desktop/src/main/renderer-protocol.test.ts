@@ -71,6 +71,13 @@ const importScripts = (window: ReturnType<typeof fakeWindow>) =>
   window.webContents.executeJavaScript.mock.calls.map(([code]) => code).filter((code) => !code.includes("localStorage.key("));
 
 describe("renderer storage migration", () => {
+  it("continues when a fresh profile cannot write its marker", async () => {
+    const userDataPath = join(await tempDir("bw-userdata-"), "missing");
+    const warn = vi.fn();
+    await migrateFileOriginRendererStorage({ userDataPath, createWindow: vi.fn(), log: vi.fn(), warn });
+    expect(warn).toHaveBeenCalledOnce();
+  });
+
   it("copies file:// storage to the renderer origin once", async () => {
     const userDataPath = await tempDir("bw-userdata-");
     mkdirSync(join(userDataPath, "Local Storage"));

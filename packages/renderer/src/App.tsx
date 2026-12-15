@@ -226,7 +226,9 @@ import { useWelcomeFlow } from "./components/app/use-welcome-flow";
 import { buildProviderAccountConfig } from "./lib/provider-account-config";
 // Dialogs that are closed at launch load with their first use, outside the startup bundle.
 const RunActionDialogs = lazy(() => import("./components/app/RunActionDialogs").then((m) => ({ default: m.RunActionDialogs })));
-import { RunDetailHeader, RunPaneDropPreviewOverlay, type RunPanelToggleItem } from "./components/app/RunDetailHeader";
+import type { RunPanelToggleItem } from "./components/app/RunDetailHeader";
+const RunDetailHeader = lazy(() => import("./components/app/RunDetailHeader").then((m) => ({ default: m.RunDetailHeader })));
+const RunPaneDropPreviewOverlay = lazy(() => import("./components/app/RunDetailHeader").then((m) => ({ default: m.RunPaneDropPreviewOverlay })));
 const RunDetailPage = lazy(() => import("./components/app/RunDetailPage").then((m) => ({ default: m.RunDetailPage })));
 const SettingsPage = lazy(() => import("./components/app/SettingsPage").then((m) => ({ default: m.SettingsPage })));
 import { Sidebar } from "./components/app/Sidebar";
@@ -646,7 +648,7 @@ export const App = () => {
         setStartupAutomationState({ status: "ready" });
         // Release the automation scheduler in the background without holding up the UI.
         void buildwarden.resolveStartupAutomationCatchUp([]).catch((caught) => {
-          console.warn("Could not release startup automation scheduler.", caught);
+          setStartupAutomationState({ status: "error", message: caught instanceof Error ? caught.message : "Could not release startup automation scheduler." });
         });
       } else {
         setStartupAutomationState({ status: "review", items });
@@ -1407,19 +1409,23 @@ export const App = () => {
   }, [buildwarden, loadSnapshot, purgeDeletedRunState, startupDataRetentionState]);
 
   const resolveStartupAutomations = useCallback(async (start: boolean) => {
-    if (startupAutomationState.status === "error") {
-      setStartupAutomationState({ status: "ready" });
-      return;
-    }
-    if (startupAutomationState.status !== "review") return;
-    const items = startupAutomationState.items;
-    if (items.length > 0) setStartupAutomationState({ status: "starting", items });
+    if (startupAutomationState.status !== "review" && startupAutomationState.status !== "error") return;
+    const items = startupAutomationState.status === "review" ? startupAutomationState.items : [];
+    setStartupAutomationState({ status: "starting", items });
     try {
       await buildwarden.resolveStartupAutomationCatchUp(start ? items.map((item) => item.automationId) : []);
+      // A retry can consume due occurrences even when the first check returned no list.
       await loadSnapshot();
       setStartupAutomationState({ status: "ready" });
     } catch (caught) {
-      setStartupAutomationState({ status: "error", message: caught instanceof Error ? caught.message : "Could not resolve missed automations." });
+      const message = caught instanceof Error ? caught.message : "Could not resolve missed automations.";
+      // The scheduler releases its startup gate even when rereading missed work fails.
+      if (startupAutomationState.status === "error" && !start) {
+        setStartupAutomationState({ status: "ready" });
+        setError(message);
+      } else {
+        setStartupAutomationState({ status: "error", message });
+      }
     }
   }, [buildwarden, loadSnapshot, startupAutomationState]);
 
@@ -5630,6 +5636,8 @@ export const App = () => {
             <PastedTextAttachmentThresholdProvider threshold={pastedTextAttachmentThreshold}>
               <FollowUpDeliveryProvider delivery={followUpDelivery}>
                 {renderMainContent()}
+                {snapshotLoadedSuccessfully && (!isAgentRunDetailView || runDetail?.run.id === selectedRunId)
+                  && (!isChatDetailView || chatDetail?.chat.id === selectedChat?.id) ? <span hidden data-startup-ready="" /> : null}
               </FollowUpDeliveryProvider>
             </PastedTextAttachmentThresholdProvider>
           </RunToolCallCollapseThresholdProvider>

@@ -163,6 +163,7 @@ const ToolBatchBody = ({
   density,
   onOpenWorkspaceFile,
 }: Pick<ActivityToolBatchRowProps, "item" | "density" | "onOpenWorkspaceFile">) => {
+  const [expanded, setExpanded] = useState(false);
   const hasExpandableContent = Boolean(item.preview) || Boolean(item.paths?.length) ||
     (Array.isArray(item.images) && item.images.length > 0);
   let fallback = item.detail ?? "";
@@ -180,12 +181,12 @@ const ToolBatchBody = ({
   }
 
   return (
-    <details className="agent-tool-details group w-full max-w-full">
+    <details className="agent-tool-details group w-full max-w-full" onToggle={(event) => setExpanded(event.currentTarget.open)}>
       <summary data-ui={item.shellStreaming ? "tool-live" : undefined} className={cn("agent-tool-trigger", item.shellStreaming && "agent-tool-trigger--live")}>
         <ToolBatchTriggerContent item={item} density={density} fallback={fallback} showChevron onOpenWorkspaceFile={onOpenWorkspaceFile} />
       </summary>
       <ToolBatchPaths paths={item.paths} onOpenWorkspaceFile={onOpenWorkspaceFile} />
-      <ToolResultImages images={item.images} />
+      <ToolResultImages images={item.images} expanded={expanded} />
       {item.preview ? <ToolBatchOutput item={item} preview={item.preview} /> : null}
       {density === "detailed" ? <ToolBatchMeta item={item} /> : null}
     </details>

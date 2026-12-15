@@ -512,6 +512,8 @@ describe("run-scoped chats", () => {
     const standalone = db.createChat(provider.id, model.id, "Standalone question");
     const runChat = db.createChat(provider.id, model.id, "Question about the run", run.id);
 
+    expect(db.listAllChats("standalone")).toEqual([standalone]);
+    expect(db.listAllChats()).toHaveLength(2);
     const listed = db.listChats();
     expect(listed.map((chat) => chat.id)).toEqual([standalone.id]);
     expect(db.getChat(runChat.id).runId).toBe(run.id);

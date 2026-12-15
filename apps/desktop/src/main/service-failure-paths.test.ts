@@ -424,6 +424,11 @@ describe("run turns", () => {
     if (kind === "checkpoint") {
       vi.spyOn(serviceOf(controller, "turnState"), "getRunCheckpoint").mockReturnValue({ round: 2, memo: "Saved round" } as never);
     }
+    vi.spyOn(db, "appendRunStep").mockImplementationOnce(() => { throw new Error("event write failed"); });
+    await expect(controller.recoverInterruptedRun(run.id)).rejects.toThrow("event write failed");
+    expect(db.getRun(run.id).status).toBe("cancelled");
+    expect(db.isRunSessionInterrupted(run.id)).toBe(true);
+
     vi.spyOn(serviceOf(controller, "skills"), "prepareSessionSkills").mockRejectedValueOnce(new Error("skills unavailable"));
 
     await expect(controller.recoverInterruptedRun(run.id)).rejects.toThrow("skills unavailable");
@@ -639,6 +644,18 @@ describe("chats", () => {
     expect(db.getSettings()[SELECTED_CHAT_KEY]).toBeUndefined();
   });
 
+  it("rejects creating a run chat when deletion finishes during the diff read", async () => {
+    const { db, controller, runInput, model } = await setup();
+    const run = db.createRun(runInput);
+    vi.spyOn(serviceOf(controller, "runDetails"), "getRunWorktreeDiff").mockImplementation(async () => {
+      await controller.deleteRun(run.id);
+      return { diff: "" } as never;
+    });
+    await expect(controller.createRunChat(run.id, { modelId: model.id, prompt: "Question" })).rejects.toThrow("Run no longer exists");
+    expect(db.getChatsForRun(run.id)).toHaveLength(0);
+    expect(workers.instances).toHaveLength(0);
+  });
+
   it("sends changed run context again until a turn has delivered it", async () => {
     const { db, controller, model, runInput } = await setup();
     const run = db.createRun(runInput);
@@ -660,6 +677,37 @@ describe("chats", () => {
     await controller.followUpChat(chat.id, "With the context");
     await endTurn(doneMessage("Answer"));
     expect(await chats.refreshRunChatContext(chat)).toMatchObject({ undelivered: false });
+  });
+});
+
+describe("run deletion", () => {
+  it("preserves another run's selection", async () => {
+    const { controller, db, runInput } = await setup();
+    const selected = db.createRun(runInput);
+    db.setSetting("selectedRunId", selected.id);
+    await controller.deleteRun(db.createRun(runInput).id);
+    expect(db.getSettings().selectedRunId).toBe(selected.id);
+  });
+
+  it("keeps recovery state if deleting the run rolls back", async () => {
+    const { controller, db, runInput, provider } = await setup();
+    const run = db.createRun(runInput);
+    db.setRunCheckpointJson(run.id, '{"round":2}');
+    db.setRunPromptRestorePoint(run.id, { createdAt: run.createdAt, commandType: "initial", patch: "saved" });
+    db.upsertProviderSessionRuntime({
+      ownerId: run.id, ownerKind: "run", providerAccountId: provider.id, providerType: "codex-cli", harnessType: "codex-app-server",
+      status: "ready", cwd: run.worktreePath, modelId: "default", runtimeMode: "ask", resumeCursor: { threadId: "thread-1" },
+    });
+    const raw = new DatabaseSync(db.getFilePath());
+    try {
+      raw.exec("create trigger fail_delete before delete on runs begin select raise(abort, 'forced rollback'); end");
+    } finally {
+      raw.close();
+    }
+    await expect(controller.deleteRun(run.id)).rejects.toThrow("forced rollback");
+    expect(db.getRunCheckpointJson(run.id)).toBe('{"round":2}');
+    expect(db.getRunPromptRestorePoint(run.id)?.patch).toBe("saved");
+    expect(db.getProviderSessionRuntime(run.id, "run")?.resumeCursor).toEqual({ threadId: "thread-1" });
   });
 });
 
@@ -793,7 +841,9 @@ describe("data retention", () => {
     db.createRun({ ...runInput, kind: "council-review", parentRunId: child.id, rootRunId: coordinator.id });
     vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 100 * 24 * 60 * 60 * 1_000 });
     try {
+      const perRun = vi.spyOn(db, "getOrchestrationTaskByChildRunId");
       const plan = (serviceOf(controller, "runDeletion") as unknown as { createDataRetentionCleanupPlan(days: number): { deletionRootRunIds: string[]; runIds: string[] } }).createDataRetentionCleanupPlan(30);
+      expect(perRun).not.toHaveBeenCalled();
       expect(plan.deletionRootRunIds).toEqual([coordinator.id]);
       expect(plan.runIds).toHaveLength(3);
     } finally {
@@ -1304,6 +1354,27 @@ describe("tasks and automations", () => {
     expect(createRun.mock.calls.map(([input]) => input.automationId)).toEqual([selected.id]);
     expect(db.getProjectAutomation(skipped.id)).toMatchObject({ lastScheduledAt: skipped.nextRunAt });
     expect(Boolean(db.getProjectAutomation(skipped.id).enabled)).toBe(false);
+  });
+
+  it("notifies the renderer once a deferred startup skip is persisted without starting a run", async () => {
+    const context = await setup();
+    const { db, controller, project } = context;
+    const skipped = addDueAutomation(context, "once");
+    const changed = vi.fn(() => Boolean(db.getProjectAutomation(skipped.id).enabled));
+    const started = vi.fn();
+    controller.onAutomationWorkflowChanged(changed);
+    controller.onAutomationStarted(started);
+    const reads = vi.spyOn(db, "listProjectAutomations").mockImplementation(() => { throw new Error("database busy"); });
+    await expect(controller.getStartupAutomationCatchUp()).rejects.toThrow("database busy");
+    await expect(controller.resolveStartupAutomationCatchUp([])).rejects.toThrow("database busy");
+    expect(changed).not.toHaveBeenCalled();
+
+    reads.mockRestore();
+    await schedulerOf(context).runAutomationSchedulerTick();
+    await schedulerOf(context).runAutomationSchedulerTick();
+    expect(changed).toHaveBeenCalledExactlyOnceWith({ projectId: project.id, automationId: skipped.id, workflowRunId: null });
+    expect(changed).toHaveReturnedWith(false);
+    expect(started).not.toHaveBeenCalled();
   });
 
   it("survives scheduler ticks that cannot read the database and runs the next one", async () => {

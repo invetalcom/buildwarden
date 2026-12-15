@@ -52,7 +52,7 @@ async function mount() {
   const root = createRoot(container);
   await act(async () => root.render(<BuildWardenClientProvider client={client}><App /></BuildWardenClientProvider>));
   await act(async () => [...container.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent === "Open run")!.click());
-  expect(view.current).not.toBeNull();
+  await vi.waitFor(() => expect(view.current).not.toBeNull(), { timeout: 5_000 });
   return { container, result, detail, snapshot, refreshSnapshot, getRunDetail, getRunWorktreeDiffSummary, rewindRun,
     cleanup: async () => { await act(async () => root.unmount()); } };
 }
