@@ -243,7 +243,7 @@ export class ChatService extends AppService<
   }
 
   private findRunContextStep(chatId: string): ChatStepRecord | undefined {
-    return this.db.getChatSteps(chatId).find((step) => parseMetadataRecord(step.metadataJson).source === RUN_CHAT_CONTEXT_SOURCE);
+    return this.db.getStoredChatSteps(chatId).find((step) => parseMetadataRecord(step.metadataJson).source === RUN_CHAT_CONTEXT_SOURCE);
   }
 
   /** Called for a finished turn that carried the context, which proves that the provider session holds it. */
@@ -398,7 +398,8 @@ export class ChatService extends AppService<
 
     const logContent = userText || "(no text)";
 
-    const chatHistory = this.db.getChatSteps(chat.id);
+    // Only metadata is read here (sessions, attachments, turn settings), so response images stay unread.
+    const chatHistory = this.db.getStoredChatSteps(chat.id);
     const freshNativeSession = providerUsesNativeSession(provider.providerType) &&
       !this.services.turnState.resolveChatNativeSession(chat, provider, chatHistory).session;
     // A fresh native session gets the prior conversation in its prompt (chat worker); send the

@@ -3173,8 +3173,12 @@ export class BuildWardenDatabase {
     return this.withResponseImages(this.getStoredChatSteps(chatId));
   }
 
-  /** The steps as stored, with references in place of images. */
-  private getStoredChatSteps(chatId: string): ChatStepRecord[] {
+  /**
+   * The steps as stored, with references in place of response images. Reading the images means a
+   * file read and a base64 encoding per image, so callers that only look at metadata, or at text
+   * that never holds an image, use this instead of {@link getChatSteps}.
+   */
+  getStoredChatSteps(chatId: string): ChatStepRecord[] {
     return this.all<ChatStepRecord>(
       `
       select
@@ -3333,7 +3337,7 @@ export class BuildWardenDatabase {
   }
 
   resolveChatUserInput(chatId: string, requestId: string, answers: import("@buildwarden/shared").RunUserInputAnswers): ChatStepRecord {
-    const step = this.getChatSteps(chatId).find((candidate) => {
+    const step = this.getStoredChatSteps(chatId).find((candidate) => {
       if (candidate.eventType !== "user-input-requested") return false;
       const metadata = this.parseJsonObject(candidate.metadataJson) ?? {};
       return metadata.userInputRequestId === requestId && metadata.requestStatus === "opened";
@@ -3350,12 +3354,17 @@ export class BuildWardenDatabase {
     });
   }
 
+  /** Closes the chat's open questions; reads only those steps, not the whole history. */
   closeChatUserInputRequests(chatId: string): void {
-    for (const step of this.getChatSteps(chatId)) {
-      if (step.eventType !== "user-input-requested") continue;
-      const metadata = this.parseJsonObject(step.metadataJson);
-      if (metadata?.requestStatus === "opened") this.updateChatStep(step.id, {
-        metadataJson: JSON.stringify({ ...metadata, requestStatus: "cancelled" }),
+    const open = this.all<{ id: string; metadataJson: string }>(
+      `select id, metadata_json as metadataJson from chat_steps
+       where chat_id = ? and event_type = 'user-input-requested'
+         and json_valid(metadata_json) and json_extract(metadata_json, '$.requestStatus') = 'opened'`,
+      [chatId],
+    );
+    for (const step of open) {
+      this.updateChatStep(step.id, {
+        metadataJson: JSON.stringify({ ...this.parseJsonObject(step.metadataJson), requestStatus: "cancelled" }),
       });
     }
   }

@@ -78,6 +78,18 @@ describe("images in responses", () => {
     expect(db.getInitialChatHistory(chat.id).steps.at(-1)?.content).toBe(text);
   });
 
+  it("lets metadata readers skip loading the images of a chat", async () => {
+    const { db, chat } = await makeFixture();
+    const text = `Chart ${image(7)}`;
+    const step = db.appendChatEvent(chat.id, "output", "Reply", text, { assistantKind: "text" });
+
+    const stored = db.getStoredChatSteps(chat.id).find((entry) => entry.id === step.id);
+    expect(stored?.content).not.toContain("data:image");
+    expect(stored?.content.length).toBeLessThan(300);
+    expect(stored?.metadataJson).toBe(db.getChatSteps(chat.id).find((entry) => entry.id === step.id)?.metadataJson);
+    expect(db.getChatSteps(chat.id).find((entry) => entry.id === step.id)?.content).toBe(text);
+  });
+
   it("leaves small images, unfinished ones and text that only looks like a reference alone", async () => {
     const { db, run } = await makeFixture();
     const texts = [
