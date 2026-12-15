@@ -54,7 +54,7 @@ describe.each([
 
     const response = await loggedFetch("https://example.test/v1/chat?key=secret-key&x=1", {
       method: "POST",
-      headers: { Authorization: "Bearer sk-secret", "api-key": "azure-secret", "content-type": "application/json" },
+      headers: { Authorization: "Bearer sk-secret", "api-key": "azure-secret", "Ocp-Apim-Subscription-Key": "gateway-secret", "content-type": "application/json" },
       body: "{}",
     });
     expect(response.status).toBe(200);
@@ -65,6 +65,7 @@ describe.each([
     const text = readFileSync(join(logDirPath, file!), "utf8");
     expect(text).not.toContain("sk-secret");
     expect(text).not.toContain("azure-secret");
+    expect(text).not.toContain("gateway-secret");
     expect(text).not.toContain("secret-key");
     expect(text).not.toContain("session=abc");
     expect(text).toContain("application/json");

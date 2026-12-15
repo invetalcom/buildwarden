@@ -19,7 +19,8 @@ const SECRET_HEADER_NAMES = new Set([
   "x-api-key",
   "x-goog-api-key",
 ]);
-const SECRET_HEADER_SUFFIX = /(?:^|-)(?:api-?key|access-token|auth-token|secret|password)$/i;
+// Includes gateway keys such as Azure API Management's Ocp-Apim-Subscription-Key.
+const SECRET_HEADER_SUFFIX = /(?:^|-)(?:api-?key|subscription-?key|access-token|auth-token|secret|password)$/i;
 const SECRET_QUERY_NAMES = new Set(["key", "api-key", "api_key", "apikey", "access_token", "token", "sig"]);
 
 export const DEV_LOG_REDACTED = "[redacted]";
