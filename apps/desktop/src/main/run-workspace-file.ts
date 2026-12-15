@@ -85,6 +85,9 @@ export const readRunWorkspaceFileForPreview = async ({
     }
   }
   const content = buffer.subarray(0, bytesRead);
+  // A short read means the file shrank and all of it was read: its size is what was read.
+  const shrank = bytesRead < byteLength;
+  const sizeBytes = shrank ? bytesRead : stat.size;
 
   const sniffLength = Math.min(content.length, 8_000);
   if (content.subarray(0, sniffLength).includes(0)) {
@@ -96,8 +99,8 @@ export const readRunWorkspaceFileForPreview = async ({
     requestedPath,
     workspacePath,
     content: content.toString("utf8"),
-    sizeBytes: stat.size,
-    truncated: stat.size > byteLength,
+    sizeBytes,
+    truncated: sizeBytes > bytesRead,
     line: parsed.line,
     column: parsed.column,
   };

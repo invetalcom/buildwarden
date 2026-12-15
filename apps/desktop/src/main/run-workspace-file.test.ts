@@ -110,6 +110,8 @@ describe("run workspace file guard", () => {
 
     expect(result.unavailableReason).toBeUndefined();
     expect(result.content).toBe("short\n");
+    expect(result.sizeBytes).toBe(6);
+    expect(result.truncated).toBe(false);
   });
 
   it("returns structured unavailable reasons", async () => {
