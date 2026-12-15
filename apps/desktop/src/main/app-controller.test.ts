@@ -3606,6 +3606,41 @@ describe("AppController settings and lightweight workflows", () => {
     expect(removeWorktree).toHaveBeenLastCalledWith(project.repoPath, run.worktreePath, run.branchName, undefined);
   });
 
+  it("marks a running run stopped when its deletion cleanup fails", async () => {
+    const run = {
+      id: "run-1",
+      projectId: project.id,
+      status: "running",
+      workspaceType: "worktree",
+      workspaceVcs: "git",
+      worktreePath: join("C:", "managed", "buildwarden-run-1"),
+      branchName: "buildwarden-run-1",
+    } as RunRecord;
+    let status: RunRecord["status"] = "running";
+    const updateRunStatus = vi.fn((_runId: string, next: RunRecord["status"]) => { status = next; });
+    const harness = createHarness({ getRun: vi.fn(() => ({ ...run, status })), updateRunStatus, appendRunStep: vi.fn(() => ({ id: "step-1" })) });
+    tempDirs.push(harness.logDir);
+    const controller = internalsOf(harness.controller) as unknown as {
+      gitService: Record<string, unknown>;
+      deleteRunResources: (repoPath: string, run: RunRecord, context: "run" | "project") => Promise<void>;
+    };
+    controller.gitService.removeWorktree = vi.fn().mockRejectedValue(new Error("EPERM: operation not permitted"));
+    controller.gitService.isWorktreeRegistered = vi.fn(async () => true);
+    controller.gitService.hasWorktreeGitMetadata = vi.fn(async () => true);
+    controller.gitService.hasLocalBranch = vi.fn(async () => true);
+    vi.useFakeTimers();
+    try {
+      const deletion = expect(controller.deleteRunResources(project.repoPath, run, "run")).rejects.toThrow("EPERM");
+      await vi.runAllTimersAsync();
+      await deletion;
+    } finally {
+      vi.useRealTimers();
+    }
+
+    expect(updateRunStatus).toHaveBeenCalledWith("run-1", "cancelled", expect.objectContaining({ errorMessage: expect.any(String) }));
+    expect(status).toBe("cancelled");
+  });
+
   it("keeps a user-named run branch and honors preserveBranch during run deletion", async () => {
     const run = {
       id: "run-1",

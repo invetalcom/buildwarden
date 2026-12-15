@@ -17,7 +17,7 @@ import { removeFolderWorkspaceCopy } from "../folder-workspace";
 import { logWarn } from "../logger";
 import { stopWorkerAfterCleanup } from "../worker-shutdown";
 import { AppService } from "./app-service";
-import { SELECTED_PROJECT_KEY, SELECTED_RUN_KEY } from "./app-service-constants";
+import { ACTIVE_RUN_STATUSES, SELECTED_PROJECT_KEY, SELECTED_RUN_KEY } from "./app-service-constants";
 
 const TRANSIENT_WORKTREE_CLEANUP_ERROR = /\b(?:EBUSY|EPERM|ENOTEMPTY)\b/i;
 const WORKTREE_CLEANUP_RETRY_DELAYS_MS = [100, 250, 500, 1_000] as const;
@@ -494,6 +494,17 @@ export class RunDeletionService extends AppService<
     }
   }
 
+  private markRunStoppedForDeletion(runId: string): RunRecord | null {
+    try {
+      if (!ACTIVE_RUN_STATUSES.has(this.db.getRun(runId).status)) return null;
+      this.db.updateRunStatus(runId, "cancelled", { errorMessage: "Stopped for deletion, but its workspace could not be removed." });
+      return this.db.getRun(runId);
+    } catch (error) {
+      this.logControllerWarn("Could not mark a run stopped after its deletion cleanup failed.", { runId, error });
+      return null;
+    }
+  }
+
   async deleteRunResources(
     repoPath: string,
     run: RunRecord,
@@ -575,6 +586,9 @@ export class RunDeletionService extends AppService<
         ...cleanupErrors,
       ].join("\n");
 
+      // The worker is gone and the row stays, so it must not keep reading as active until the next
+      // startup's orphan check.
+      const stoppedRun = this.markRunStoppedForDeletion(run.id);
       await this.services.runEvents.appendRunEvent(run.id, "error", "Deletion cleanup failed", message);
       this.services.runEvents.emitEvent({
         runId: run.id,
@@ -582,6 +596,7 @@ export class RunDeletionService extends AppService<
         title: "Deletion cleanup failed",
         content: message,
         createdAt: new Date().toISOString(),
+        ...(stoppedRun ? { run: stoppedRun } : {}),
       });
 
       throw new Error(message);
