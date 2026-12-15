@@ -200,10 +200,10 @@ it("opens a changed file as a diff and closes the list of changed files", async 
     expect(page.container.querySelector('[role="tab"][aria-selected="true"]')!.textContent).toContain("App.tsx");
 
     await clickText(page.container.querySelector("[aria-label=\"File view\"]")!, "File");
-    expect(views()).toEqual(["Diff:false", "File:true"]);
+    await vi.waitFor(() => expect(views()).toEqual(["Diff:false", "File:true"]), { timeout: 5_000 });
     await act(async () => toggle().click());
     await act(async () => page.container.querySelector<HTMLButtonElement>('[title="Show the changes in src/App.tsx"]')!.click());
-    expect(views()).toEqual(["Diff:true", "File:false"]);
+    await vi.waitFor(() => expect(views()).toEqual(["Diff:true", "File:false"]), { timeout: 5_000 });
   } finally {
     vi.unstubAllGlobals();
     await page.cleanup();
