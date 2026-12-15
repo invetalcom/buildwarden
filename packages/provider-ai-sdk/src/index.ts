@@ -2228,10 +2228,15 @@ export class AiSdkHarnessAdapter implements HarnessAdapter {
               onChunk(buildExecutedModelChunk(servedModel));
             }
 
-            if (!isChat && stepResult.toolCalls.length > 0) {
+            if (stepResult.toolCalls.length > 0) {
+              // A finished tool round is kept: a transient error in a later step retries from here,
+              // without repeating the round's output or its tool calls. Chats need this as much as
+              // runs, because the SDK itself does not retry (maxRetries: 0).
               completedToolRounds += 1;
               attemptOutputRevision = streamState.outputRevision;
               attemptSideEffectSnapshot = mutationState.sideEffectCalls;
+            }
+            if (!isChat && stepResult.toolCalls.length > 0) {
               onChunk({
                 type: "status",
                 title: "Checkpoint updated",

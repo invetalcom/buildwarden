@@ -63,6 +63,32 @@ it("lets a chat call the theme tools but no other BuildWarden tool", async () =>
   expect(result.summary).toBe("Done.");
 });
 
+it("retries a transient error after a chat tool call without calling the tool again", async () => {
+  const sse = (...events: unknown[]) => new Response([...events.map((event) => `data: ${JSON.stringify(event)}`), "data: [DONE]", ""].join("\n\n"),
+    { headers: { "content-type": "text/event-stream" } });
+  const chunk = (delta: Record<string, unknown>, finish: string | null) => ({ id: "t", object: "chat.completion.chunk", created: 0, model: "test", choices: [{ index: 0, delta, finish_reason: finish }] });
+  const fetchMock = vi.fn()
+    .mockResolvedValueOnce(sse(chunk({ tool_calls: [{ index: 0, id: "call_1", type: "function", function: { name: "buildwarden_theme_set", arguments: JSON.stringify({ name: "Warm" }) } }] }, "tool_calls")))
+    .mockResolvedValueOnce(new Response(JSON.stringify({ error: { message: "Service unavailable" } }), { status: 503, headers: { "content-type": "application/json" } }))
+    .mockResolvedValueOnce(sse(chunk({ content: "Done." }, null), chunk({}, "stop")));
+  vi.stubGlobal("fetch", fetchMock);
+  const tool = (name: string) => ({ name, description: name, inputSchema: { type: "object", properties: { name: { type: "string" } } } });
+  const executeTool = vi.fn(async (call: { id: string; name: string }) => ({ toolCallId: call.id, name: call.name, ok: true, content: "Theme applied." }));
+  const result = await new AiSdkHarnessAdapter(async () => ({})).run({
+    runId: "chat", worktreePath: tmpdir(), mode: "ask", prompt: "Make it warmer", providerType: "ai-sdk", modelId: "test",
+    apiKey: "test", apiBaseUrl: "https://model.example.invalid/v1", config: { providerFamily: "openai-compatible" }, isChat: true,
+    modelConfig: { supportsTools: true },
+  }, { tools: [tool("buildwarden_theme_set")], executeTool } as never, vi.fn(), new AbortController().signal);
+
+  expect(result.summary).toBe("Done.");
+  expect(fetchMock).toHaveBeenCalledTimes(3);
+  expect(executeTool).toHaveBeenCalledOnce();
+  // The retried request continues after the tool round instead of starting the turn again.
+  const retryBody = JSON.parse(String((fetchMock.mock.calls[2] as [RequestInfo, RequestInit])[1].body)) as { messages: Array<{ role: string }> };
+  expect(retryBody.messages.map((message) => message.role)).toContain("tool");
+}, 20_000);
+
+
 for (const providerType of ["ai-sdk", "openrouter"] as const) {
   it.each(cases)(providerType + " persists $name and serializes the correct chat tools", async ({ capabilities, config, legacy, expected }) => {
     const root = await mkdtemp(join(tmpdir(), "buildwarden-chat-tools-"));
