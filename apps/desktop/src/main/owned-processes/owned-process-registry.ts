@@ -114,7 +114,10 @@ interface PendingSpawn extends OwnedProcessSpawnReport {
 
 /** A reported spawn that never shows up in a snapshot was too short-lived to matter. */
 const PENDING_SPAWN_TTL_MS = 15_000;
-/** Agents that exited and whose parents are kept, so their children still lead back to a spawn; oldest go first. */
+/**
+ * Agents that exited and whose parents are kept, so their children still lead back to a spawn. Beyond this,
+ * the links that no agent can still lead through are dropped.
+ */
 const MAX_EXITED_AGENT_PARENTS = 500;
 /** Whether a process that started then is the one a worker reported spawning then. */
 const startedBySpawn = (startedAtMs: number, spawnedAtMs: number, toleranceMs: number): boolean =>
@@ -765,7 +768,7 @@ export class OwnedProcessRegistry {
     if (record.role === "agent") {
       this.tracked.delete(record.processId);
       this.exitedAgentParents.set(record.processId, { ownerKey: tracked.ownerKey, parentProcessId: record.parentProcessId });
-      if (this.exitedAgentParents.size > MAX_EXITED_AGENT_PARENTS) this.exitedAgentParents.delete(this.exitedAgentParents.keys().next().value!);
+      if (this.exitedAgentParents.size > MAX_EXITED_AGENT_PARENTS) this.pruneExitedAgentParents();
       return;
     }
     record.status = "exited";
@@ -774,6 +777,23 @@ export class OwnedProcessRegistry {
     record.exitCode = exitCode;
     record.cpuPercent = null;
     record.ports = [];
+  }
+
+  /**
+   * Keeps the links that a live agent leads through to its spawn, and those of agents that exited recently,
+   * whose children may only show up later. The others are dropped.
+   */
+  private pruneExitedAgentParents(): void {
+    const needed = new Set<string>();
+    const keep = (processId: string | null) => {
+      for (let id = processId; id && !needed.has(id); id = this.exitedAgentParents.get(id)?.parentProcessId ?? null) {
+        if (!this.exitedAgentParents.has(id)) return;
+        needed.add(id);
+      }
+    };
+    for (const tracked of this.tracked.values()) if (tracked.record.role === "agent") keep(tracked.record.parentProcessId);
+    for (const former of this.formerParents.values()) if (former.role === "agent") keep(former.processId);
+    for (const id of this.exitedAgentParents.keys()) if (!needed.has(id)) this.exitedAgentParents.delete(id);
   }
 
   private pruneExited(key: string): void {

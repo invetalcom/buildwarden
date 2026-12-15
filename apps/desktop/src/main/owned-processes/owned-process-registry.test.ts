@@ -413,6 +413,30 @@ describe("OwnedProcessRegistry actions", () => {
     }
   });
 
+  it("keeps the link through an exited agent while a live agent still needs it", async () => {
+    const harness = createHarness();
+    harness.registry.registerSpawn(RUN, { pid: 10, role: "agent", spawnedAtMs: 1_000, commandLine: "cmd.exe /c codex app-server" }, "C:\\repo");
+    const launcher = entry(10, 1, "cmd.exe", 1_000);
+    const agent = entry(12, 11, "codex-x86_64-pc-windows-msvc.exe", 1_200);
+    const apply = (snapshot: ProcessTableSnapshot) => {
+      harness.current.value = snapshot;
+      harness.registry.applySnapshot(snapshot);
+    };
+    for (const pid of [10, 11, 12]) harness.alive.add(pid);
+    apply(table(3_000, [launcher,
+      entry(11, 10, "node.exe", 1_100, { commandLine: "node C:\\npm\\node_modules\\@openai\\codex\\bin\\codex.js app-server" }), agent]));
+    harness.alive.delete(11);
+    apply(table(4_000, [launcher, agent]));
+    // More agents of other owners than the history holds start and exit later, once 11 left the recent exits.
+    const others = Array.from({ length: 600 }, (_, index) => entry(1_000 + index, 1, "claude.exe", 700_000));
+    for (const other of others) harness.registry.registerSpawn(CHAT, { pid: other.pid, role: "agent", spawnedAtMs: 700_000, commandLine: "claude" }, "C:\\chat");
+    apply(table(700_500, [launcher, agent, ...others]));
+    apply(table(701_000, [launcher, agent]));
+
+    await harness.registry.endAgents(RUN, [{ pid: 10, spawnedAtMs: 1_000 }]);
+    expect(harness.terminator.forceExit).toHaveBeenCalledWith([10, 12], { onlyThese: true });
+  });
+
   it("ends the agents of a launcher that exited before they were first seen", async () => {
     // The launcher shows up in a process table first, or it is gone before the first one.
     for (const launcherSeen of [true, false]) {
