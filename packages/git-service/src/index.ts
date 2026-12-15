@@ -322,6 +322,12 @@ export const readProjectActivityLog = async (
     "-z",
   ]);
 
+/** NUL-delimited paths retain whitespace and include untracked work unless ignored. */
+export const readProjectSourceCandidates = async (repoPath: string): Promise<string[]> => {
+  const output = await runGitRaw(createLocalGit(repoPath), ["ls-files", "--cached", "--others", "--exclude-standard", "-z"]);
+  return output.split("\0").filter(Boolean);
+};
+
 export const readTrackedProjectFiles = async (repoPath: string): Promise<string[]> => {
   const output = await runGitRaw(createLocalGit(repoPath), ["ls-files", "-z"]);
   return output

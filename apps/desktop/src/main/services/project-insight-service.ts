@@ -15,7 +15,7 @@ import {
   type ProjectActivityCommit,
   queryProjectActivity as queryProjectActivityCommits,
 } from "../project-activity";
-import { buildDependencyGraphSnapshotForProjectGraph, listDependencySourceFilesForProjectGraph } from "../project-graph-utils";
+import { Worker } from "node:worker_threads";
 import {
   buildNarrativeBranchingInsight,
   buildProjectInsightPrompt,
@@ -173,7 +173,7 @@ export class ProjectInsightService extends AppService<"modelText"> {
       }
 
       const context = await this.services.modelText.resolveModelInvocationContext(modelId);
-      const dependencyGraph = this.readDependencyGraphSnapshot(project.repoPath);
+      const dependencyGraph = await this.readDependencyGraphSnapshot(project.repoPath, project.kind === "git");
       const commits = await this.readRecentCommitInfo(project.repoPath, 120);
       const runs = this.db.listRunsForProject(project.id);
       const prompt = buildProjectInsightPrompt(project, kind, {
@@ -225,16 +225,14 @@ export class ProjectInsightService extends AppService<"modelText"> {
     }
   }
 
-  private readDependencyGraphSnapshot(repoPath: string): DependencyGraphSnapshot {
-    const sourceFiles = listDependencySourceFilesForProjectGraph(repoPath);
-    logInfo("Collected dependency graph source files.", {
-      repoPath,
-      sourceFileCount: sourceFiles.length,
+  private async readDependencyGraphSnapshot(repoPath: string, git: boolean): Promise<DependencyGraphSnapshot> {
+    const snapshot = await new Promise<DependencyGraphSnapshot>((resolve, reject) => {
+      const worker = new Worker(new URL("./project-graph-worker.js", import.meta.url), { workerData: { repoPath, git } });
+      worker.once("message", resolve);
+      worker.once("error", reject);
+      worker.once("exit", (code) => reject(new Error(`Dependency graph worker exited before replying (${String(code)}).`)));
     });
-    if (sourceFiles.length === 0) {
-      this.logControllerWarn("No source files were found for dependency graph generation.", { repoPath });
-    }
-    const snapshot = buildDependencyGraphSnapshotForProjectGraph(repoPath);
+    if (!snapshot.modules.length) this.logControllerWarn("No source files were found for dependency graph generation.", { repoPath });
     logInfo("Built dependency graph snapshot.", {
       repoPath,
       moduleCount: snapshot.modules.length,

@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
 import { basename, dirname, extname, join, relative } from "node:path";
 
 export type DependencyGraphSnapshot = {
@@ -629,8 +629,25 @@ const extractDependenciesForSourceFile = (
   }
 };
 
-export const buildDependencyGraphSnapshotForProjectGraph = (repoPath: string): DependencyGraphSnapshot => {
-  const sourceFiles = listDependencySourceFilesForProjectGraph(repoPath);
+/** Git can list removed files and symlinks. Never follow a link in a candidate path. */
+export const gitGraphSources = (repoPath: string, candidates: string[]): string[] => {
+  const checkedDirectories = new Map<string, boolean>();
+  return [...new Set(candidates)].filter((source) => {
+    if (!DEPENDENCY_SOURCE_EXTENSIONS.has(extname(source).toLowerCase()) || shouldIgnoreProjectInsightPath(source)) return false;
+    const parts = source.split("/");
+    let directory = repoPath;
+    for (const part of parts.slice(0, -1)) {
+      directory = join(directory, part);
+      if (!checkedDirectories.has(directory)) checkedDirectories.set(directory, lstatSync(directory, { throwIfNoEntry: false })?.isDirectory() === true);
+      if (!checkedDirectories.get(directory)) return false;
+    }
+    return lstatSync(join(repoPath, source), { throwIfNoEntry: false })?.isFile() === true;
+  }).sort((a, b) => a.localeCompare(b));
+};
+
+export const buildDependencyGraphSnapshotForProjectGraph = (
+  repoPath: string, sourceFiles = listDependencySourceFilesForProjectGraph(repoPath),
+): DependencyGraphSnapshot => {
   const sourceSet = new Set(sourceFiles);
   const indexes = buildDependencyGraphIndexes(repoPath, sourceFiles);
 

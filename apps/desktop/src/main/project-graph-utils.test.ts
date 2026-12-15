@@ -2,7 +2,9 @@ import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { buildDependencyGraphSnapshotForProjectGraph, listDependencySourceFilesForProjectGraph } from "./project-graph-utils";
+import { execFileSync } from "node:child_process";
+import { readProjectSourceCandidates } from "@buildwarden/git-service";
+import { buildDependencyGraphSnapshotForProjectGraph, gitGraphSources, listDependencySourceFilesForProjectGraph } from "./project-graph-utils";
 
 const tempDirs: string[] = [];
 
@@ -17,6 +19,17 @@ afterEach(async () => {
 });
 
 describe("project graph utils", () => {
+  it("honors Git exclusions while including untracked sources", async () => {
+    const repoPath = await makeTempDir();
+    execFileSync("git", ["init", "-q"], { cwd: repoPath, windowsHide: true });
+    await writeFile(join(repoPath, ".gitignore"), "ignored.ts\n");
+    await writeFile(join(repoPath, "ignored.ts"), "");
+    await writeFile(join(repoPath, "source.ts"), "");
+    const sources = gitGraphSources(repoPath, await readProjectSourceCandidates(repoPath));
+    expect(sources).toEqual(["source.ts"]);
+    expect(buildDependencyGraphSnapshotForProjectGraph(repoPath, sources).modules).toHaveLength(1);
+  });
+
   it("collects Java files and resolves package imports", async () => {
     const repoPath = await makeTempDir();
     await mkdir(join(repoPath, "src", "main", "java", "com", "example", "service"), { recursive: true });

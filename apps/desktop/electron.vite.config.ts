@@ -92,6 +92,7 @@ export default defineConfig({
           "run-worker-runtime": resolve(__dirname, "src/main/run-worker.ts"),
           "chat-worker": resolve(__dirname, "src/main/chat-worker-bootstrap.ts"),
           "chat-worker-runtime": resolve(__dirname, "src/main/chat-worker.ts"),
+          "project-graph-worker": resolve(__dirname, "src/main/project-graph-worker.ts"),
           "git-diff-worker": resolve(__dirname, "src/main/git-diff-worker-bootstrap.ts"),
           "git-diff-worker-runtime": resolve(__dirname, "src/main/git-diff-worker.ts"),
           "context-tokenizer-worker": resolve(__dirname, "src/main/context-tokenizer-worker-bootstrap.ts"),
