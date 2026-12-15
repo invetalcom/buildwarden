@@ -11,6 +11,7 @@ import {
   StreamedStepEventDecoder,
   createDisabledProviderCliUpdateSnapshot,
   expandRemoteSnapshot,
+  isAutomationWorkflowChangedPayload,
   parseRunWorkspaceLayoutsSetting,
   type AppSnapshot,
   type RemoteApiMethod,
@@ -199,9 +200,7 @@ const isRemoteEventPayload = (event: RemoteStreamEventType, payload: unknown): b
   }
   if (event === "warning") return typeof payload.title === "string" && typeof payload.message === "string";
   if (event === "loop") return typeof payload.loopId === "string" && typeof payload.projectId === "string";
-  if (event === "automation") {
-    return typeof payload.workflowRunId === "string" && typeof payload.automationId === "string" && typeof payload.projectId === "string";
-  }
+  if (event === "automation") return isAutomationWorkflowChangedPayload(payload);
   if (event === "terminal-data") return typeof payload.sessionId === "string" && typeof payload.data === "string";
   if (event === "terminal-exit") return typeof payload.sessionId === "string" && Number.isInteger(payload.exitCode);
   if (event === "browser") return typeof payload.runId === "string" &&

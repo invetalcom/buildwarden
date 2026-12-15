@@ -420,8 +420,13 @@ export const isAnswerAutomationQuestionInput = (value: unknown): value is Answer
 export interface AutomationWorkflowChangedPayload {
   projectId: string;
   automationId: string;
-  workflowRunId: string;
+  /** Null when a schedule changes without starting a workflow. */
+  workflowRunId: string | null;
 }
+
+export const isAutomationWorkflowChangedPayload = (value: unknown): value is AutomationWorkflowChangedPayload =>
+  isRecord(value) && typeof value.projectId === "string" && typeof value.automationId === "string" &&
+  (value.workflowRunId === null || typeof value.workflowRunId === "string");
 
 export const AUTOMATION_WORKFLOW_RUN_STATUS_LABELS: Record<AutomationWorkflowRunStatus, string> = {
   running: "Running",

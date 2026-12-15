@@ -12,6 +12,7 @@ import {
   REMOTE_STEP_DELTA_STREAM_ENCODING,
   REMOTE_STREAM_ENCODING_PARAM,
   StreamedStepEventEncoder,
+  isAutomationWorkflowChangedPayload,
   CHAT_ATTACHMENT_LIMITS,
   DEFAULT_REMOTE_ACCESS_PORT,
   REMOTE_ACCESS_HEALTH_PATH,
@@ -1153,10 +1154,7 @@ const isRemoteEventPayload = (event: RemoteStreamEventType, payload: unknown): b
   if (event === "loop") {
     return isPlainObject(payload) && typeof payload.loopId === "string" && typeof payload.projectId === "string";
   }
-  if (event === "automation") {
-    return isPlainObject(payload) && typeof payload.workflowRunId === "string" && typeof payload.automationId === "string" &&
-      typeof payload.projectId === "string";
-  }
+  if (event === "automation") return isAutomationWorkflowChangedPayload(payload);
   if (event === "terminal-data") {
     return isPlainObject(payload) && typeof payload.sessionId === "string" && typeof payload.data === "string";
   }

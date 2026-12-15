@@ -695,19 +695,25 @@ describe("remote BuildWarden client", () => {
       const emit = (type: string, event: { data?: string } = {}) => handlers.get(type)?.forEach((handler) => handler(event));
       const client = createRemoteBuildWardenClient({ fetch: vi.fn() as unknown as typeof fetch, webSocketFactory: () => socket as unknown as WebSocket });
       client.onRunEvent(vi.fn());
-      client.onAutomationWorkflowChanged(vi.fn());
+      const changed = vi.fn();
+      client.onAutomationWorkflowChanged(changed);
       socket.readyState = 1;
       emit("open");
       const hello = (capabilities: string[]) => emit("message", { data: JSON.stringify({
         protocolVersion: REMOTE_ACCESS_PROTOCOL_VERSION, type: "hello", info: { capabilities },
       }) });
-      return { sent: () => sent.map((message) => JSON.parse(message) as { events: string[] }), hello };
+      return { sent: () => sent.map((message) => JSON.parse(message) as { events: string[] }), hello, emit, changed };
     };
 
     const current = connect();
     expect(current.sent()[0]?.events).toEqual(["run"]);
     current.hello(["rpc", "events:run", "events:automation"]);
     expect(current.sent()[1]?.events).toEqual(["run", "automation"]);
+    const payload = { projectId: "project", automationId: "schedule", workflowRunId: null };
+    current.emit("message", { data: JSON.stringify({
+      protocolVersion: REMOTE_ACCESS_PROTOCOL_VERSION, type: "event", sequence: 1, event: "automation", payload,
+    }) });
+    expect(current.changed).toHaveBeenCalledExactlyOnceWith(payload);
 
     const older = connect();
     older.hello(["rpc", "events:run"]);

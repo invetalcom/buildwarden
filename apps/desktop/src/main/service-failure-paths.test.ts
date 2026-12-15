@@ -1356,6 +1356,27 @@ describe("tasks and automations", () => {
     expect(Boolean(db.getProjectAutomation(skipped.id).enabled)).toBe(false);
   });
 
+  it("notifies the renderer once a deferred startup skip is persisted without starting a run", async () => {
+    const context = await setup();
+    const { db, controller, project } = context;
+    const skipped = addDueAutomation(context, "once");
+    const changed = vi.fn(() => Boolean(db.getProjectAutomation(skipped.id).enabled));
+    const started = vi.fn();
+    controller.onAutomationWorkflowChanged(changed);
+    controller.onAutomationStarted(started);
+    const reads = vi.spyOn(db, "listProjectAutomations").mockImplementation(() => { throw new Error("database busy"); });
+    await expect(controller.getStartupAutomationCatchUp()).rejects.toThrow("database busy");
+    await expect(controller.resolveStartupAutomationCatchUp([])).rejects.toThrow("database busy");
+    expect(changed).not.toHaveBeenCalled();
+
+    reads.mockRestore();
+    await schedulerOf(context).runAutomationSchedulerTick();
+    await schedulerOf(context).runAutomationSchedulerTick();
+    expect(changed).toHaveBeenCalledExactlyOnceWith({ projectId: project.id, automationId: skipped.id, workflowRunId: null });
+    expect(changed).toHaveReturnedWith(false);
+    expect(started).not.toHaveBeenCalled();
+  });
+
   it("survives scheduler ticks that cannot read the database and runs the next one", async () => {
     const context = await setup();
     const { db, controller } = context;
