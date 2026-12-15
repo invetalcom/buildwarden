@@ -77,6 +77,9 @@ describe("worktree diff summary", () => {
 
     const summary = await computeWorktreeDiffSummary(repoPath);
     expect(summary).toMatchObject({ files: [{ path: "app.ts" }], totalFiles: 1, totalAdditions: 1 });
+    const diff = await computeWorktreeDiff(repoPath);
+    expect(diff).toContain("+export const edited = true;");
+    expect(diff).not.toContain("node_modules");
   });
 
   it("preserves previous and current paths for staged renames", async () => {

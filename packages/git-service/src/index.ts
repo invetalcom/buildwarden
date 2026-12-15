@@ -116,7 +116,8 @@ const createReadOnlyGit = (baseDir: string, inactivityTimeoutMs = LOCAL_GIT_INAC
 
 const runNetworkGit = async (repoPath: string, args: string[], inactivityTimeoutMs = NETWORK_COMMAND_INACTIVITY_TIMEOUT_MS): Promise<string> => {
   try {
-    return await runGitRaw(createNetworkGit(repoPath, inactivityTimeoutMs), args);
+    // Not runGitRaw: it would turn the timeout into its generic local message before this check.
+    return await createNetworkGit(repoPath, inactivityTimeoutMs).raw(args);
   } catch (error) {
     if (error instanceof GitPluginError && error.plugin === "timeout") {
       const duration =
@@ -877,6 +878,17 @@ const mergeNumstatFiles = (groups: readonly RunWorktreeDiffFileStat[][]): RunWor
   };
 };
 
+/** Like a commit, which never takes the shared dependency links, diffs leave them out. */
+const isDependencyLinkPath = (dependencyLinks: readonly string[]) => (path: string): boolean => {
+  const posixPath = path.replace(/\\/g, "/");
+  return dependencyLinks.some((link) => posixPath === link || posixPath.startsWith(`${link}/`));
+};
+
+const withoutDependencyLinks = async (worktreePath: string, paths: readonly string[]): Promise<string[]> => {
+  const isDependencyLink = isDependencyLinkPath(await listWorktreeDependencyLinks(worktreePath));
+  return paths.filter((path) => !isDependencyLink(path));
+};
+
 /**
  * Changed-file statistics without constructing a complete unified patch. They compare the files with the
  * last commit, as a commit of everything would: an edit that was staged and then taken back is no change.
@@ -890,8 +902,7 @@ export async function computeWorktreeDiffSummary(worktreePath: string): Promise<
   ]);
   const untracked = (await mapWithConcurrency(status.not_added, 16, (filePath) => summarizeUntrackedFile(worktreePath, filePath)))
     .filter((stat): stat is RunWorktreeDiffFileStat => stat !== null);
-  // Like a commit, which never takes the shared dependency links.
-  const isDependencyLink = (path: string) => dependencyLinks.some((link) => path === link || path.startsWith(`${link}/`));
+  const isDependencyLink = isDependencyLinkPath(dependencyLinks);
   return mergeNumstatFiles([parseNumstat(trackedOutput), untracked].map((files) => files.filter((file) => !isDependencyLink(file.path))));
 }
 
@@ -902,11 +913,14 @@ export async function computeWorktreeDiffSummary(worktreePath: string): Promise<
 export async function computeWorktreeDiff(worktreePath: string): Promise<string> {
   const git = createWorktreeDiffGit(worktreePath);
   const sections: string[] = [];
+  // An agent's `git add -A` stages the links as well, so tracked diffs leave them out too.
+  const dependencyLinks = await listWorktreeDependencyLinks(worktreePath);
+  const withoutLinks = dependencyLinks.length > 0 ? [".", ...dependencyLinks.map((link) => `:(exclude)${link}`)] : [];
 
   const [status, unstagedOutput, stagedOutput] = await Promise.all([
     git.status(),
-    runGitRaw(git, unstagedDiffArgs("-p")),
-    stagedDiffArgs(git, "-p").then((args) => runGitRaw(git, args)),
+    runGitRaw(git, withoutLinks.length > 0 ? [...unstagedDiffArgs("-p"), "--", ...withoutLinks] : unstagedDiffArgs("-p")),
+    stagedDiffArgs(git, "-p").then((args) => runGitRaw(git, [...args, ...withoutLinks])),
   ]);
   const unstaged = unstagedOutput.trim();
   if (unstaged) {
@@ -918,7 +932,8 @@ export async function computeWorktreeDiff(worktreePath: string): Promise<string>
     sections.push(staged);
   }
 
-  sections.push(...await renderUntrackedDiffSections(worktreePath, status.not_added));
+  const isDependencyLink = isDependencyLinkPath(dependencyLinks);
+  sections.push(...await renderUntrackedDiffSections(worktreePath, status.not_added.filter((path) => !isDependencyLink(path))));
 
   if (sections.length === 0 && !status.isClean()) {
     sections.push(await formatGitStatusSummary(worktreePath));
@@ -1499,7 +1514,7 @@ export class GitService {
     const subject = branchLabel(label);
     const branchName = subject
       ? `${subject}-${sanitizeSegment(runId).slice(0, 8).replace(/-$/, "")}`
-      : `${sanitizeSegment(projectName)}-${sanitizeSegment(runId)}`;
+      : `${sanitizeSegment(projectName) || "run"}-${sanitizeSegment(runId)}`;
     return { branchName, worktreePath: join(this.getWorktreeRoot(repoPath, configuredWorktreeRoot), branchName) };
   }
 
@@ -2228,7 +2243,7 @@ export class GitService {
     if (normalizedTrackedDiff) {
       sections.push(normalizedTrackedDiff);
     }
-    sections.push(...await renderUntrackedDiffSections(worktreePath, status.not_added));
+    sections.push(...await renderUntrackedDiffSections(worktreePath, await withoutDependencyLinks(worktreePath, status.not_added)));
 
     const commits = commitLog
       .split(/\r?\n/)
