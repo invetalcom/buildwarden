@@ -10,7 +10,7 @@ export {
   type AcpStdioMcpServer,
   type McpStdioRelayLaunch,
 } from "./mcp-stdio-relay";
-export { agentProcessChain, listProcesses, parsePosixProcessList, prewarmProcessList, processTree, terminateAgentProcesses, terminatePosixProcessTree, type AgentShutdownScope, type ProcessListEntry } from "./agent-process-shutdown";
+export { agentProcessChain, listProcesses, listProcessesFromWarmHost, parsePosixProcessList, prewarmProcessList, processTree, terminateAgentProcesses, terminatePosixProcessTree, type AgentShutdownScope, type ProcessListEntry } from "./agent-process-shutdown";
 export { WindowsProcessListHost } from "./windows-process-list-host";
 export {
   bridgedMcpToolName,

@@ -96,12 +96,17 @@ const run = (file: string, args: string[], env?: NodeJS.ProcessEnv): Promise<str
     });
   });
 
+/** The Windows process list from the warm PowerShell host alone; null when it gave no usable answer. */
+export const listProcessesFromWarmHost = async (): Promise<ProcessListEntry[] | null> => {
+  const warm = await getWindowsListHost().list();
+  return warm?.trim() ? parseWindowsProcessListOrNull(warm) : null;
+};
+
 /** One-shot process list; null when it could not be read. */
 export const listProcesses = async (platform: NodeJS.Platform = process.platform): Promise<ProcessListEntry[] | null> => {
   try {
     if (platform === "win32") {
-      const warm = await getWindowsListHost().list();
-      const fromHost = warm?.trim() ? parseWindowsProcessListOrNull(warm) : null;
+      const fromHost = await listProcessesFromWarmHost();
       if (fromHost) return fromHost;
       const output = await run(windowsPowershellPath(), ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", WINDOWS_LIST_SCRIPT]);
       return output ? parseWindowsProcessList(output) : null;

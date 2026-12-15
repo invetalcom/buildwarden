@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { listProcesses, prewarmProcessList, WindowsProcessListHost } from "@buildwarden/agent-runtime";
+import { listProcesses, listProcessesFromWarmHost, prewarmProcessList, WindowsProcessListHost } from "@buildwarden/agent-runtime";
 import { describe, expect, it } from "vitest";
 
 const powershell = join(process.env.SystemRoot ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
@@ -30,6 +30,9 @@ describe.runIf(process.platform === "win32")("Windows process list host", () => 
 
   it("lists this process through the shared host", async () => {
     prewarmProcessList();
+    // The host alone, so a broken warm-up or reply cannot hide behind the one-shot fallback.
+    const fromHost = await listProcessesFromWarmHost();
+    expect(fromHost?.some((entry) => entry.pid === process.pid && entry.ppid > 0 && entry.name.length > 0)).toBe(true);
     const processes = await listProcesses();
     expect(processes?.some((entry) => entry.pid === process.pid && entry.ppid > 0)).toBe(true);
     const again = await listProcesses();
