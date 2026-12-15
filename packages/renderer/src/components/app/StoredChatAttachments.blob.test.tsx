@@ -31,7 +31,8 @@ afterEach(async () => {
 });
 
 it("waits for expansion before resolving a stored tool screenshot", async () => {
-  const getAttachmentBlob = vi.fn(async () => ({ blobId, dataBase64: btoa("screenshot") }));
+  let finish!: (result: AttachmentBlobResult) => void;
+  const getAttachmentBlob = vi.fn(() => new Promise<AttachmentBlobResult>((resolve) => { finish = resolve; }));
   const client = createElectronBuildWardenClient({ getAttachmentBlob } as unknown as DesktopApi);
   const images = [{ mimeType: "image/png", blobId, byteLength: 10 }];
   container = document.createElement("div");
@@ -41,8 +42,12 @@ it("waits for expansion before resolving a stored tool screenshot", async () => 
   ));
   await render(false);
   expect(getAttachmentBlob).not.toHaveBeenCalled();
+  expect(container.textContent).toBe("");
   await render(true);
   expect(getAttachmentBlob).toHaveBeenCalledExactlyOnceWith(blobId);
+  expect(container.querySelector("[role='status']")?.textContent).toContain("Loading screenshot");
+  await act(async () => finish({ blobId, dataBase64: btoa("screenshot") }));
+  expect(container.querySelector("[role='status']")).toBeNull();
   expect(container.querySelector("img")?.getAttribute("src")).toMatch(/^(blob:|data:)/);
 });
 

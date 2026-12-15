@@ -1,6 +1,7 @@
 import { isAttachmentBlobReference, presentToolResult, type StoredChatAttachment, type StoredToolResultImage } from "@buildwarden/shared";
 import { useOptionalBuildWardenClient } from "../../lib/buildwarden-client";
 import { useStoredAttachmentPayloads } from "../../lib/stored-attachment-data";
+import { Spinner } from "../ui/motion";
 
 const isStoredImage = (value: unknown): value is StoredToolResultImage => {
   if (!value || typeof value !== "object") return false;
@@ -18,8 +19,14 @@ export const ToolResultImages = ({ images, expanded = true }: { images: unknown;
   }).slice(0, 4);
   const safe = useStoredAttachmentPayloads(files, expanded ? client : null);
   if (!safe.length) return null;
-  return <div className="flex flex-wrap gap-2 py-2">{safe.map((image, index) => (
-    image.url ? <img key={index} src={image.url} alt={`Tool screenshot ${index + 1}`} loading="lazy" className="max-h-80 max-w-full rounded border border-[var(--ec-border)] object-contain" />
-      : expanded && image.status === "missing" ? <span key={index}>Screenshot unavailable</span> : null
-  ))}</div>;
+  return <div className="flex flex-wrap gap-2 py-2">{safe.map((image, index) => {
+    if (image.url) return <img key={index} src={image.url} alt={`Tool screenshot ${index + 1}`} loading="lazy" className="max-h-80 max-w-full rounded border border-[var(--ec-border)] object-contain" />;
+    if (!expanded) return null;
+    if (image.status === "loading") return (
+      <span key={index} role="status" aria-busy="true" className="inline-flex items-center gap-1 text-[var(--ec-muted)]">
+        <Spinner className="size-3" /> Loading screenshot…
+      </span>
+    );
+    return image.status === "missing" ? <span key={index}>Screenshot unavailable</span> : null;
+  })}</div>;
 };
