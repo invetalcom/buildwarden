@@ -1,7 +1,7 @@
 import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createDevLogger } from "../../../../packages/provider-ai-sdk/src/dev-logger";
 import { createDevLogger as createAzureDevLogger } from "../../../../packages/provider-azure-legacy/src/dev-logger";
 
@@ -58,10 +58,16 @@ describe.each([
       body: "{}",
     });
     expect(response.status).toBe(200);
-    await new Promise((resolve) => setTimeout(resolve, 20));
 
     const [file] = readdirSync(logDirPath);
     expect(file).toBe("run-run-1-openrouter-anthropic%2Fclaude-sonnet.jsonl");
+    // The response is logged once its body has been read; wait for that record.
+    const records = await vi.waitFor(() => {
+      const lines = readFileSync(join(logDirPath, file!), "utf8").trim().split("\n").map((line) => JSON.parse(line) as { event: string; data: { headers?: Record<string, string> } });
+      expect(lines.map((line) => line.event)).toContain("http.response");
+      return lines;
+    });
+    expect(records.find((line) => line.event === "http.response")?.data.headers?.["set-cookie"]).toBe("[redacted]");
     const text = readFileSync(join(logDirPath, file!), "utf8");
     expect(text).not.toContain("sk-secret");
     expect(text).not.toContain("azure-secret");
