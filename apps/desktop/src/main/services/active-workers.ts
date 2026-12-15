@@ -24,6 +24,26 @@ export class ActiveWorkers extends AppService<
   private readonly runStarts = new Map<string, RunStartAttempt>();
   /** Workers that were told to stop and are ended when they do not. */
   private readonly stoppingRunWorkers = new WeakSet<Worker>();
+  /** Runs whose resources are being removed, with the number of removals that hold each. */
+  private readonly runsBeingRemoved = new Map<string, number>();
+
+  /**
+   * Keeps new turns of the run from starting until the returned handle is disposed. A deletion holds
+   * it for its whole lifetime, so a follow-up cannot start between stopping the worker and the cleanup.
+   */
+  holdRunRemoval(runId: string): Disposable {
+    this.runsBeingRemoved.set(runId, (this.runsBeingRemoved.get(runId) ?? 0) + 1);
+    let released = false;
+    return {
+      [Symbol.dispose]: () => {
+        if (released) return;
+        released = true;
+        const holds = (this.runsBeingRemoved.get(runId) ?? 1) - 1;
+        if (holds > 0) this.runsBeingRemoved.set(runId, holds);
+        else this.runsBeingRemoved.delete(runId);
+      },
+    };
+  }
 
   handleActiveWorkersChanged(): void {
     this.services.providerRuntime.providerCliUpdateServiceInstance?.refreshUsage();
@@ -75,6 +95,7 @@ export class ActiveWorkers extends AppService<
    * may be replaced by a new start, but it stays cancelled and never launches its worker.
    */
   beginRunStart(runId: string): RunStartAttempt {
+    if (this.runsBeingRemoved.has(runId)) throw new Error("The run is being deleted.");
     const pending = this.runStarts.get(runId);
     if (pending && !pending.cancelled) throw new Error("This run is already starting.");
     const attempt: RunStartAttempt = {

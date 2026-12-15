@@ -3641,6 +3641,39 @@ describe("AppController settings and lightweight workflows", () => {
     expect(status).toBe("cancelled");
   });
 
+  it("refuses a new turn while the run's deletion cleanup is under way, and allows one after it failed", async () => {
+    const run = {
+      id: "run-1",
+      projectId: project.id,
+      status: "completed",
+      workspaceType: "worktree",
+      workspaceVcs: "git",
+      worktreePath: join("C:", "managed", "buildwarden-run-1"),
+      branchName: "buildwarden-run-1",
+    } as RunRecord;
+    const harness = createHarness({ getRun: vi.fn(() => run), appendRunStep: vi.fn(() => ({ id: "step-1" })) });
+    tempDirs.push(harness.logDir);
+    const controller = internalsOf(harness.controller) as unknown as {
+      gitService: Record<string, unknown>;
+      deleteRunResources: (repoPath: string, run: RunRecord, context: "run" | "project") => Promise<void>;
+      beginRunStart: (runId: string) => Disposable;
+    };
+    let failCleanup!: (error: Error) => void;
+    controller.gitService.removeWorktree = vi.fn(() => new Promise((_resolve, reject) => { failCleanup = reject; }));
+    controller.gitService.isWorktreeRegistered = vi.fn(async () => true);
+    controller.gitService.hasWorktreeGitMetadata = vi.fn(async () => true);
+    controller.gitService.hasLocalBranch = vi.fn(async () => true);
+
+    const deletion = controller.deleteRunResources(project.repoPath, run, "project").catch((error: unknown) => error);
+    await vi.waitFor(() => expect(controller.gitService.removeWorktree).toHaveBeenCalled());
+    expect(() => controller.beginRunStart("run-1")).toThrow("The run is being deleted.");
+
+    failCleanup(new Error("invalid argument"));
+    await deletion;
+    using start = controller.beginRunStart("run-1");
+    expect(start).toBeDefined();
+  });
+
   it("keeps a user-named run branch and honors preserveBranch during run deletion", async () => {
     const run = {
       id: "run-1",

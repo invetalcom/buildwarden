@@ -376,6 +376,7 @@ export class RunDeletionService extends AppService<
   async deleteRun(runId: string, options: { preserveBranch?: boolean } = {}): Promise<void> {
     if (this.deletingRuns.has(runId)) throw new Error("The run is already being deleted.");
     this.deletingRuns.add(runId);
+    using _removal = this.services.activeWorkers.holdRunRemoval(runId);
     try {
       await this.deleteRunInternal(runId, options);
     } finally {
@@ -511,6 +512,8 @@ export class RunDeletionService extends AppService<
     context: "run" | "project",
     options: { preserveBranch?: boolean } = {},
   ): Promise<void> {
+    // Project and orchestration deletions call this directly; no turn may start until it is done.
+    using _removal = this.services.activeWorkers.holdRunRemoval(run.id);
     this.services.activeWorkers.cancelRunStart(run.id);
     const active = this.services.activeWorkers.runWorkers.get(run.id);
     const cleanupErrors: string[] = [];
