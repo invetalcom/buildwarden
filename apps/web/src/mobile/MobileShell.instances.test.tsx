@@ -10,7 +10,7 @@ import type { MobileRoute } from "./nav/mobile-router";
 vi.mock("./data/use-snapshot", () => ({ useSnapshot: () => ({ snapshot, loaded: true, refresh: vi.fn() }) }));
 vi.mock("./data/use-approval-queue", () => ({ useApprovalQueue: () => ({ pending: [] }) }));
 vi.mock("./nav/mobile-router", () => ({ useMobileRouter: () => ({ route, activeTab: "home", back: vi.fn(), selectTab: vi.fn() }) }));
-vi.mock("@buildwarden/renderer/design-scheme", () => ({ applyDesignSchemeToDocument: vi.fn() }));
+vi.mock("@buildwarden/renderer/design-scheme", () => ({ applyDesignSchemeToDocument: vi.fn(), readCachedBrowserDesignScheme: () => ({ mode: "dark" }) }));
 vi.mock("./screens/ProjectScreen", () => ({ ProjectScreen: () => null }));
 vi.mock("./screens/RunDetailScreen", () => ({ RunDetailScreen: () => null }));
 vi.mock("./screens/ChatDetailScreen", () => ({ ChatDetailScreen: () => null }));
