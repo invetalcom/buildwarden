@@ -114,6 +114,33 @@ describe("DataBackupService", () => {
     await restored.close();
   });
 
+  it("keeps only the newest rollback copy across restores", async () => {
+    const fixture = await createFixture();
+    const backupPath = join(fixture.dataDirectory, "portable.bwarden");
+    await fixture.service.exportTo(backupPath, "correct horse battery staple");
+    const restore = async () => {
+      const staged = await fixture.service.stageImport(backupPath, "correct horse battery staple");
+      await writePendingDataRestore(join(fixture.dataDirectory, "pending-restore.json"), staged.stagingDirectory);
+      await applyPendingDataRestore({
+        markerPath: join(fixture.dataDirectory, "pending-restore.json"),
+        dataDirectory: fixture.dataDirectory,
+        databaseFileName: "buildwarden.sqlite",
+        secretsFileName: "secrets.json",
+      });
+    };
+    await fixture.database.close();
+    // A leftover from an earlier version, which kept every copy.
+    await mkdir(join(fixture.dataDirectory, "restore-rollback-old"), { recursive: true });
+    await restore();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await restore();
+
+    const rollbacks = (await readdir(fixture.dataDirectory)).filter((name) => name.startsWith("restore-rollback-"));
+    expect(rollbacks).toHaveLength(1);
+    expect(rollbacks[0]).not.toBe("restore-rollback-old");
+    expect((await readdir(join(fixture.dataDirectory, rollbacks[0]!))).length).toBeGreaterThan(0);
+  });
+
   it("rejects an incorrect password without leaving staged plaintext data", async () => {
     const fixture = await createFixture();
     const backupPath = join(fixture.dataDirectory, "portable.bwarden");

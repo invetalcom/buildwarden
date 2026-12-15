@@ -502,6 +502,26 @@ const removeIfExists = async (targetPath: string): Promise<void> => {
   if (existsSync(targetPath)) await rm(targetPath, { recursive: true, force: true });
 };
 
+const RESTORE_ROLLBACK_PATTERN = /^restore-rollback-[0-9a-z]+$/;
+
+/**
+ * Each restore moves the data it replaces (database, secrets, attachments) into a rollback folder.
+ * The newest one is kept, in case the restored data turns out to be wrong; older ones are removed,
+ * so restores do not pile up copies of old data.
+ */
+const removeOlderRestoreRollbacks = async (dataDirectory: string, keep: string): Promise<void> => {
+  let names: string[];
+  try {
+    names = await readdir(dataDirectory);
+  } catch {
+    return;
+  }
+  for (const name of names) {
+    if (name === basename(keep) || !RESTORE_ROLLBACK_PATTERN.test(name)) continue;
+    await rm(join(dataDirectory, name), { recursive: true, force: true }).catch(() => undefined);
+  }
+};
+
 export const applyPendingDataRestore = async (input: {
   markerPath: string;
   dataDirectory: string;
@@ -569,6 +589,7 @@ export const applyPendingDataRestore = async (input: {
     }
     await rm(input.markerPath, { force: true });
     await rm(stagingDirectory, { recursive: true, force: true });
+    await removeOlderRestoreRollbacks(dataDirectory, rollbackDirectory);
     return true;
   } catch (error) {
     for (const item of activated.reverse()) await removeIfExists(item.active);
