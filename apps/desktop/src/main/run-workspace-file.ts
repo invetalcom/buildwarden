@@ -74,17 +74,20 @@ export const readRunWorkspaceFileForPreview = async ({
 
   const byteLength = Math.min(stat.size, MAX_RUN_WORKSPACE_FILE_PREVIEW_BYTES);
   const buffer = Buffer.alloc(byteLength);
+  let bytesRead = 0;
   if (byteLength > 0) {
     const handle = await open(targetReal, "r");
     try {
-      await handle.read(buffer, 0, byteLength, 0);
+      // The file may shrink after the stat; only the bytes actually read belong to it.
+      bytesRead = (await handle.read(buffer, 0, byteLength, 0)).bytesRead;
     } finally {
       await handle.close();
     }
   }
+  const content = buffer.subarray(0, bytesRead);
 
-  const sniffLength = Math.min(buffer.length, 8_000);
-  if (buffer.subarray(0, sniffLength).includes(0)) {
+  const sniffLength = Math.min(content.length, 8_000);
+  if (content.subarray(0, sniffLength).includes(0)) {
     return unavailable(relativePath, "binary", "Binary files are not shown in the inline viewer.");
   }
 
@@ -92,7 +95,7 @@ export const readRunWorkspaceFileForPreview = async ({
     path: relativePath,
     requestedPath,
     workspacePath,
-    content: buffer.toString("utf8"),
+    content: content.toString("utf8"),
     sizeBytes: stat.size,
     truncated: stat.size > byteLength,
     line: parsed.line,

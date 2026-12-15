@@ -1,9 +1,23 @@
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { parseRunWorkspaceFileReference } from "@buildwarden/shared";
 import { isPathInsideRoot, readRunWorkspaceFileForPreview } from "./run-workspace-file";
+
+const fsMocks = vi.hoisted(() => ({ beforeOpen: null as null | ((path: string) => Promise<void>) }));
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs/promises")>();
+  return {
+    ...actual,
+    open: async (...args: Parameters<typeof actual.open>) => {
+      const hook = fsMocks.beforeOpen;
+      fsMocks.beforeOpen = null;
+      if (hook) await hook(String(args[0]));
+      return actual.open(...args);
+    },
+  };
+});
 
 const tempDirs: string[] = [];
 
@@ -85,6 +99,17 @@ describe("run workspace file guard", () => {
     const outside = await readRunWorkspaceFileForPreview({ workspacePath: root, requestedPath: "../outside.ts" });
     expect(outside.unavailableReason).toBe("outside-workspace");
     expect(outside.content).toBeNull();
+  });
+
+  it("shows only the bytes read when the file shrinks after its size was taken", async () => {
+    const root = await makeTempDir();
+    await writeFile(join(root, "log.txt"), "a much longer first version\n", "utf8");
+    fsMocks.beforeOpen = (path) => writeFile(path, "short\n", "utf8");
+
+    const result = await readRunWorkspaceFileForPreview({ workspacePath: root, requestedPath: "log.txt" });
+
+    expect(result.unavailableReason).toBeUndefined();
+    expect(result.content).toBe("short\n");
   });
 
   it("returns structured unavailable reasons", async () => {
