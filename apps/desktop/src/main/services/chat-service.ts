@@ -30,6 +30,7 @@ import type { ActiveWorker } from "./worker-payloads";
 
 /** Creates, continues and deletes chats, including the chats that belong to a run. */
 export class ChatService extends AppService<
+  | "runDeletion"
   | "activeWorkers"
   | "chatWorkerHost"
   | "followUps"
@@ -267,6 +268,7 @@ export class ChatService extends AppService<
       await pending.catch(() => undefined);
     }
 
+    this.services.runDeletion.requireRunAvailableForChat(runId);
     const existing = this.db.getLatestChatForRun(runId);
     if (existing) {
       return this.followUpChat(existing.id, input.prompt, {
@@ -314,6 +316,7 @@ export class ChatService extends AppService<
 
     // Run chats intentionally skip SELECTED_CHAT_KEY: they live in the run detail
     // panel and must not hijack the Chats page selection.
+    this.services.runDeletion.requireRunAvailableForChat(runId);
     const chat = this.db.createChat(provider.id, model.id, displayPrompt, runId);
 
     // History-replaying providers receive the context through prior messages (the hidden

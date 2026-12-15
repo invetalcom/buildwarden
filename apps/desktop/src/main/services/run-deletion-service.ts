@@ -362,7 +362,23 @@ export class RunDeletionService extends AppService<
     }
   }
 
+  private readonly deletingRuns = new Set<string>();
+
+  requireRunAvailableForChat(runId: string): void {
+    if (this.deletingRuns.has(runId)) throw new Error("The run is being deleted.");
+  }
+
   async deleteRun(runId: string, options: { preserveBranch?: boolean } = {}): Promise<void> {
+    if (this.deletingRuns.has(runId)) throw new Error("The run is already being deleted.");
+    this.deletingRuns.add(runId);
+    try {
+      await this.deleteRunInternal(runId, options);
+    } finally {
+      this.deletingRuns.delete(runId);
+    }
+  }
+
+  private async deleteRunInternal(runId: string, options: { preserveBranch?: boolean }): Promise<void> {
     this.services.titles.sessionTitleServiceInstance?.cancel("run", runId);
     const run = this.db.getRun(runId);
     this.assertRunCanBeDeleted(run);

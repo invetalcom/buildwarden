@@ -644,6 +644,18 @@ describe("chats", () => {
     expect(db.getSettings()[SELECTED_CHAT_KEY]).toBeUndefined();
   });
 
+  it("rejects creating a run chat when deletion finishes during the diff read", async () => {
+    const { db, controller, runInput, model } = await setup();
+    const run = db.createRun(runInput);
+    vi.spyOn(serviceOf(controller, "runDetails"), "getRunWorktreeDiff").mockImplementation(async () => {
+      await controller.deleteRun(run.id);
+      return { diff: "" } as never;
+    });
+    await expect(controller.createRunChat(run.id, { modelId: model.id, prompt: "Question" })).rejects.toThrow("Run no longer exists");
+    expect(db.getChatsForRun(run.id)).toHaveLength(0);
+    expect(workers.instances).toHaveLength(0);
+  });
+
   it("sends changed run context again until a turn has delivered it", async () => {
     const { db, controller, model, runInput } = await setup();
     const run = db.createRun(runInput);

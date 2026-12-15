@@ -7358,6 +7358,10 @@ export class BuildWardenDatabase {
     this.ensureColumn("chats", "run_id", "text");
     // Only after run_id exists: chats tables from before run-scoped chats lack it.
     this.exec("create index if not exists idx_chats_run_created_at on chats(run_id, created_at)");
+    // Older databases added run_id without a foreign key. Enforce ownership on insert there too.
+    this.exec(`create trigger if not exists require_chat_run before insert on chats
+      when new.run_id is not null and not exists (select 1 from runs where id = new.run_id)
+      begin select raise(abort, 'Run no longer exists.'); end`);
     for (const table of ["runs", "chats", "bookmarks", "chat_bookmarks"]) this.ensureColumn(table, "title", "text");
     for (const table of ["runs", "chats"]) this.ensureColumn(table, "title_request_id", "text");
     this.ensureColumn("run_restore_points", "head_sha", "text");
