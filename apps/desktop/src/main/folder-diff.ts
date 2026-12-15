@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
+import type { Stats } from "node:fs";
 import { copyFile, lstat, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
 import { createTwoFilesPatch, diffLines } from "diff";
@@ -45,9 +46,23 @@ const snapshotFilePath = (snapshotsRoot: string, runId: string, relativePath: st
 const looksText = (bytes: Buffer): boolean => !bytes.includes(0);
 const hashBytes = (bytes: Buffer): string => createHash("sha256").update(bytes).digest("hex");
 
-const readCurrentFile = async (rootPath: string, absolutePath: string): Promise<CurrentFile> => {
-  const stats = await lstat(absolutePath);
+/** Snapshot entries by path. A file whose size and modification time still match its entry is not read again. */
+type SnapshotBaseline = ReadonlyMap<string, SnapshotEntry>;
+
+const unchangedSince = (entry: SnapshotEntry | undefined, stats: Stats): entry is SnapshotEntry & { kind: "text" | "binary"; hash: string } =>
+  entry !== undefined &&
+  entry.kind !== "large" &&
+  typeof entry.hash === "string" &&
+  entry.size === stats.size &&
+  entry.mtimeMs === stats.mtimeMs;
+
+const readCurrentFile = async (rootPath: string, absolutePath: string, stats: Stats, baseline?: SnapshotBaseline): Promise<CurrentFile> => {
   const rel = toPosix(relative(rootPath, absolutePath));
+  const entry = baseline?.get(rel);
+  if (unchangedSince(entry, stats)) {
+    // The hash matches the snapshot, so no caller needs the text: diffs only read it for changed files.
+    return { absolutePath, path: rel, size: stats.size, mtimeMs: stats.mtimeMs, hash: entry.hash, kind: entry.kind };
+  }
   if (stats.size > MAX_TEXT_SNAPSHOT_BYTES) {
     return {
       absolutePath,
@@ -81,7 +96,12 @@ const readCurrentFile = async (rootPath: string, absolutePath: string): Promise<
   };
 };
 
-const scanFiles = async (rootPath: string, currentPath = rootPath, files: CurrentFile[] = []): Promise<CurrentFile[]> => {
+const scanFiles = async (
+  rootPath: string,
+  baseline?: SnapshotBaseline,
+  currentPath = rootPath,
+  files: CurrentFile[] = [],
+): Promise<CurrentFile[]> => {
   const entries = await readdir(currentPath, { withFileTypes: true });
   for (const entry of entries) {
     if (FOLDER_WORKSPACE_IGNORED_NAMES.has(entry.name)) {
@@ -93,11 +113,11 @@ const scanFiles = async (rootPath: string, currentPath = rootPath, files: Curren
       continue;
     }
     if (stats.isDirectory()) {
-      await scanFiles(rootPath, absolutePath, files);
+      await scanFiles(rootPath, baseline, absolutePath, files);
       continue;
     }
     if (stats.isFile()) {
-      files.push(await readCurrentFile(rootPath, absolutePath));
+      files.push(await readCurrentFile(rootPath, absolutePath, stats, baseline));
     }
   }
   return files;
@@ -202,9 +222,9 @@ export const summarizeFolderAgainstSnapshot = async (input: {
     return { summary: emptySummary, missingSnapshot: true };
   }
 
-  const currentFiles = await scanFiles(resolve(input.workspacePath));
-  const currentByPath = new Map(currentFiles.map((file) => [file.path, file]));
   const baselineByPath = new Map(manifest.entries.map((entry) => [entry.path, entry]));
+  const currentFiles = await scanFiles(resolve(input.workspacePath), baselineByPath);
+  const currentByPath = new Map(currentFiles.map((file) => [file.path, file]));
   const files: RunWorktreeDiffFileStat[] = [];
   const baselinePath = snapshotDir(input.snapshotsRoot, input.runId);
 
@@ -262,9 +282,9 @@ export const diffFolderAgainstSnapshot = async (input: {
     return { diff: "", missingSnapshot: true };
   }
 
-  const currentFiles = await scanFiles(resolve(input.workspacePath));
-  const currentByPath = new Map(currentFiles.map((file) => [file.path, file]));
   const baselineByPath = new Map(manifest.entries.map((entry) => [entry.path, entry]));
+  const currentFiles = await scanFiles(resolve(input.workspacePath), baselineByPath);
+  const currentByPath = new Map(currentFiles.map((file) => [file.path, file]));
   const chunks: string[] = [];
   const snapshotPath = snapshotDir(input.snapshotsRoot, input.runId);
 
