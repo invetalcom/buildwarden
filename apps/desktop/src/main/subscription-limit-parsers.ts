@@ -25,9 +25,9 @@ import type { SubscriptionLimitWindow } from "@buildwarden/shared";
 export const record = (value: unknown): Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
 export const nonempty = (value: unknown): string | undefined => typeof value === "string" && value.trim() ? value.trim() : undefined;
-export const finite = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
+const finite = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
 const percent = (value: number) => Math.min(100, Math.max(0, value));
-export const iso = (value: unknown): string | undefined => {
+const iso = (value: unknown): string | undefined => {
   if (typeof value !== "string" && typeof value !== "number") return undefined;
   const ms = typeof value === "number" ? value : Date.parse(value);
   return Number.isFinite(ms) && ms > 0 && ms <= 8.64e15 ? new Date(ms).toISOString() : undefined;

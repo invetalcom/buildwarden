@@ -1,11 +1,12 @@
 import { createReadStream } from "node:fs";
-import { mkdir, readFile, readdir, realpath, rename, stat, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, readFile, readdir, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { PROVIDER_CONFIG_CODEX_HOME_PATH_KEY, type LocalSessionUsageRecord, type ProviderAccountRecord, type UsageHistoryStatus } from "@buildwarden/shared";
 import { initialCodexScanState, parseCodexLine } from "./codex-session-usage";
 import { parseClaudeLine } from "./claude-session-usage";
+import type { UsageReportWindow } from "./usage-cost-report";
 
 type HistoryProvider = LocalSessionUsageRecord["provider"];
 export interface SessionUsageRoot { provider: HistoryProvider; path: string }
@@ -23,6 +24,7 @@ interface CachedFile {
   records: LocalSessionUsageRecord[];
 }
 const SCAN_TTL_MS = 30_000;
+const CACHE_HEADER = JSON.stringify({ version: 2 });
 const object = (value: unknown): Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
 const finite = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value) && value >= 0;
 const pathKey = (path: string): string => process.platform === "win32" ? path.toLowerCase() : path;
@@ -93,6 +95,39 @@ export const dedupeSessionUsage = (files: Iterable<readonly LocalSessionUsageRec
   return records;
 };
 
+/**
+ * Sums the records of each hour, so a report of a year takes hundreds of records instead of one per request.
+ * Reports count by hours at the finest, and price tokens alike within a group: at the same rates, and on the
+ * same side of the `exclude` gap. A record with a cost of its own is priced on its own.
+ */
+export const compactSessionUsage = (
+  records: readonly LocalSessionUsageRecord[],
+  exclude: UsageReportWindow["exclude"],
+): LocalSessionUsageRecord[] => {
+  const compacted: LocalSessionUsageRecord[] = [];
+  const groups = new Map<string, LocalSessionUsageRecord>();
+  for (const record of records) {
+    if (record.reportedCostUsd !== null) {
+      compacted.push(record);
+      continue;
+    }
+    const time = record.timestampMs;
+    const localHour = Math.floor((time - new Date(time).getTimezoneOffset() * 60_000) / 3_600_000);
+    const inGap = exclude !== null && time >= exclude.from.getTime() && time < exclude.to.getTime();
+    const key = JSON.stringify([localHour, inGap, record.provider, record.model, record.speed]);
+    const group = groups.get(key);
+    if (!group) {
+      const first = { ...record, totals: { ...record.totals }, sessionId: "", dedupeKey: null };
+      groups.set(key, first);
+      compacted.push(first);
+      continue;
+    }
+    group.timestampMs = Math.min(group.timestampMs, time);
+    for (const name of Object.keys(group.totals) as Array<keyof typeof group.totals>) group.totals[name] += record.totals[name];
+  }
+  return compacted;
+};
+
 const readTranscript = async (path: string, provider: HistoryProvider, size: number): Promise<Pick<CachedFile, "records" | "malformedRecords">> => {
   if (size === 0) return { records: [], malformedRecords: 0 };
   // A bounded file snapshot makes concurrent appends appear on the next scan. No conversation
@@ -124,10 +159,20 @@ const readTranscript = async (path: string, provider: HistoryProvider, size: num
 export class LocalSessionUsage {
   private files = new Map<string, CachedFile>();
   private diskChecked = false;
+  /** Length of each transcript's newest line in the cache file. */
+  private cachedLines = new Map<string, number>();
+  private cacheFileLength = 0;
+  /** True while the cache file is missing, unreadable or possibly incomplete. */
+  private rewriteCache = true;
   private lastScan: { key: string; at: number; result: SessionUsageResult } | null = null;
   private inFlight: Promise<SessionUsageResult> | null = null;
 
-  constructor(private readonly options: { cacheFilePath: string; now?: () => number }) {}
+  constructor(private readonly options: {
+    cacheFilePath: string;
+    /** The cache file of earlier versions, replaced on the first write. */
+    legacyCacheFilePath?: string;
+    now?: () => number;
+  }) {}
 
   async load(roots: readonly SessionUsageRoot[], force = false): Promise<SessionUsageResult> {
     while (this.inFlight) await this.inFlight;
@@ -149,7 +194,7 @@ export class LocalSessionUsage {
     const ready = new Set<HistoryProvider>();
     const failed = new Set<HistoryProvider>();
     const visited = new Set<string>();
-    let changed = false;
+    const changed = new Set<string>();
     const walk = async (directory: string, root: string, provider: HistoryProvider): Promise<boolean> => {
       let entries;
       try { entries = await readdir(directory, { withFileTypes: true }); }
@@ -167,12 +212,12 @@ export class LocalSessionUsage {
           const info = await stat(path);
           const cached = this.files.get(key);
           if (cached?.provider === provider && cached.size === info.size && cached.mtimeMs === info.mtimeMs && cached.ctimeMs === info.ctimeMs) {
-            if (cached.root !== root) { this.files.set(key, { ...cached, root }); changed = true; }
+            if (cached.root !== root) { this.files.set(key, { ...cached, root }); changed.add(key); }
             continue;
           }
           const parsed = await readTranscript(path, provider, info.size);
           this.files.set(key, { root, provider, size: info.size, mtimeMs: info.mtimeMs, ctimeMs: info.ctimeMs, ...parsed });
-          changed = true;
+          changed.add(key);
         } catch { failed.add(provider); }
       }
       return true;
@@ -205,28 +250,72 @@ export class LocalSessionUsage {
           : malformed > 0 ? `${malformed} inconsistent usage records were skipped.` : undefined;
       histories.push({ providerType, status: !usable ? "unavailable" : !ready.has(provider) ? "cached" : message ? "partial" : "fresh", scannedFiles: own.length, ...(message ? { message } : {}) });
     }
-    if (changed) await this.persist().catch(() => undefined);
+    if (changed.size > 0 || (this.rewriteCache && this.files.size > 0)) {
+      // What a failed write left behind is unknown, so the next one starts the file over.
+      await this.persist(changed).catch(() => { this.rewriteCache = true; });
+    }
     return { records: dedupeSessionUsage(files.map((file) => file.records)), histories };
   }
 
-  private async loadCache(): Promise<void> {
-    try {
-      const document = object(JSON.parse(await readFile(this.options.cacheFilePath, "utf8")));
-      if (document.version !== 1) return;
-      for (const [path, raw] of Object.entries(object(document.files))) {
-        const file = object(raw);
-        if ((file.provider !== "claude" && file.provider !== "codex") || typeof file.root !== "string"
-          || ![file.size, file.mtimeMs, file.ctimeMs, file.malformedRecords].every(finite) || !Array.isArray(file.records)
-          || !file.records.every((record) => validUsageRecord(record) && record.provider === file.provider)) continue;
-        this.files.set(path, file as unknown as CachedFile);
-      }
-    } catch { /* Missing/corrupt usage caches are rebuilt from transcripts. */ }
+  private restore(path: string, raw: unknown): void {
+    const file = object(raw);
+    if ((file.provider !== "claude" && file.provider !== "codex") || typeof file.root !== "string"
+      || ![file.size, file.mtimeMs, file.ctimeMs, file.malformedRecords].every(finite) || !Array.isArray(file.records)
+      || !file.records.every((record) => validUsageRecord(record) && record.provider === file.provider)) return;
+    this.files.set(path, file as unknown as CachedFile);
   }
 
-  private async persist(): Promise<void> {
+  /** Missing and corrupt usage caches are rebuilt from transcripts. */
+  private async loadCache(): Promise<void> {
+    const [header, ...lines] = (await readFile(this.options.cacheFilePath, "utf8").catch(() => "")).split("\n");
+    if (header !== CACHE_HEADER) return this.loadLegacyCache();
+    this.rewriteCache = false;
+    this.cacheFileLength = header.length;
+    for (const line of lines) {
+      if (!line) continue;
+      this.cacheFileLength += line.length + 1;
+      try {
+        const [path, file] = JSON.parse(line) as [unknown, unknown];
+        if (typeof path !== "string") continue;
+        this.cachedLines.set(path, line.length + 1);
+        this.restore(path, file);
+      } catch { /* A write that was cut short. */ }
+    }
+  }
+
+  private async loadLegacyCache(): Promise<void> {
+    if (!this.options.legacyCacheFilePath) return;
+    try {
+      const document = object(JSON.parse(await readFile(this.options.legacyCacheFilePath, "utf8")));
+      if (document.version !== 1) return;
+      for (const [path, file] of Object.entries(object(document.files))) this.restore(path, file);
+    } catch { /* There is none. */ }
+  }
+
+  /**
+   * The cache has one line per transcript, and a changed transcript adds a newer one. The file grows to many
+   * megabytes, so it is only written anew once half of it is outdated.
+   */
+  private async persist(changed: ReadonlySet<string>): Promise<void> {
+    const lineFor = (path: string): string => `\n${JSON.stringify([path, this.files.get(path)])}`;
+    const added = this.rewriteCache ? [] : [...changed].map((path) => [path, lineFor(path)] as const);
+    for (const [path, line] of added) {
+      this.cachedLines.set(path, line.length);
+      this.cacheFileLength += line.length;
+    }
+    const current = [...this.cachedLines.values()].reduce((sum, length) => sum + length, 0);
+    if (!this.rewriteCache && current * 2 >= this.cacheFileLength) {
+      await appendFile(this.options.cacheFilePath, added.map(([, line]) => line).join(""), "utf8");
+      return;
+    }
+    const lines = [...this.files.keys()].map((path) => [path, lineFor(path)] as const);
     await mkdir(dirname(this.options.cacheFilePath), { recursive: true });
     const temp = `${this.options.cacheFilePath}.tmp`;
-    await writeFile(temp, JSON.stringify({ version: 1, files: Object.fromEntries(this.files) }), "utf8");
+    await writeFile(temp, CACHE_HEADER + lines.map(([, line]) => line).join(""), "utf8");
     await rename(temp, this.options.cacheFilePath);
+    this.cachedLines = new Map(lines.map(([path, line]) => [path, line.length]));
+    this.cacheFileLength = CACHE_HEADER.length + lines.reduce((sum, [, line]) => sum + line.length, 0);
+    this.rewriteCache = false;
+    if (this.options.legacyCacheFilePath) await rm(this.options.legacyCacheFilePath, { force: true });
   }
 }

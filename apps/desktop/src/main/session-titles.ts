@@ -13,7 +13,7 @@ export interface TitleGenerationInput {
   signal: AbortSignal;
 }
 
-export const SESSION_TITLE_PROMPT = `Write a title that helps the user recognize this conversation weeks later.
+const SESSION_TITLE_PROMPT = `Write a title that helps the user recognize this conversation weeks later.
 Return JSON with one key: title.
 Identify the subject and desired outcome, and discard incidental instructions.
 Use 3–8 words and fewer than 40 characters. Use a compact noun phrase or clear action phrase.

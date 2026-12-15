@@ -225,7 +225,9 @@ export class AutomationService extends AppService<
       allowPastRunAt: !scheduleChanged,
     });
     return {
-      input: validated.input,
+      // Files the edit leaves alone stay as stored. `existing` lacks one whose data is gone from the store, and
+      // writing it back would drop that file for good.
+      input: input.attachments === undefined ? { ...validated.input, attachments: undefined } : validated.input,
       nextRunAt: scheduleChanged ? validated.nextRunAt : undefined,
       timeZone: validated.timeZone,
     };

@@ -2,7 +2,7 @@ import {
   type AutomationTrigger,
   type AutomationWorkflowRun,
   type AutomationWorkflowTriggerInfo,
-  type ProjectAutomationRecord,
+  type ProjectAutomationSummary,
 } from "@buildwarden/shared";
 import { handledMissingFromPass, planForgeIssueAutomation } from "../forge-issues/forge-issue-automation";
 import { AppService } from "./app-service";
@@ -51,7 +51,7 @@ export class AutomationTriggerService extends AppService<"activeWorkers" | "auto
   private tickActive = false;
   private readonly checkedAt = new Map<string, number>();
 
-  private readState(automation: ProjectAutomationRecord): TriggerState | null {
+  private readState(automation: ProjectAutomationSummary): TriggerState | null {
     const stored = this.db.getProjectAutomationTriggerState(automation.id);
     if (!stored) return null;
     try {
@@ -93,7 +93,7 @@ export class AutomationTriggerService extends AppService<"activeWorkers" | "auto
     }
   }
 
-  private async checkLabelledIssues(automation: ProjectAutomationRecord, label: string): Promise<void> {
+  private async checkLabelledIssues(automation: ProjectAutomationSummary, label: string): Promise<void> {
     if (this.db.getProject(automation.projectId).kind !== "git" || !label.trim()) return;
     const forgeIssues = this.services.forgeIssueActions.forgeIssues;
     const { issues, pass } = await forgeIssues.listOpenIssuesWithLabel(automation.projectId, label);
@@ -140,7 +140,7 @@ export class AutomationTriggerService extends AppService<"activeWorkers" | "auto
     }
   }
 
-  private async checkOpenedPullRequests(automation: ProjectAutomationRecord, targetBranch: string | null): Promise<void> {
+  private async checkOpenedPullRequests(automation: ProjectAutomationSummary, targetBranch: string | null): Promise<void> {
     if (this.db.getProject(automation.projectId).kind !== "git") return;
     const { items } = await this.services.forgeRequests.listProjectForgeRequests(automation.projectId, { state: "open" });
     const stored = this.readState(automation);

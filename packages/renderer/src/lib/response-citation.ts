@@ -6,7 +6,7 @@ export interface ResponseCitation {
 
 const SOURCE_PREFIX = "#buildwarden-response-";
 
-export const responseCitationHref = (stepId: string): string => SOURCE_PREFIX + encodeURIComponent(stepId)
+const responseCitationHref = (stepId: string): string => SOURCE_PREFIX + encodeURIComponent(stepId)
   .replace(/[!'()*]/g, (character) => `%${character.charCodeAt(0).toString(16).toUpperCase()}`);
 
 export const responseCitationStepId = (href: string | undefined): string | null => {

@@ -487,9 +487,6 @@ importers:
       github-slugger:
         specifier: ^2.0.0
         version: 2.0.0
-      gpt-tokenizer:
-        specifier: ^4.1.2
-        version: 4.1.2
       katex:
         specifier: ^0.19.1
         version: 0.19.1

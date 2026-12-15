@@ -35,7 +35,7 @@ export interface OwnedProcessSpawnReport {
  * pads the rest with NULs, which `/proc/<pid>/cmdline` shows as trailing empty arguments; a title
  * that fills the area exactly still reads as one space-separated string.
  */
-export const trustedLiveArgv = (argv: string[] | null): string[] | null => {
+const trustedLiveArgv = (argv: string[] | null): string[] | null => {
   if (!argv || argv.length === 0 || !argv[0]) return null;
   if (argv.length > 1 && argv.at(-1) === "") return null;
   if (argv.length === 1 && /\s/.test(argv[0])) return null;
@@ -47,7 +47,7 @@ export const trustedLiveArgv = (argv: string[] | null): string[] | null => {
  * on Linux and macOS a secret value with a space cannot be told from the next argument. Trailing
  * NUL padding is dropped; a single argument with spaces is a rewritten title, not a boundary.
  */
-export const displayArgvFor = (argv: string[] | null | undefined): string[] | null => {
+const displayArgvFor = (argv: string[] | null | undefined): string[] | null => {
   if (!argv) return null;
   let end = argv.length;
   while (end > 0 && argv[end - 1] === "") end -= 1;
@@ -114,6 +114,16 @@ interface PendingSpawn extends OwnedProcessSpawnReport {
 
 /** A reported spawn that never shows up in a snapshot was too short-lived to matter. */
 const PENDING_SPAWN_TTL_MS = 15_000;
+/**
+ * Agents that exited and whose parents are kept, so their children still lead back to a spawn. Beyond this,
+ * the links that no agent can still lead through are dropped.
+ */
+const MAX_EXITED_AGENT_PARENTS = 500;
+/** Whether a process that started then is the one a worker reported spawning then. */
+const startedBySpawn = (startedAtMs: number, spawnedAtMs: number, toleranceMs: number): boolean =>
+  startedAtMs <= spawnedAtMs + toleranceMs && startedAtMs >= spawnedAtMs - 10_000;
+/** The process id a reported spawn would have, for links to a spawn that was never seen alive. */
+const spawnProcessId = (spawn: Pick<OwnedProcessSpawnReport, "pid" | "spawnedAtMs">): string => `${String(spawn.pid)}-${String(spawn.spawnedAtMs)}`;
 const FIRST_POLL_DELAY_MS = 400;
 const MAX_EXITED_PER_OWNER = 100;
 const OUTPUT_LIMIT_CHARS = 256 * 1024;
@@ -165,7 +175,8 @@ const PATH_END_BOUNDARY = /[/\s"';,)]/;
 /** A parent that is gone: an exited tracked process, or a reported spawn never seen alive. */
 interface FormerParent {
   owner: OwnedProcessOwner;
-  processId: string | null;
+  /** For a spawn never seen alive: its PID and spawn time, which `endAgents` matches against the spawn. */
+  processId: string;
   role: OwnedProcessRecord["role"];
   startedAtMs: number;
   endedAtMs: number;
@@ -178,6 +189,8 @@ export class OwnedProcessRegistry {
   private readonly pending: PendingSpawn[] = [];
   /** Recently ended parents by PID; Windows keeps an orphan's parent PID pointing at them. */
   private readonly formerParents = new Map<number, FormerParent>();
+  /** The parent of each agent that exited, by its process id. Exited agents are not tracked any more. */
+  private readonly exitedAgentParents = new Map<string, { ownerKey: string; parentProcessId: string | null }>();
   private readonly ownerCwds = new Map<string, string | null>();
   private readonly lastEmitted = new Map<string, string>();
   /** Restarts in progress by process id; a stop of everything (or removal) cancels them. */
@@ -188,6 +201,8 @@ export class OwnedProcessRegistry {
   private disposed = false;
   private portsObservedUntilMs = 0;
   private lastPortsPollAtMs = Number.NEGATIVE_INFINITY;
+  /** Of the last process table, for matching start times measured elsewhere. */
+  private startTimeToleranceMs = 0;
   private readonly now: () => number;
   private readonly pollIntervalMs: number;
   private readonly unobservedPortsPollIntervalMs: number;
@@ -309,6 +324,36 @@ export class OwnedProcessRegistry {
     return this.getSnapshot(owner);
   }
 
+  /**
+   * Ends the owner's agents that come from `spawns`, which `manage` leaves to their worker: the spawned agents
+   * and the agents their launchers started. Servers they started keep running. The spawns of one worker name
+   * its agents, so an agent of a later turn of the same owner stays.
+   */
+  async endAgents(owner: OwnedProcessOwner, spawns: ReadonlyArray<Pick<OwnedProcessSpawnReport, "pid" | "spawnedAtMs">>): Promise<void> {
+    if (spawns.length === 0) return;
+    const key = ownedProcessOwnerKey(owner);
+    // A process id holds the PID and the start time, which tells a reused PID apart.
+    const spawned = (processId: string): boolean => {
+      const separator = processId.indexOf("-");
+      const pid = Number(processId.slice(0, separator));
+      const startedAtMs = Number(processId.slice(separator + 1));
+      return spawns.some((spawn) => spawn.pid === pid && startedBySpawn(startedAtMs, spawn.spawnedAtMs, this.startTimeToleranceMs));
+    };
+    // Follows agent parents, also through launchers that exited, up to a spawn of the worker.
+    const fromSpawns = (tracked: TrackedProcess): boolean => {
+      let processId: string | null = tracked.record.processId;
+      for (let steps = 0; processId && steps <= this.tracked.size + this.exitedAgentParents.size; steps += 1) {
+        if (spawned(processId)) return true;
+        const current = this.tracked.get(processId);
+        if (current && current.record.role !== "agent") return false;
+        processId = current ? current.record.parentProcessId : this.exitedAgentParents.get(processId)?.parentProcessId ?? null;
+      }
+      return false;
+    };
+    await this.terminate(() => [...this.tracked.values()].filter((tracked) => tracked.ownerKey === key
+      && tracked.record.role === "agent" && tracked.record.status !== "exited" && fromSpawns(tracked)), true, { onlyThese: true });
+  }
+
   /** Drops what is known about an owner (for example after it was deleted); processes keep running. */
   forgetOwner(owner: OwnedProcessOwner): void {
     const key = ownedProcessOwnerKey(owner);
@@ -318,6 +363,7 @@ export class OwnedProcessRegistry {
       if (ownedProcessOwnerKey(this.pending[index]!.owner) === key) this.pending.splice(index, 1);
     }
     for (const [pid, former] of this.formerParents) if (ownedProcessOwnerKey(former.owner) === key) this.formerParents.delete(pid);
+    for (const [id, exited] of this.exitedAgentParents) if (exited.ownerKey === key) this.exitedAgentParents.delete(id);
     this.ownerCwds.delete(key);
     this.lastEmitted.delete(key);
   }
@@ -419,6 +465,7 @@ export class OwnedProcessRegistry {
   /** Visible for tests: folds one process table into the tracked state. */
   applySnapshot(snapshot: ProcessTableSnapshot): void {
     const tolerance = snapshot.startTimeToleranceMs;
+    this.startTimeToleranceMs = tolerance;
     const byPid = new Map(snapshot.processes.map((entry) => [entry.pid, entry]));
     const touched = new Set<string>();
 
@@ -445,7 +492,7 @@ export class OwnedProcessRegistry {
     for (let index = this.pending.length - 1; index >= 0; index -= 1) {
       const pending = this.pending[index]!;
       const entry = byPid.get(pending.pid);
-      const matches = entry && entry.startedAtMs <= pending.spawnedAtMs + tolerance && entry.startedAtMs >= pending.spawnedAtMs - 10_000;
+      const matches = entry && startedBySpawn(entry.startedAtMs, pending.spawnedAtMs, tolerance);
       if (entry && matches) {
         this.pending.splice(index, 1);
         if (this.findAlive(pending.pid)) continue;
@@ -458,7 +505,7 @@ export class OwnedProcessRegistry {
         this.pending.splice(index, 1);
         // Never seen alive, but a short-lived shell may still have left children behind.
         this.rememberFormerParent(pending.pid, {
-          owner: pending.owner, processId: null, role: pending.role, startedAtMs: pending.spawnedAtMs, endedAtMs: snapshot.takenAtMs, cwd: pending.cwd,
+          owner: pending.owner, processId: spawnProcessId(pending), role: pending.role, startedAtMs: pending.spawnedAtMs, endedAtMs: snapshot.takenAtMs, cwd: pending.cwd,
         });
       }
     }
@@ -554,7 +601,7 @@ export class OwnedProcessRegistry {
     const unseenSpawn = this.pending.find((pending) => pending.pid === entry.ppid);
     const candidates: FormerParent[] = [
       ...(unseenSpawn ? [{
-        owner: unseenSpawn.owner, processId: null, role: unseenSpawn.role, startedAtMs: unseenSpawn.spawnedAtMs, endedAtMs: Number.POSITIVE_INFINITY, cwd: unseenSpawn.cwd,
+        owner: unseenSpawn.owner, processId: spawnProcessId(unseenSpawn), role: unseenSpawn.role, startedAtMs: unseenSpawn.spawnedAtMs, endedAtMs: Number.POSITIVE_INFINITY, cwd: unseenSpawn.cwd,
       }] : []),
       ...(this.formerParents.has(entry.ppid) ? [this.formerParents.get(entry.ppid)!] : []),
     ];
@@ -574,7 +621,9 @@ export class OwnedProcessRegistry {
     const former = options.workspaceEvidenceOnly ? null : this.formerParentFor(entry, tolerance);
     if (former) {
       const role = former.role === "agent" && looksLikeAgentProcess(entry) ? "agent" : "command";
-      const parentId = former.processId && this.tracked.has(former.processId) ? former.processId : null;
+      // An agent keeps the link also to a parent that is no longer tracked: first seen after its launcher
+      // exited, it still leads back to the spawn of its worker.
+      const parentId = this.tracked.has(former.processId) || role === "agent" ? former.processId : null;
       return this.track(entry, former.owner, role, parentId, former.cwd, snapshot);
     }
     // A parent nobody saw: claim the tree only with evidence, i.e. it started while an owner's
@@ -709,7 +758,7 @@ export class OwnedProcessRegistry {
     // Children it started just before exiting may only show up in the next snapshot.
     this.rememberFormerParent(record.pid, {
       owner: record.owner,
-      processId: record.role === "agent" ? null : record.processId,
+      processId: record.processId,
       role: record.role,
       startedAtMs: tracked.startedAtMs,
       endedAtMs: atMs,
@@ -718,6 +767,8 @@ export class OwnedProcessRegistry {
     // An agent that finished its turn is noise once gone; its children stay listed on their own.
     if (record.role === "agent") {
       this.tracked.delete(record.processId);
+      this.exitedAgentParents.set(record.processId, { ownerKey: tracked.ownerKey, parentProcessId: record.parentProcessId });
+      if (this.exitedAgentParents.size > MAX_EXITED_AGENT_PARENTS) this.pruneExitedAgentParents();
       return;
     }
     record.status = "exited";
@@ -726,6 +777,23 @@ export class OwnedProcessRegistry {
     record.exitCode = exitCode;
     record.cpuPercent = null;
     record.ports = [];
+  }
+
+  /**
+   * Keeps the links that a live agent leads through to its spawn, and those of agents that exited recently,
+   * whose children may only show up later. The others are dropped.
+   */
+  private pruneExitedAgentParents(): void {
+    const needed = new Set<string>();
+    const keep = (processId: string | null) => {
+      for (let id = processId; id && !needed.has(id); id = this.exitedAgentParents.get(id)?.parentProcessId ?? null) {
+        if (!this.exitedAgentParents.has(id)) return;
+        needed.add(id);
+      }
+    };
+    for (const tracked of this.tracked.values()) if (tracked.record.role === "agent") keep(tracked.record.parentProcessId);
+    for (const former of this.formerParents.values()) if (former.role === "agent") keep(former.processId);
+    for (const id of this.exitedAgentParents.keys()) if (!needed.has(id)) this.exitedAgentParents.delete(id);
   }
 
   private pruneExited(key: string): void {
@@ -739,7 +807,7 @@ export class OwnedProcessRegistry {
    * Stops the processes `select` picks, and returns them. Selection runs on a fresh snapshot, so
    * children started since the last poll are included and a reused PID is never signalled.
    */
-  private async terminate(select: () => TrackedProcess[], force: boolean): Promise<TrackedProcess[]> {
+  private async terminate(select: () => TrackedProcess[], force: boolean, options?: { onlyThese?: boolean }): Promise<TrackedProcess[]> {
     // Without a fresh table, stop nothing rather than signal what may no longer be the tracked process.
     if (!await this.refresh()) throw new Error(UNVERIFIED_PROCESSES_MESSAGE);
     const targets = select();
@@ -772,7 +840,8 @@ export class OwnedProcessRegistry {
     }
     if (remaining.length > 0) {
       for (const tracked of remaining) tracked.stopRequest = "killed";
-      await terminator.forceExit(remaining.map((tracked) => tracked.record.pid));
+      const forced = remaining.map((tracked) => tracked.record.pid);
+      await (options ? terminator.forceExit(forced, options) : terminator.forceExit(forced));
       await this.waitUntil(() => remaining.every((tracked) => !terminator.isAlive(tracked.record.pid)), 3_000);
     }
     const endedAt = this.now();

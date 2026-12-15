@@ -37,7 +37,7 @@ export interface LimitsProbe {
   resetContext?: { version: string; organization: string; configDir: string; configFile: string };
   message?: string;
 }
-export const fingerprint = (value: string) => createHash("sha256").update(value).digest("hex");
+const fingerprint = (value: string) => createHash("sha256").update(value).digest("hex");
 
 /** One target per local login behind the connected provider accounts. A CLI nobody connected is left out. */
 export function subscriptionTargets(providers: readonly ProviderAccountRecord[], resolveTarget: (target: LimitsTarget) => LimitsTarget | null = (target) => target): LimitsTarget[] {

@@ -14,7 +14,7 @@ export const isQueueFollowUpRemoteArgs = (args: readonly unknown[]): boolean =>
   args.length >= 2 && args.length <= 4 && typeof args[0] === "string" && typeof args[1] === "string" &&
   isOmittableRecord(args[2]) && isOptionalDelivery(args[3]);
 
-export const isFollowUpQueueAction = (value: unknown): boolean => {
+const isFollowUpQueueAction = (value: unknown): boolean => {
   if (!isRecord(value)) return false;
   if (value.type === "resume") return true;
   if (typeof value.queuedFollowUpId !== "string") return false;

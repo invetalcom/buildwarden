@@ -82,6 +82,7 @@ import {
 } from "@buildwarden/shared";
 import { AppController } from "./app-controller";
 import { DesignThemeService } from "./design-theme-service";
+import { DEV_DB_FILE_NAME, DEV_SECRETS_FILE_NAME, PROD_DB_FILE_NAME, PROD_SECRETS_FILE_NAME } from "./development-data";
 import { registerAttentionInboxIpc } from "./attention-inbox-ipc";
 import { flushAppLogger, flushAppLoggerSync, getAppLogDirPath, initializeAppLogger, logError, logInfo, logWarn } from "./logger";
 import { createMainProcessErrorHandlers } from "./main-process-errors";
@@ -109,6 +110,7 @@ import { HeadlessPlatformServices } from "./headless/headless-platform";
 import { currentLaunch, HOST_CHILD_ENV, isHeadlessHost } from "./headless/launch";
 import { RESTART_EXIT_CODE, SUPERVISED_ENV } from "./headless/systemd-unit";
 import { SecretKeyFile } from "./secret-key-file";
+import { createRendererCrashRecovery } from "./renderer-crash-recovery";
 import { createRendererRequestHandler, RENDERER_INDEX_URL, RENDERER_SCHEME } from "./renderer-protocol";
 import { migrateFileOriginRendererStorage } from "./renderer-storage-migration";
 import {
@@ -126,10 +128,6 @@ let mainWindow: BrowserWindow | null = null;
 let mainWindowBootstrapped = false;
 let activeHostBrowser: HostBrowserService | null = null;
 const USE_CUSTOM_WINDOWS_TITLEBAR = process.platform === "win32";
-const PROD_DB_FILE_NAME = "buildwarden.sqlite";
-const DEV_DB_FILE_NAME = "buildwarden_dev.sqlite";
-const PROD_SECRETS_FILE_NAME = "secrets.json";
-const DEV_SECRETS_FILE_NAME = "secrets_dev.json";
 /** Time the renderer gets to draw its first snapshot before optional startup work begins. */
 const FIRST_CONTENT_SETTLE_MS = 300;
 /** Starts optional startup work anyway when the renderer never asks for a snapshot. */
@@ -512,6 +510,10 @@ const bootstrap = async (): Promise<void> => {
     mainWindowBootstrapped = true;
   }
   const windowCreatedAt = Date.now();
+  let firstPaintAfterMs: number | null = null;
+  mainWindow?.once("ready-to-show", () => {
+    firstPaintAfterMs = Date.now() - bootStartedAt;
+  });
 
   const db = new BuildWardenDatabase(getDefaultDatabasePath(dataDirPath, databaseFileName));
   await db.init();
@@ -581,10 +583,12 @@ const bootstrap = async (): Promise<void> => {
   // Settles shortly after the first snapshot is served, so the renderer can draw it before optional
   // startup work (orchestration/loop reconciliation, Tailscale CLI, pull request checks) competes for CPU.
   let markFirstSnapshotServed: () => void = () => undefined;
+  let firstSnapshotServedAfterMs: number | null = null;
   const afterFirstContent = headless ? Promise.resolve() : new Promise<void>((resolve) => {
     const fallback = setTimeout(resolve, FIRST_CONTENT_FALLBACK_MS);
     markFirstSnapshotServed = () => {
       markFirstSnapshotServed = () => undefined;
+      firstSnapshotServedAfterMs = Date.now() - bootStartedAt;
       clearTimeout(fallback);
       setTimeout(resolve, FIRST_CONTENT_SETTLE_MS);
     };
@@ -2545,6 +2549,10 @@ const bootstrap = async (): Promise<void> => {
     handlersReadyAfterMs: Date.now() - bootStartedAt,
     processUptimeMs: Math.round(process.uptime() * 1000),
   });
+  if (!headless) {
+    // Null when the window did not get that far before the startup work went ahead without it.
+    void afterFirstContent.then(() => logInfo("First content timing.", { firstPaintAfterMs, firstSnapshotServedAfterMs }));
+  }
   if (headless && controlServer) {
     await syncRemoteAccessServer();
     await controlServer.start();
@@ -2638,13 +2646,43 @@ const createMainWindow = (scheme: DesignScheme, beforeRendererLoad?: () => Promi
     logWarn("Blocked navigation inside an embedded frame.", { url: details.url.slice(0, 200) });
   });
 
-  mainWindow.webContents.on("render-process-gone", (_event, details) => {
+  const window = mainWindow;
+  const loadRenderer = (): Promise<void> => window.loadURL(process.env.ELECTRON_RENDERER_URL || RENDERER_INDEX_URL);
+  const crashRecovery = createRendererCrashRecovery({
+    reload: () => {
+      if (window.isDestroyed()) return;
+      loadRenderer().catch((error: unknown) => logError("Could not reload the renderer after a crash.", { error }));
+    },
+    askAfterRepeatedCrash: async () => {
+      if (window.isDestroyed()) return "reload";
+      const { response } = await dialog.showMessageBox(window, {
+        type: "error",
+        title: "BuildWarden",
+        message: "The BuildWarden window keeps crashing",
+        detail: "Your runs and chats keep working in the background. Quitting stops them. The log has the details.",
+        buttons: ["Reload", "Quit"],
+        defaultId: 0,
+        cancelId: 0,
+        noLink: true,
+      });
+      return response === 1 ? "quit" : "reload";
+    },
+    quit: () => app.quit(),
+  });
+  window.webContents.on("render-process-gone", (_event, details) => {
     activeHostBrowser?.detachDesktopSurfaces();
     logError("Renderer process exited unexpectedly.", {
       reason: details.reason,
       exitCode: details.exitCode,
     });
+    // Electron finishes handling the lost page first; a load started inside this event can be dropped.
+    setImmediate(() => {
+      crashRecovery.onRendererGone(details.reason).catch((error: unknown) =>
+        logError("Could not recover from a renderer crash.", { error }));
+    });
   });
+  window.on("unresponsive", () => logWarn("The window stopped responding."));
+  window.on("responsive", () => logInfo("The window responds again."));
 
   mainWindow.webContents.on("did-fail-load", (_event, errorCode, errorDescription, validatedUrl, isMainFrame) => {
     logError("Renderer failed to load content.", {
@@ -2659,12 +2697,11 @@ const createMainWindow = (scheme: DesignScheme, beforeRendererLoad?: () => Promi
   mainWindow.webContents.on("did-finish-load", () => applyWindowTheme(currentDesignScheme));
 
   if (process.env.ELECTRON_RENDERER_URL) {
-    void mainWindow.loadURL(process.env.ELECTRON_RENDERER_URL);
+    void loadRenderer();
   } else {
-    const window = mainWindow;
     // The window paints its background meanwhile; the renderer loads once its storage is in place.
     void (beforeRendererLoad?.() ?? Promise.resolve())
-      .then(() => (window.isDestroyed() ? undefined : window.loadURL(RENDERER_INDEX_URL)))
+      .then(() => (window.isDestroyed() ? undefined : loadRenderer()))
       .catch((error: unknown) => logError("Could not load the renderer.", { error }));
   }
 };

@@ -11,7 +11,7 @@ import { AppService } from "./app-service";
 const tokenSecretKey = (hostId: string, mcpUrl: string) => `linked-host-token:${hostId}:${new URL(mcpUrl).origin}`;
 
 /** A host's answer to a tool call; the call failed when the host says so. */
-export class LinkedHostToolError extends Error {}
+class LinkedHostToolError extends Error {}
 
 /**
  * Other BuildWarden hosts this one delegates tasks to. Each is reached through its MCP endpoint

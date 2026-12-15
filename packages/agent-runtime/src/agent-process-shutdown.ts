@@ -32,7 +32,7 @@ const WINDOWS_LIST_SCRIPT =
   "ForEach-Object { [pscustomobject]@{ i = [int]$_.ProcessId; p = [int]$_.ParentProcessId; n = [string]$_.Name; c = $_.CommandLine } } | " +
   "ConvertTo-Json -Compress";
 
-export const parseWindowsProcessList = (json: string): ProcessListEntry[] => {
+const parseWindowsProcessList = (json: string): ProcessListEntry[] => {
   const parsed = JSON.parse(json) as unknown;
   const rows = Array.isArray(parsed) ? parsed : parsed ? [parsed] : [];
   return rows.flatMap((row): ProcessListEntry[] => {
@@ -123,7 +123,7 @@ const signal = (pid: number, name: NodeJS.Signals): boolean => {
  * Whether a process may still be running. Only ESRCH proves it is gone; EPERM (and any other
  * error) leaves it possibly alive, so a shutdown is never reported done on a guess.
  */
-export const mayBeAlive = (pid: number): boolean => {
+const mayBeAlive = (pid: number): boolean => {
   try {
     process.kill(pid, 0);
     return true;

@@ -93,10 +93,13 @@ export class UsageService extends AppService<"settings"> {
       cacheFilePath: join(dirname(this.db.getFilePath()), "cursor-account-usage.json"),
       resolveFetch: async () => await loadProxyAwareFetch(await this.services.settings.resolveNetworkProxyRuntimeConfig()) ?? fetch,
     });
-    this.localSessionUsage ??= new SessionUsageWorkerClient({ cacheFilePath: join(dirname(this.db.getFilePath()), "local-session-usage.json") });
+    this.localSessionUsage ??= new SessionUsageWorkerClient({
+      cacheFilePath: join(dirname(this.db.getFilePath()), "local-session-usage.jsonl"),
+      legacyCacheFilePath: join(dirname(this.db.getFilePath()), "local-session-usage.json"),
+    });
     const [cursor, sessions] = await Promise.all([
       hasCursor ? this.cursorAccountUsage.load(window.since?.getTime() ?? 0) : null,
-      this.localSessionUsage.load(sessionUsageRoots(providers), input.refreshPricing === true),
+      this.localSessionUsage.load(sessionUsageRoots(providers), window.exclude, input.refreshPricing === true),
     ]);
     if (rangeDays === null) {
       let first = Infinity;

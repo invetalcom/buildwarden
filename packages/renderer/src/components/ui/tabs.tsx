@@ -2,7 +2,7 @@ import { useRef, type KeyboardEvent, type ReactNode } from "react";
 import { cn } from "../../lib/cn";
 import { nextTabForKey } from "./tab-keys";
 
-export type TabItem<Value extends string> = {
+type TabItem<Value extends string> = {
   value: Value;
   label: ReactNode;
   icon?: ReactNode;

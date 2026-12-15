@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, 
 
 /** The PR/MR list and the issue list share one remembered width, so switching between them does not jump. */
 const REQUEST_LIST_WIDTH_STORAGE_KEY = "buildwarden:project-pr-mr-request-list-width";
-export const DEFAULT_REQUEST_LIST_WIDTH = 288;
+const DEFAULT_REQUEST_LIST_WIDTH = 288;
 const MIN_REQUEST_LIST_WIDTH = 220;
 const MAX_REQUEST_LIST_WIDTH = 520;
 

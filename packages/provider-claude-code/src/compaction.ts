@@ -9,7 +9,7 @@ import {
  * Measured on Claude Code 2.1.332: a 100k window compacted at about 67k. Used only until the
  * session reports its own threshold.
  */
-export const CLAUDE_COMPACT_RESERVE_TOKENS = 33_000;
+const CLAUDE_COMPACT_RESERVE_TOKENS = 33_000;
 
 /** Share of the threshold that, reached right after compacting, means compaction freed too little. */
 const CLAUDE_COMPACTION_INEFFECTIVE_SHARE = 0.9;

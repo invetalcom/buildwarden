@@ -129,7 +129,7 @@ describe("folder project persistence", () => {
     const task = db.createProjectTask(project.id, { title: "Ship Kanban", prompt: "Build the board", attachments: [attachment] });
 
     expect(task).toMatchObject({ status: "open", runId: null, pullRequestUrl: null, attachments: [attachment] });
-    expect(db.listProjectTasks(project.id)[0]?.attachments).toEqual([attachment]);
+    expect(db.listProjectTasks(project.id)[0]).not.toHaveProperty("attachments");
     const snapshotTask = db.getSnapshot().projects[0]?.tasks[0];
     expect(snapshotTask).toMatchObject({ id: task.id, attachmentCount: 1 });
     expect(JSON.stringify(snapshotTask)).not.toContain(attachment.dataBase64);

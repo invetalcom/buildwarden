@@ -65,7 +65,7 @@ const gitlabVotes = (record: Record<string, unknown>): ProjectForgeIssueReaction
   return reactions;
 };
 
-export const mapGitlabIssue = (record: Record<string, unknown>): ProjectForgeIssueDetails | null => {
+const mapGitlabIssue = (record: Record<string, unknown>): ProjectForgeIssueDetails | null => {
   const number = recordNumber(record, "iid");
   const url = recordString(record, "web_url");
   if (number === null || !url) return null;

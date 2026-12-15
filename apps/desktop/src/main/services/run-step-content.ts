@@ -186,7 +186,7 @@ export const runUserRequests = (
  * by the user. A run's first turn is never one: it holds the run's task, even when a coordinator or
  * the council wrote it.
  */
-export const isInternalTurnMetadata = (metadata: Record<string, unknown>): boolean =>
+const isInternalTurnMetadata = (metadata: Record<string, unknown>): boolean =>
   metadata.commandType !== "initial" &&
   (metadata.source !== "user" || metadata.orchestrationResume === true || Boolean(metadata.prWatchWake) || Boolean(metadata.councilApply));
 

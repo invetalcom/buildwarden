@@ -9,6 +9,9 @@ import { internalsOf } from "./controller-test-internals";
 import { HostEventBus } from "./host-events";
 
 interface CrashableWorker {
+  readonly postMessage: ReturnType<typeof vi.fn>;
+  readonly terminate: ReturnType<typeof vi.fn>;
+  emit(event: string, value: unknown): boolean;
   emitThreadError(error: Error): Promise<void>;
 }
 
@@ -18,7 +21,10 @@ vi.mock("node:worker_threads", async () => {
   const { EventEmitter } = await vi.importActual<typeof import("node:events")>("node:events");
   class Worker extends EventEmitter {
     readonly postMessage = vi.fn();
-    readonly terminate = vi.fn(async () => 1);
+    readonly terminate = vi.fn(async () => {
+      this.emit("exit", 1);
+      return 1;
+    });
     constructor() {
       super();
       workers.instances.push(this);
@@ -73,7 +79,7 @@ const setup = async () => {
     internals.runWorkers.set(run.id, { worker, cancelled: false, providerType: provider.providerType });
     return worker as CrashableWorker;
   };
-  return { db, project, model, internals, runInput, published, start };
+  return { controller, db, project, model, internals, runInput, published, start };
 };
 
 describe("run worker crashes", () => {
@@ -127,6 +133,58 @@ describe("run worker crashes", () => {
 
     expect(published.filter((event) => event.runId === run.id).at(-1)).toMatchObject({ type: "error", title: "Run failed", content: "Worker ran out of memory" });
     expect(db.getRunSteps(run.id).filter((step) => step.eventType === "error")).toHaveLength(1);
+  });
+});
+
+describe("run workers that do not stop", () => {
+  afterEach(() => vi.useRealTimers());
+
+  it("ends a cancelled run whose agent ignores the cancel, so it takes follow-ups again", async () => {
+    const { controller, db, internals, runInput, start } = await setup();
+    const run = db.createRun({ ...runInput, kind: "standard" });
+    const worker = await start(run);
+    vi.useFakeTimers();
+
+    await controller.cancelRun(run.id);
+    await controller.cancelRun(run.id);
+    expect(worker.postMessage).toHaveBeenCalledWith({ type: "cancel" });
+    await vi.advanceTimersByTimeAsync(11_000);
+    expect(internals.runWorkers.has(run.id)).toBe(true);
+    await vi.advanceTimersByTimeAsync(1_500);
+
+    expect(worker.terminate).toHaveBeenCalled();
+    expect(internals.runWorkers.has(run.id)).toBe(false);
+    expect(db.getRun(run.id)).toMatchObject({ status: "cancelled", errorMessage: expect.stringContaining("did not stop in time") as string });
+  });
+
+  it("leaves a cancelled run alone once its agent finished", async () => {
+    const { controller, db, internals, runInput, start } = await setup();
+    const run = db.createRun({ ...runInput, kind: "standard" });
+    const worker = await start(run);
+    vi.useFakeTimers();
+
+    await controller.cancelRun(run.id);
+    worker.emit("message", { type: "error", error: "Run cancelled." });
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(internals.runWorkers.has(run.id)).toBe(false);
+    expect(db.getRun(run.id)).toMatchObject({ status: "cancelled", errorMessage: "Run cancelled." });
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("ends a run whose agent ignores its time limit", async () => {
+    const { db, project, internals, runInput, start } = await setup();
+    db.setSetting(APP_SETTING_KEYS.projectRunDefaults, JSON.stringify({ [project.id]: { maxRunMinutes: 1 } }));
+    const run = db.createRun({ ...runInput, kind: "standard" });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const worker = await start(run);
+
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(worker.postMessage).toHaveBeenCalledWith({ type: "cancel" });
+    await vi.advanceTimersByTimeAsync(12_500);
+
+    expect(internals.runWorkers.has(run.id)).toBe(false);
+    expect(db.getRun(run.id)).toMatchObject({ status: "failed", errorMessage: expect.stringContaining("1 minute") as string });
   });
 });
 

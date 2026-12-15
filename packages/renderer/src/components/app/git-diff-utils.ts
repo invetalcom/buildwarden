@@ -7,7 +7,6 @@ export {
   looksLikeGitDiff,
   normalizeDiffPathSegment,
   summarizeDiffStats,
-  type GitDiffFileStat,
 } from "./git-diff-detect";
 
 /** Untracked files are summarized as `git diff --no-index /dev/null <path>`, which reports them as renamed from here. */

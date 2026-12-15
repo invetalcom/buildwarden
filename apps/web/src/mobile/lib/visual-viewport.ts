@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 
-export const VISUAL_VIEWPORT_HEIGHT_VARIABLE = "--m-visual-viewport-height";
+const VISUAL_VIEWPORT_HEIGHT_VARIABLE = "--m-visual-viewport-height";
 
 /**
  * The height the shell should take while an on-screen keyboard covers part of the page, or null to

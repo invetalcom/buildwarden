@@ -71,11 +71,6 @@ export const saveHostedConnection = async (connection: HostedConnection): Promis
   await withStore<IDBValidKey>("readwrite", (store) => store.put(connection, ACTIVE_KEY));
 };
 
-export const clearHostedConnection = async (): Promise<void> => {
-  if (typeof indexedDB === "undefined") return;
-  await withStore<undefined>("readwrite", (store) => store.delete(ACTIVE_KEY));
-};
-
 /** Migrate the old single connection atomically without revoking its session. */
 export const readInstanceConnections = async (): Promise<InstanceConnection[]> => {
   if (typeof indexedDB === "undefined") return [];

@@ -23,7 +23,7 @@
 import { parseTimestampMs, tokenCount, type UsageRecord } from "./session-usage-common";
 
 // Claude Code uses this model for local placeholders that never reached the API.
-export const CLAUDE_SYNTHETIC_MODEL = "<synthetic>";
+const CLAUDE_SYNTHETIC_MODEL = "<synthetic>";
 
 /**
  * T3 Code writes one record per assistant *content block*, and every one of those records repeats

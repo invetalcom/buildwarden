@@ -82,7 +82,7 @@ const githubMilestone = (record: Record<string, unknown> | null): ProjectForgeIs
 };
 
 /** Maps one REST issue. Returns `null` for pull requests, which the issues endpoint also lists. */
-export const mapGithubIssue = (record: Record<string, unknown>): ProjectForgeIssueDetails | null => {
+const mapGithubIssue = (record: Record<string, unknown>): ProjectForgeIssueDetails | null => {
   if (record.pull_request !== undefined && record.pull_request !== null) return null;
   const number = recordNumber(record, "number");
   const url = recordString(record, "html_url");

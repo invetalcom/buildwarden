@@ -6,7 +6,7 @@ import { ACTIVE_RUN_STATUSES, SELECTED_PROJECT_KEY, SELECTED_RUN_KEY } from "./a
 import { parseMetadataRecord } from "./run-step-content";
 
 /** Where the files of a fork come from. */
-export type RunForkFiles = "turn-snapshot" | "current" | "current-no-snapshot";
+type RunForkFiles = "turn-snapshot" | "current" | "current-no-snapshot";
 
 const FORK_TITLE_MAX_LENGTH = 120;
 
