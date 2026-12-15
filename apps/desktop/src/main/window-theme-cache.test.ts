@@ -5,6 +5,23 @@ import { getDefaultDesignScheme } from "@buildwarden/shared";
 import { expect, it } from "vitest";
 import { WindowThemeCache } from "./window-theme-cache";
 
+it("flushes writes queued while shutdown is waiting for an earlier write", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "bw-theme-cache-"));
+  const path = join(dir, "theme.json");
+  const cache = new WindowThemeCache(path);
+  try {
+    void cache.write(getDefaultDesignScheme("dark"));
+    const flushing = cache.flush();
+    const light = getDefaultDesignScheme("light");
+    void cache.write(light);
+    await flushing;
+    expect(new WindowThemeCache(path).read().id).toBe(light.id);
+  } finally {
+    await cache.flush();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 it("skips identical themes across restarts and preserves write order", async () => {
   const dir = await mkdtemp(join(tmpdir(), "bw-theme-cache-"));
   try {

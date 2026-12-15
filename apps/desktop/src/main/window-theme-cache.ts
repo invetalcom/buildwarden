@@ -38,7 +38,11 @@ export class WindowThemeCache {
     return this.pending;
   }
 
-  flush(): Promise<void> {
-    return this.pending;
+  async flush(): Promise<void> {
+    let pending;
+    do {
+      pending = this.pending;
+      await pending;
+    } while (pending !== this.pending);
   }
 }
