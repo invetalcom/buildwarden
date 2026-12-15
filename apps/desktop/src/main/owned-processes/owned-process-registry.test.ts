@@ -413,6 +413,29 @@ describe("OwnedProcessRegistry actions", () => {
     }
   });
 
+  it("ends the agents of a launcher that exited before they were first seen", async () => {
+    // The launcher shows up in a process table first, or it is gone before the first one.
+    for (const launcherSeen of [true, false]) {
+      const harness = createHarness();
+      harness.registry.registerSpawn(RUN, { pid: 10, role: "agent", spawnedAtMs: 1_000, commandLine: "cmd.exe /c codex app-server" }, "C:\\repo");
+      if (launcherSeen) {
+        harness.current.value = table(1_050, [entry(10, 1, "cmd.exe", 1_000)]);
+        harness.registry.applySnapshot(harness.current.value);
+      }
+      const processes = [
+        entry(11, 10, "codex-x86_64-pc-windows-msvc.exe", 1_100),
+        entry(12, 11, "powershell.exe", 2_000, { commandLine: "powershell.exe -NoProfile -Command \"pnpm dev\"" }),
+      ];
+      for (const process of processes) harness.alive.add(process.pid);
+      harness.current.value = table(3_000, processes);
+      harness.registry.applySnapshot(harness.current.value);
+
+      await harness.registry.endAgents(RUN, [{ pid: 10, spawnedAtMs: 1_000 }]);
+      expect(harness.terminator.forceExit).toHaveBeenCalledWith([11], { onlyThese: true });
+      expect(harness.byPid(RUN, 12)?.status).toBe("running");
+    }
+  });
+
   it("restarts a command in the owner's workspace and captures its output and exit code", async () => {
     const harness = createHarness({ gracefulExit: true });
     seedDevServer(harness);

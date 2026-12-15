@@ -119,6 +119,8 @@ const MAX_EXITED_AGENT_PARENTS = 500;
 /** Whether a process that started then is the one a worker reported spawning then. */
 const startedBySpawn = (startedAtMs: number, spawnedAtMs: number, toleranceMs: number): boolean =>
   startedAtMs <= spawnedAtMs + toleranceMs && startedAtMs >= spawnedAtMs - 10_000;
+/** The process id a reported spawn would have, for links to a spawn that was never seen alive. */
+const spawnProcessId = (spawn: Pick<OwnedProcessSpawnReport, "pid" | "spawnedAtMs">): string => `${String(spawn.pid)}-${String(spawn.spawnedAtMs)}`;
 const FIRST_POLL_DELAY_MS = 400;
 const MAX_EXITED_PER_OWNER = 100;
 const OUTPUT_LIMIT_CHARS = 256 * 1024;
@@ -170,7 +172,8 @@ const PATH_END_BOUNDARY = /[/\s"';,)]/;
 /** A parent that is gone: an exited tracked process, or a reported spawn never seen alive. */
 interface FormerParent {
   owner: OwnedProcessOwner;
-  processId: string | null;
+  /** For a spawn never seen alive: its PID and spawn time, which `endAgents` matches against the spawn. */
+  processId: string;
   role: OwnedProcessRecord["role"];
   startedAtMs: number;
   endedAtMs: number;
@@ -499,7 +502,7 @@ export class OwnedProcessRegistry {
         this.pending.splice(index, 1);
         // Never seen alive, but a short-lived shell may still have left children behind.
         this.rememberFormerParent(pending.pid, {
-          owner: pending.owner, processId: null, role: pending.role, startedAtMs: pending.spawnedAtMs, endedAtMs: snapshot.takenAtMs, cwd: pending.cwd,
+          owner: pending.owner, processId: spawnProcessId(pending), role: pending.role, startedAtMs: pending.spawnedAtMs, endedAtMs: snapshot.takenAtMs, cwd: pending.cwd,
         });
       }
     }
@@ -595,7 +598,7 @@ export class OwnedProcessRegistry {
     const unseenSpawn = this.pending.find((pending) => pending.pid === entry.ppid);
     const candidates: FormerParent[] = [
       ...(unseenSpawn ? [{
-        owner: unseenSpawn.owner, processId: null, role: unseenSpawn.role, startedAtMs: unseenSpawn.spawnedAtMs, endedAtMs: Number.POSITIVE_INFINITY, cwd: unseenSpawn.cwd,
+        owner: unseenSpawn.owner, processId: spawnProcessId(unseenSpawn), role: unseenSpawn.role, startedAtMs: unseenSpawn.spawnedAtMs, endedAtMs: Number.POSITIVE_INFINITY, cwd: unseenSpawn.cwd,
       }] : []),
       ...(this.formerParents.has(entry.ppid) ? [this.formerParents.get(entry.ppid)!] : []),
     ];
@@ -615,7 +618,9 @@ export class OwnedProcessRegistry {
     const former = options.workspaceEvidenceOnly ? null : this.formerParentFor(entry, tolerance);
     if (former) {
       const role = former.role === "agent" && looksLikeAgentProcess(entry) ? "agent" : "command";
-      const parentId = former.processId && this.tracked.has(former.processId) ? former.processId : null;
+      // An agent keeps the link also to a parent that is no longer tracked: first seen after its launcher
+      // exited, it still leads back to the spawn of its worker.
+      const parentId = this.tracked.has(former.processId) || role === "agent" ? former.processId : null;
       return this.track(entry, former.owner, role, parentId, former.cwd, snapshot);
     }
     // A parent nobody saw: claim the tree only with evidence, i.e. it started while an owner's
@@ -750,7 +755,7 @@ export class OwnedProcessRegistry {
     // Children it started just before exiting may only show up in the next snapshot.
     this.rememberFormerParent(record.pid, {
       owner: record.owner,
-      processId: record.role === "agent" ? null : record.processId,
+      processId: record.processId,
       role: record.role,
       startedAtMs: tracked.startedAtMs,
       endedAtMs: atMs,
