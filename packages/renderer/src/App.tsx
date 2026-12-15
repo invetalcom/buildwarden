@@ -1414,7 +1414,8 @@ export const App = () => {
     setStartupAutomationState({ status: "starting", items });
     try {
       await buildwarden.resolveStartupAutomationCatchUp(start ? items.map((item) => item.automationId) : []);
-      if (items.length) await loadSnapshot();
+      // A retry can consume due occurrences even when the first check returned no list.
+      await loadSnapshot();
       setStartupAutomationState({ status: "ready" });
     } catch (caught) {
       const message = caught instanceof Error ? caught.message : "Could not resolve missed automations.";

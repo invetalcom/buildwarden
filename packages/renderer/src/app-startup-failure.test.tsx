@@ -69,14 +69,18 @@ describe("App startup failure", () => {
 
   it("releases scheduled work when a failed startup check is skipped", async () => {
     const release = vi.fn(async () => []);
+    const refreshSnapshot = vi.fn(async () => EMPTY_SNAPSHOT);
     await mount({
-      refreshSnapshot: async () => EMPTY_SNAPSHOT,
+      refreshSnapshot,
       getStartupAutomationCatchUp: async () => { throw new Error("Unavailable"); },
       resolveStartupAutomationCatchUp: release,
     });
     const skip = [...container!.querySelectorAll("button")].find((button) => button.textContent === "Continue without starting");
+    refreshSnapshot.mockClear();
     await act(async () => skip!.click());
     expect(release).toHaveBeenCalledWith([]);
+    expect(refreshSnapshot).toHaveBeenCalledOnce();
+    expect(refreshSnapshot.mock.invocationCallOrder[0]).toBeGreaterThan(release.mock.invocationCallOrder[0]!);
     expect(container?.textContent).not.toContain("Continue without starting");
   });
 
