@@ -1489,7 +1489,8 @@ export class BuildWardenDatabase {
   searchProjectHistory(projectId: string, query: string, offset: number) {
     const useIndex = this.historySearchIndex === "fts" && Array.from(query).length >= 3;
     // Steps written since the last indexing pass become searchable before this query runs.
-    if (useIndex) this.drainHistorySearchQueue(5_000);
+    const queued = useIndex ? this.drainHistorySearchQueue(5_000)
+      : this.historySearchIndex === "fts" && Boolean(this.first("select 1 from history_index_queue limit 1"));
     const match = `"${query.replaceAll('"', '""')}"`;
     const rows = this.all<{ kind: "run" | "chat"; id: string; prompt: string; summary: string; status: string; snippet: string | null }>(
       `with entries as (
@@ -1519,7 +1520,7 @@ export class BuildWardenDatabase {
       items,
       nextOffset: rows.length > 20 ? offset + 20 : null,
       searchedTranscripts: useIndex,
-      ...(this.historySearchIndex === "fts" && !this.historySearchBackfillComplete() ? { indexIncomplete: true } : {}),
+      ...(this.historySearchIndex === "fts" && (queued || !this.historySearchBackfillComplete()) ? { indexIncomplete: true } : {}),
     };
   }
 

@@ -30,6 +30,25 @@ const fixture = async () => {
 };
 
 describe("transcript search", () => {
+  it("reports remaining queued updates even after backfill finished", async () => {
+    const { db, project, runInput } = await fixture();
+    const run = db.createRun({ ...runInput, projectId: project.id, prompt: "Queue" });
+    while (db.backfillHistorySearchIndex()) { /* finish the original backfill */ }
+    const raw = new DatabaseSync(db.getFilePath());
+    try {
+      raw.prepare(`with recursive n(i) as (values(1) union all select i+1 from n where i<5001)
+        insert into run_steps (id, run_id, event_type, title, content, created_at)
+        select printf('%05d',i), ?, 'output', 'Step', case when i=5001 then 'needle' else '' end, ? from n`).run(run.id, run.createdAt);
+    } finally {
+      raw.close();
+    }
+    expect(db.searchProjectHistory(project.id, "needle", 0)).toMatchObject({ items: [], indexIncomplete: true });
+    expect(db.backfillHistorySearchIndex()).toBe(false);
+    const result = db.searchProjectHistory(project.id, "needle", 0);
+    expect(result.items).toHaveLength(1);
+    expect(result.indexIncomplete).toBeUndefined();
+  });
+
   it("finds a decision inside a run's agent output, with a snippet, only in its own project", async () => {
     const { db, project, other, runInput, search } = await fixture();
     const run = db.createRun({ ...runInput, projectId: project.id, prompt: "Refactor storage" });
