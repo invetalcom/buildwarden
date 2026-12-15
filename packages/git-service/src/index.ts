@@ -885,11 +885,6 @@ const mergeNumstatFiles = (groups: readonly RunWorktreeDiffFileStat[][]): RunWor
 export const isDependencyLinkPath = (dependencyLinks: readonly string[]) => (path: string): boolean =>
   dependencyLinks.some((link) => path === link || path.startsWith(`${link}/`));
 
-const withoutDependencyLinks = async (worktreePath: string, paths: readonly string[]): Promise<string[]> => {
-  const isDependencyLink = isDependencyLinkPath(await listWorktreeDependencyLinks(worktreePath));
-  return paths.filter((path) => !isDependencyLink(path));
-};
-
 /**
  * Changed-file statistics without constructing a complete unified patch. They compare the files with the
  * last commit, as a commit of everything would: an edit that was staged and then taken back is no change.
@@ -2235,9 +2230,13 @@ export class GitService {
       throw new Error(`Could not find a merge base between HEAD and "${trimmedTargetBranch}".`);
     }
 
+    // An agent's `git add -A` may stage the shared dependency links; the PR leaves them out like a commit does.
+    const dependencyLinks = await listWorktreeDependencyLinks(worktreePath);
+    const isDependencyLink = isDependencyLinkPath(dependencyLinks);
+    const withoutLinks = dependencyLinks.length > 0 ? [".", ...dependencyLinks.map((link) => `:(exclude)${link}`)] : [];
     const [status, trackedDiff, commitLog] = await Promise.all([
       git.status(),
-      runGitRaw(git, ["diff", "--find-renames", mergeBase, "--"]),
+      runGitRaw(git, ["diff", "--find-renames", mergeBase, "--", ...withoutLinks]),
       runGitRaw(git, ["log", "--format=%H%x09%s", `${mergeBase}..HEAD`]),
     ]);
     const sections: string[] = [];
@@ -2245,7 +2244,7 @@ export class GitService {
     if (normalizedTrackedDiff) {
       sections.push(normalizedTrackedDiff);
     }
-    sections.push(...await renderUntrackedDiffSections(worktreePath, await withoutDependencyLinks(worktreePath, status.not_added)));
+    sections.push(...await renderUntrackedDiffSections(worktreePath, status.not_added.filter((path) => !isDependencyLink(path))));
 
     const commits = commitLog
       .split(/\r?\n/)
@@ -2262,7 +2261,7 @@ export class GitService {
       targetRef,
       mergeBase,
       commits,
-      hasOpenChanges: !status.isClean(),
+      hasOpenChanges: status.files.some((file) => !isDependencyLink(file.path)),
       diff: sections.join("\n\n"),
     };
   }
