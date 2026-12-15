@@ -4,7 +4,10 @@ import type { ResponseCitation } from "./response-citation";
 import type { ComposerDraft } from "./use-composer-draft";
 import { browserElementReservedFileSlots } from "./browser-element-attachments";
 
-export function useResponseCitation(draft: ComposerDraft, inputRef: RefObject<HTMLTextAreaElement | null>, disabled: boolean) {
+/** The draft fields a citation needs; a page may pass a draft without its live prompt. */
+type CitationDraft = Pick<ComposerDraft, "blocked" | "submitting" | "setFiles" | "files" | "captures">;
+
+export function useResponseCitation(draft: CitationDraft, inputRef: RefObject<HTMLTextAreaElement | null>, disabled: boolean) {
   const pending = useRef(new Set<string>());
   const { blocked, submitting, setFiles, files } = draft;
   const currentDraft = useRef(draft);

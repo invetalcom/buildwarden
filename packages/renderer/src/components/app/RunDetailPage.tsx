@@ -8,7 +8,8 @@ import { hasCouncilSurface, useCouncilPanelRequest } from "./use-council";
 import { RunWorkspaceSetupCard } from "./RunWorkspaceSetupCard";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { useBuildWardenClient } from "../../lib/buildwarden-client";
-import { useComposerDraft } from "../../lib/use-composer-draft";
+import { useComposerDraftControls } from "../../lib/use-composer-draft";
+import { ComposerDraftPrompt } from "./ComposerDraftPrompt";
 import { ComposerDraftStatus } from "./ComposerDraftStatus";
 import {
   appendChatAttachmentFiles,
@@ -306,8 +307,9 @@ export const RunDetailPage = ({
 }: RunDetailPageProps) => {
   const buildwarden = useBuildWardenClient();
   const readOnly = !buildwarden.capabilities.runMutations;
-  const draft = useComposerDraft("run", runDetail.run.id);
-  const { prompt: followUpPrompt, setPrompt: setFollowUpPrompt, files: followUpFiles, setFiles: setFollowUpFiles,
+  // The page does not follow the prompt itself: typing re-renders only the composer below.
+  const draft = useComposerDraftControls("run", runDetail.run.id);
+  const { setPrompt: setFollowUpPrompt, files: followUpFiles, setFiles: setFollowUpFiles,
     captures: browserElementCaptures, setCaptures: setBrowserElementCaptures } = draft;
   const browserElementCapturesRef = useLatestRef(browserElementCaptures);
   const followUpInputRef = useRef<HTMLTextAreaElement | null>(null);
@@ -774,7 +776,8 @@ export const RunDetailPage = ({
   }, [browserElementCapturesRef, buildwarden, draft.loading, draft.readOnly, draft.submitting, followUpFiles, runDetail.run.id, setBrowserElementCaptures]);
 
   const handleFollowUpSubmit = async (delivery: FollowUpDelivery = primaryFollowUpDelivery) => {
-    const trimmed = followUpPrompt.trim();
+    const submitted = draft.currentSnapshot();
+    const trimmed = submitted.prompt.trim();
     if (hasAttachedFindings && !trimmed) return;
     if ((!trimmed && followUpFiles.length === 0 && browserElementCaptures.length === 0) || busy || rewinding || draft.blocked || draft.submitting || runDetail.pendingRewind) {
       return;
@@ -782,7 +785,7 @@ export const RunDetailPage = ({
     if (isRunActive && !followUpsQueue) {
       return;
     }
-    const releaseSubmission = draft.beginSubmission();
+    const releaseSubmission = draft.beginSubmission(submitted);
     if (!releaseSubmission) return;
     let attachments: ChatAttachmentPayload[] | undefined;
     try {
@@ -822,7 +825,7 @@ export const RunDetailPage = ({
       } else {
         await onFollowUpRun(runDetail.run, trimmed, followUpOptions);
       }
-      draft.clearSubmitted(draft);
+      draft.clearSubmitted(submitted);
       if (browserElementCaptures.length > 0) {
         await buildwarden.runBrowserAction({ runId: runDetail.run.id, action: "clear-annotations" })
           .then(() => buildwarden.runBrowserAction({ runId: runDetail.run.id, action: "cancel-inspect" }))
@@ -2098,7 +2101,7 @@ export const RunDetailPage = ({
               }}
             />
           ) : null}
-          {!readOnly ? <RunComposer
+          {!readOnly ? <ComposerDraftPrompt kind="run" entityId={runDetail.run.id}>{(followUpPrompt) => <RunComposer
             commandContext="follow-up"
             skillSession={{ kind: "run", id: runDetail.run.id }}
             projectId={runDetail.run.projectId}
@@ -2174,7 +2177,7 @@ export const RunDetailPage = ({
             onExecutionModeChange={setSelectedExecutionMode}
             yoloMode={selectedYoloMode}
             onYoloModeChange={setSelectedYoloMode}
-          /> : null}
+          />}</ComposerDraftPrompt> : null}
         </div>
       </div>
     </div>

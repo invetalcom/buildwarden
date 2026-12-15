@@ -1,6 +1,8 @@
 import type { ComposerDraft } from "../../lib/use-composer-draft";
 
-export function ComposerDraftStatus({ draft }: { draft: ComposerDraft }) {
+type DraftStatusFields = Pick<ComposerDraft, "readOnly" | "loading" | "saving" | "error" | "missing" | "acquiringLock" | "removeMissing">;
+
+export function ComposerDraftStatus({ draft }: { draft: DraftStatusFields }) {
   if (!draft.readOnly && !draft.loading && !draft.saving && !draft.error && draft.missing.length === 0) return null;
   return <div className="px-3 py-1 text-xs text-[var(--ec-muted)]" role={draft.error || draft.missing.length ? "alert" : "status"}>
     {draft.readOnly && !draft.error ? <span>{draft.acquiringLock ? "Opening draft… " : "This draft is open in another window. Close that composer to edit here. "}</span> : null}

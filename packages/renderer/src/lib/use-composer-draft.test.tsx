@@ -8,7 +8,7 @@ import { BuildWardenClientProvider } from "./buildwarden-client";
 import type { BuildWardenClient } from "./buildwarden-client-core";
 import { InstanceContextProvider, type InstanceContextValue } from "./instance-context";
 import { scopedId } from "./instance-identity";
-import { useComposerDraft, type ComposerDraft } from "./use-composer-draft";
+import { useComposerDraft, useComposerDraftControls, useComposerDraftPrompt, type ComposerDraft, type ComposerDraftControls } from "./use-composer-draft";
 import { composerDraftStore, composerDraftKey } from "./composer-draft-store";
 
 let root: Root;
@@ -123,4 +123,33 @@ it("scopes new chats to the active host and existing runs to their owner", async
   expect(draft.prompt).toBe("");
   await render("new-chat", undefined, context);
   expect(draft.prompt).toBe("New chat on A");
+});
+
+it("keeps a page that reads draft controls still while only the prompt changes", async () => {
+  let controls: ComposerDraftControls | undefined;
+  let pageRenders = 0;
+  let promptRenders = 0;
+  const Prompt = () => { promptRenders += 1; return <span data-prompt="">{useComposerDraftPrompt("run", "run-1")}</span>; };
+  const Page = () => {
+    pageRenders += 1;
+    controls = useComposerDraftControls("run", "run-1");
+    return <Prompt />;
+  };
+  await act(() => root.render(<BuildWardenClientProvider client={client}><Page /></BuildWardenClientProvider>));
+  await act(async () => { await vi.waitFor(() => expect(controls?.readOnly).toBe(false)); });
+  const pageBefore = pageRenders;
+  const promptBefore = promptRenders;
+
+  await act(() => controls!.setPrompt("h"));
+  await act(() => controls!.setPrompt("hello"));
+
+  expect(pageRenders).toBe(pageBefore);
+  expect(promptRenders).toBe(promptBefore + 2);
+  expect(container.querySelector("[data-prompt]")?.textContent).toBe("hello");
+  expect(controls!.currentSnapshot().prompt).toBe("hello");
+  expect("prompt" in controls!).toBe(false);
+
+  await act(() => controls!.setFiles([new File(["notes"], "notes.txt")]));
+  expect(pageRenders).toBeGreaterThan(pageBefore);
+  expect(controls!.files.map((file) => file.name)).toEqual(["notes.txt"]);
 });
