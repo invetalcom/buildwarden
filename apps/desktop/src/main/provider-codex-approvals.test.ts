@@ -8,6 +8,22 @@ import type { HarnessRunChunk, RunUserInputAnswers, RunUserInputRequest, ShellAp
 import { CodexAppServerSession } from "@buildwarden/provider-codex-cli";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+/** Holds the next read of a file with this name after it has read the file, until `release` resolves. */
+const readGate = vi.hoisted(() => ({ hold: null as null | { name: string; release: Promise<void> } }));
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs/promises")>();
+  const readFile = (async (...args: Parameters<typeof actual.readFile>) => {
+    const content = await actual.readFile(...args);
+    const hold = readGate.hold;
+    if (hold && String(args[0]).endsWith(hold.name)) {
+      readGate.hold = null;
+      await hold.release;
+    }
+    return content;
+  }) as typeof actual.readFile;
+  return { ...actual, readFile, default: { ...actual, readFile } };
+});
+
 const sessions: CodexAppServerSession[] = [];
 afterEach(() => { for (const session of sessions.splice(0)) session.stop(); });
 
@@ -176,8 +192,11 @@ describe("Codex file change snapshots", () => {
       const stdin = new PassThrough();
       const chunks: HarnessRunChunk[] = [];
       // Codex applies the patch as soon as BuildWarden accepts it.
+      let accepted = false;
       stdin.on("data", (data) => {
-        if (String(data).includes("\"accept\"")) writeFileSync(join(cwd, "notes.txt"), "new line\n");
+        if (!String(data).includes("\"accept\"")) return;
+        writeFileSync(join(cwd, "notes.txt"), "new line\n");
+        accepted = true;
       });
       const child = Object.assign(new EventEmitter(), {
         stdout, stdin, stderr: new PassThrough(), killed: true, kill: () => true,
@@ -187,9 +206,7 @@ describe("Codex file change snapshots", () => {
       const item = { type: "fileChange", id: "change-1", status: "inProgress", changes: [{ path: join(cwd, "notes.txt"), kind: { type: "update" } }] };
       stdout.write(`${JSON.stringify({ method: "item/started", params: { threadId: "thread", item } })}\n`);
       stdout.write(`${JSON.stringify({ id: "approve", method: "item/fileChange/requestApproval", params: { threadId: "thread", itemId: "change-1" } })}\n`);
-      await vi.waitFor(() => expect(chunks.some((chunk) => chunk.type === "tool-call")).toBe(true));
-      // The completion may arrive before the reads have finished.
-      await new Promise((resolve) => setTimeout(resolve, 50));
+      await vi.waitFor(() => expect(accepted).toBe(true));
       stdout.write(`${JSON.stringify({ method: "item/completed", params: { threadId: "thread", item: { ...item, status: "completed" } } })}\n`);
 
       await vi.waitFor(() => expect(chunks.some((chunk) => chunk.type === "diff-updated")).toBe(true));
@@ -197,6 +214,39 @@ describe("Codex file change snapshots", () => {
       expect(diff?.value).toContain("-old line");
       expect(diff?.value).toContain("+new line");
     } finally {
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+
+  it("builds the diff of a change applied without approval only after its old text was read", async () => {
+    const cwd = mkdtempSync(join(tmpdir(), "buildwarden-codex-change-"));
+    let release!: () => void;
+    try {
+      writeFileSync(join(cwd, "notes.txt"), "old line\n");
+      // The read of the old text has its content but has not finished when the completion arrives.
+      readGate.hold = { name: "notes.txt", release: new Promise<void>((resolve) => { release = resolve; }) };
+      const stdout = new PassThrough();
+      const chunks: HarnessRunChunk[] = [];
+      const child = Object.assign(new EventEmitter(), {
+        stdout, stdin: new PassThrough(), stderr: new PassThrough(), killed: true, kill: () => true,
+      }) as unknown as ChildProcessWithoutNullStreams;
+      sessions.push(new CodexAppServerSession(child, "thread", cwd, undefined, undefined, (chunk) => chunks.push(chunk)));
+      const item = { type: "fileChange", id: "change-2", status: "inProgress", changes: [{ path: join(cwd, "notes.txt"), kind: { type: "update" } }] };
+      stdout.write(`${JSON.stringify({ method: "item/started", params: { threadId: "thread", item } })}\n`);
+      await vi.waitFor(() => expect(readGate.hold).toBeNull());
+      writeFileSync(join(cwd, "notes.txt"), "new line\n");
+      stdout.write(`${JSON.stringify({ method: "item/completed", params: { threadId: "thread", item: { ...item, status: "completed" } } })}\n`);
+
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(chunks.some((chunk) => chunk.type === "diff-updated")).toBe(false);
+      release();
+      await vi.waitFor(() => expect(chunks.some((chunk) => chunk.type === "diff-updated")).toBe(true));
+      const diff = chunks.find((chunk) => chunk.type === "diff-updated");
+      expect(diff?.value).toContain("-old line");
+      expect(diff?.value).toContain("+new line");
+    } finally {
+      release?.();
+      readGate.hold = null;
       rmSync(cwd, { recursive: true, force: true });
     }
   });
