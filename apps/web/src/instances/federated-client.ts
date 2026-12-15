@@ -5,7 +5,7 @@ import type { InstanceManager, ConnectedInstance } from "./instance-manager";
 
 type Method = keyof DesktopApi;
 type Callable = (...args: unknown[]) => unknown;
-const AGGREGATE_READS = new Set<Method>(["getAttentionInbox", "getBookmarksWithSteps", "getChatBookmarksWithSteps", "listBookmarkEntries", "listChats", "listChatsWithSteps", "searchBookmarks", "searchChats", "searchRunUserInput"]);
+const AGGREGATE_READS = new Set<Method>(["getAttentionInbox", "listBookmarkEntries", "listChats", "searchBookmarks", "searchChats", "searchRunUserInput"]);
 // These return bare ids, which carry no field name to recognize them by.
 const ID_LIST_READS = new Set<Method>(["searchBookmarks", "searchChats", "searchRunUserInput"]);
 // Each of these searches the unloaded steps of one list. A host that cannot answer leaves the search incomplete.

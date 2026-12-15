@@ -13,9 +13,6 @@ import {
   expandRemoteSnapshot,
   parseRunWorkspaceLayoutsSetting,
   type AppSnapshot,
-  type BookmarkListEntry,
-  type BookmarkRecord,
-  type ChatBookmarkRecord,
   type RemoteApiMethod,
   type RemoteApiMethodArgs,
   type RemoteApiMethodResult,
@@ -26,9 +23,7 @@ import {
   type RemoteStreamEventType,
   type RemoteWebSocketServerMessage,
 } from "@buildwarden/shared";
-import { bookmarkMatchesSearch } from "./bookmark-search";
 import type { BuildWardenClient, BuildWardenClientCapabilities } from "./buildwarden-client-core";
-import { chatDetailMatchesSearch } from "./chat-search";
 import {
   REMOTE_BROWSER_METHODS,
   REMOTE_MUTATION_METHODS,
@@ -78,12 +73,6 @@ const withOlderHostFallback = async <Result>(call: () => Promise<Result>, olderH
     if (!(error instanceof RemoteOperationError) || error.code !== "method-not-found") throw error;
     return olderHost();
   }
-};
-
-const withoutSteps = (bookmark: BookmarkRecord | ChatBookmarkRecord): BookmarkListEntry => {
-  const entry: Partial<BookmarkRecord | ChatBookmarkRecord> = { ...bookmark };
-  delete entry.steps;
-  return entry as BookmarkListEntry;
 };
 
 export const remoteDraftScope = (baseUrl?: string): string => {
@@ -518,7 +507,7 @@ export const createRemoteBuildWardenClient = (options: RemoteBuildWardenClientOp
       args: wireArgs,
       ...(idempotencyKey ? { idempotencyKey } : {}),
     });
-    const backgroundRead = ["getSnapshot", "refreshSnapshot", "refreshSnapshotIfChanged", "getAttentionInbox", "getBookmarksWithSteps", "getChatBookmarksWithSteps"].includes(method);
+    const backgroundRead = ["getSnapshot", "refreshSnapshot", "refreshSnapshotIfChanged", "getAttentionInbox"].includes(method);
     const send = () => {
       if (idempotencyKey && options.canSendMutations?.() === false) {
         throw new Error("This instance is not connected. Reconnect it before making changes.");
@@ -553,15 +542,12 @@ export const createRemoteBuildWardenClient = (options: RemoteBuildWardenClientOp
     }
     const payload = await response.json() as RemoteRpcResponse;
     if (!payload.ok) {
+      if (payload.error.code === "method-not-found" && ["listBookmarkEntries", "getBookmarkWithSteps", "searchBookmarks", "listChats", "searchChats"].includes(method)) {
+        throw new RemoteOperationError("Update the BuildWarden host to list or search history without downloading every transcript.", payload.error.code);
+      }
       throw new RemoteOperationError(payload.error.message, payload.error.code);
     }
     return payload.result as RemoteApiMethodResult<Method>;
-  };
-
-  /** Every saved run and chat with its steps: all that a host without the lighter operations offers. */
-  const loadBookmarksWithSteps = async (): Promise<Array<BookmarkRecord | ChatBookmarkRecord>> => {
-    const [runs, chats] = await Promise.all([invoke("getBookmarksWithSteps", []), invoke("getChatBookmarksWithSteps", [])]);
-    return [...runs, ...chats].sort((left, right) => right.bookmarkedAt.localeCompare(left.bookmarkedAt));
   };
 
   // The last snapshot a conditional refresh returned, for polls that find it unchanged.
@@ -603,31 +589,6 @@ export const createRemoteBuildWardenClient = (options: RemoteBuildWardenClientOp
     capabilities,
     getSnapshot: () => loadSnapshot("getSnapshot"),
     refreshSnapshot: () => loadSnapshot("refreshSnapshot"),
-    listBookmarkEntries: () => withOlderHostFallback(
-      () => invoke("listBookmarkEntries", []),
-      async () => (await loadBookmarksWithSteps()).map(withoutSteps),
-    ),
-    getBookmarkWithSteps: (bookmarkId) => withOlderHostFallback(
-      () => invoke("getBookmarkWithSteps", [bookmarkId]),
-      async () => (await loadBookmarksWithSteps()).find((bookmark) => bookmark.id === bookmarkId) ?? null,
-    ),
-    searchBookmarks: (query) => withOlderHostFallback(
-      () => invoke("searchBookmarks", [query]),
-      // Like the host's own search, an empty text matches nothing (the page filters treat it as "show all").
-      async () => query.trim()
-        ? (await loadBookmarksWithSteps()).filter((bookmark) => bookmarkMatchesSearch(bookmark, query)).map((bookmark) => bookmark.id)
-        : [],
-    ),
-    listChats: () => withOlderHostFallback(
-      () => invoke("listChats", []),
-      async () => (await invoke("listChatsWithSteps", [])).map((detail) => detail.chat),
-    ),
-    searchChats: (query) => withOlderHostFallback(
-      () => invoke("searchChats", [query]),
-      async () => query.trim()
-        ? (await invoke("listChatsWithSteps", [])).filter((detail) => chatDetailMatchesSearch(detail, query)).map((detail) => detail.chat.id)
-        : [],
-    ),
     countContextTokens: (prompt, history) => withOlderHostFallback(
       () => invoke("countContextTokens", [prompt, history]),
       async () => null,

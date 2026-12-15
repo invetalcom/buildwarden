@@ -380,12 +380,10 @@ export class AppController
   addBookmark(runId: string) { return this.services.organization.addBookmark(runId); }
   removeBookmark(runId: string) { return this.services.organization.removeBookmark(runId); }
   removeBookmarkById(bookmarkId: string) { return this.services.organization.removeBookmarkById(bookmarkId); }
-  getBookmarksWithSteps() { return this.services.organization.getBookmarksWithSteps(); }
   addChatBookmark(chatId: string) { return this.services.organization.addChatBookmark(chatId); }
   removeChatBookmark(chatId: string) { return this.services.organization.removeChatBookmark(chatId); }
   removeChatBookmarkById(bookmarkId: string) { return this.services.organization.removeChatBookmarkById(bookmarkId); }
   isChatBookmarked(chatId: string) { return this.services.organization.isChatBookmarked(chatId); }
-  getChatBookmarksWithSteps() { return this.services.organization.getChatBookmarksWithSteps(); }
   listBookmarkEntries() { return this.services.organization.listBookmarkEntries(); }
   getBookmarkWithSteps(bookmarkId: string) { return this.services.organization.getBookmarkWithSteps(bookmarkId); }
   searchBookmarks(query: string) { return this.services.organization.searchBookmarks(query); }
@@ -460,7 +458,6 @@ export class AppController
     return this.services.chats.followUpChat(chatId, prompt, options, extraLogMetadata);
   }
   listChats() { return this.services.chats.listChats(); }
-  listChatsWithSteps() { return this.services.chats.listChatsWithSteps(); }
   searchChats(query: string) { return this.services.chats.searchChats(query); }
   deleteChat(chatId: string) { return this.services.chats.deleteChat(chatId); }
   cancelChat(chatId: string) { return this.services.chats.cancelChat(chatId); }

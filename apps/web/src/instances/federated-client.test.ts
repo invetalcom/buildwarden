@@ -35,7 +35,6 @@ const setup = () => {
     createRun: vi.fn(async () => ({ id: "new", projectId: "project" })),
     followUpRun: vi.fn(async () => ({ id: "run" })),
     deleteRun: vi.fn(async () => undefined), setAppSetting: vi.fn(async () => undefined),
-    listChatsWithSteps: vi.fn(async () => [{ chat: { id: "chat" }, steps: [] }] ),
     listChats: vi.fn(async () => [{ id: "chat" }]),
     searchChats: vi.fn(async () => ["chat"]),
     listBookmarkEntries: vi.fn(async () => [{ id: "saved", originalRunId: "run", bookmarkedAt: "2026-10-28T10:00:00Z" }]),
@@ -204,12 +203,12 @@ describe("integrated multi-instance workspace", () => {
     await expect(client.deleteRun(scopedId("b", "run"))).rejects.toThrow("not connected");
     expect(a.deleteRun).not.toHaveBeenCalled(); expect(b.deleteRun).not.toHaveBeenCalled();
   });
-  it("combines search and chat history and preserves cached history during an outage", async () => {
+  it("combines search and chat lists and preserves cached lists during an outage", async () => {
     const { client, b } = setup();
     expect(await client.searchRunUserInput("hello")).toEqual([scopedId("a", "run"), scopedId("b", "run")]);
-    expect((await client.listChatsWithSteps()).map((item) => item.chat.id)).toEqual([scopedId("a", "chat"), scopedId("b", "chat")]);
-    b.listChatsWithSteps.mockRejectedValueOnce(new Error("offline"));
-    expect(await client.listChatsWithSteps()).toHaveLength(2);
+    expect((await client.listChats()).map((item) => item.id)).toEqual([scopedId("a", "chat"), scopedId("b", "chat")]);
+    b.listChats.mockRejectedValueOnce(new Error("offline"));
+    expect(await client.listChats()).toHaveLength(2);
   });
   it("lists and searches saved items and chats on every host and opens one on its own host", async () => {
     const { client, a, b } = setup();

@@ -4,7 +4,6 @@ import {
   type ChatHistoryPage,
   type ChatInput,
   type ChatRecord,
-  type ChatSearchDetail,
   type ChatStepRecord,
   type FollowUpChatOptions,
   isSkillSelection,
@@ -447,10 +446,6 @@ export class ChatService extends AppService<
 
   async listChats(): Promise<ChatRecord[]> {
     return this.db.listAllChats("standalone");
-  }
-
-  async listChatsWithSteps(): Promise<ChatSearchDetail[]> {
-    return this.db.listChatsWithSteps();
   }
 
   async searchChats(query: string): Promise<string[]> {

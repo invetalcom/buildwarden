@@ -6138,12 +6138,10 @@ export interface DesktopApi {
   removeBookmark(runId: string): Promise<void>;
   removeBookmarkById(bookmarkId: string): Promise<void>;
   isBookmarked(runId: string): Promise<boolean>;
-  getBookmarksWithSteps(): Promise<BookmarkRecord[]>;
   addChatBookmark(chatId: string): Promise<void>;
   removeChatBookmark(chatId: string): Promise<void>;
   removeChatBookmarkById(bookmarkId: string): Promise<void>;
   isChatBookmarked(chatId: string): Promise<boolean>;
-  getChatBookmarksWithSteps(): Promise<ChatBookmarkRecord[]>;
   /** Saved runs and chats without their steps, newest first. */
   listBookmarkEntries(): Promise<BookmarkListEntry[]>;
   /** One saved run or chat with its steps; null when it no longer exists. */
@@ -6168,7 +6166,6 @@ export interface DesktopApi {
   queueChatFollowUp(chatId: string, prompt: string, options?: FollowUpChatOptions, delivery?: FollowUpDelivery): Promise<FollowUpQueueResult>;
   updateChatFollowUpQueue(chatId: string, action: FollowUpQueueAction): Promise<FollowUpQueueResult>;
   listChats(): Promise<ChatRecord[]>;
-  listChatsWithSteps(): Promise<ChatSearchDetail[]>;
   /** Ids of the standalone chats whose title, prompt or steps contain the text. */
   searchChats(query: string): Promise<string[]>;
   deleteChat(chatId: string): Promise<void>;
@@ -6554,9 +6551,6 @@ export type RemoteOperationMap = {
   getChatDetail: DesktopApi["getChatDetail"];
   getEarlierChatHistory: DesktopApi["getEarlierChatHistory"];
   listChats: DesktopApi["listChats"];
-  listChatsWithSteps: DesktopApi["listChatsWithSteps"];
-  getBookmarksWithSteps: DesktopApi["getBookmarksWithSteps"];
-  getChatBookmarksWithSteps: DesktopApi["getChatBookmarksWithSteps"];
   listBookmarkEntries: DesktopApi["listBookmarkEntries"];
   getBookmarkWithSteps: DesktopApi["getBookmarkWithSteps"];
   searchBookmarks: DesktopApi["searchBookmarks"];
@@ -7126,12 +7120,10 @@ export const IPC_CHANNELS = {
   removeBookmark: "buildwarden:remove-bookmark",
   removeBookmarkById: "buildwarden:remove-bookmark-by-id",
   isBookmarked: "buildwarden:is-bookmarked",
-  getBookmarksWithSteps: "buildwarden:get-bookmarks-with-steps",
   addChatBookmark: "buildwarden:add-chat-bookmark",
   removeChatBookmark: "buildwarden:remove-chat-bookmark",
   removeChatBookmarkById: "buildwarden:remove-chat-bookmark-by-id",
   isChatBookmarked: "buildwarden:is-chat-bookmarked",
-  getChatBookmarksWithSteps: "buildwarden:get-chat-bookmarks-with-steps",
   listBookmarkEntries: "buildwarden:list-bookmark-entries",
   getBookmarkWithSteps: "buildwarden:get-bookmark-with-steps",
   searchBookmarks: "buildwarden:search-bookmarks",
@@ -7150,7 +7142,6 @@ export const IPC_CHANNELS = {
   queueChatFollowUp: "buildwarden:queue-chat-follow-up",
   updateChatFollowUpQueue: "buildwarden:update-chat-follow-up-queue",
   listChats: "buildwarden:list-chats",
-  listChatsWithSteps: "buildwarden:list-chats-with-steps",
   searchChats: "buildwarden:search-chats",
   deleteChat: "buildwarden:delete-chat",
   cancelChat: "buildwarden:cancel-chat",
