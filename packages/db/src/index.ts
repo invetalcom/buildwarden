@@ -6151,7 +6151,7 @@ export class BuildWardenDatabase {
     this.run(
       `update remote_command_idempotency
        set response_json = ?, completed_at = ?
-       where session_id = ? and idempotency_key = ? and response_json is null`,
+       where session_id = ? and idempotency_key = ? and completed_at is null and response_json is null`,
       [responseJson, completedAt, sessionId, idempotencyKey],
     );
     const completed = (this.first<{ count: number }>("select changes() as count")?.count ?? 0) > 0;
@@ -6161,7 +6161,8 @@ export class BuildWardenDatabase {
   pruneRemoteAccessRecords(cutoffs: {
     expiredPairingGrantBefore: string;
     securityAuditBefore: string;
-    completedCommandBefore: string;
+    commandReplayBefore: string;
+    sessionExpiredAt: string;
   }): number {
     let removed = 0;
     this.run(
@@ -6171,10 +6172,20 @@ export class BuildWardenDatabase {
     removed += this.first<{ count: number }>("select changes() as count")?.count ?? 0;
     this.run("delete from remote_security_audit where created_at < ?", [cutoffs.securityAuditBefore]);
     removed += this.first<{ count: number }>("select changes() as count")?.count ?? 0;
+    // Keep the key for as long as the session can retry. An interrupted command may
+    // already have taken effect, so age alone must never make its key reusable.
     this.run(
       `delete from remote_command_idempotency
-       where completed_at is not null and completed_at < ?`,
-      [cutoffs.completedCommandBefore],
+       where created_at < ? and not exists (
+         select 1 from remote_access_sessions s where s.id = session_id
+           and s.revoked_at is null and s.expires_at > ?
+       )`,
+      [cutoffs.commandReplayBefore, cutoffs.sessionExpiredAt],
+    );
+    removed += this.first<{ count: number }>("select changes() as count")?.count ?? 0;
+    this.run(
+      "update remote_command_idempotency set response_json = null where completed_at < ? and response_json is not null",
+      [cutoffs.commandReplayBefore],
     );
     removed += this.first<{ count: number }>("select changes() as count")?.count ?? 0;
     return removed;

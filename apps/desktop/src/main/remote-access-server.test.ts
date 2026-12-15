@@ -539,6 +539,17 @@ describe("remote operation registry", () => {
 
     expect(mutation).toHaveBeenCalledOnce();
     expect(db.getRemoteCommandIdempotency("session-1", "command-0001")?.completedAt).not.toBeNull();
+    const now = Date.now();
+    db.createRemoteAccessSession({
+      id: "session-1", tokenHash: "hash", label: "Client", scopes: ["admin"], revokedAt: null, clientOrigin: null,
+      createdAt: new Date(now).toISOString(), lastUsedAt: new Date(now).toISOString(), expiresAt: new Date(now + 7 * 86400000).toISOString(),
+    });
+    const later = new Date(now + 2 * 86400000);
+    new RemoteAuthService({ store: db, credentialKey: new Uint8Array(32).fill(19), now: () => later });
+    expect(db.getRemoteCommandIdempotency("session-1", "command-0001")?.responseJson).toBeNull();
+    await expect(replayRegistry.dispatch(request, ["admin"], "session-1"))
+      .resolves.toMatchObject({ ok: false, error: { code: "idempotency-conflict" } });
+    expect(mutation).toHaveBeenCalledOnce();
   });
 
   it("reports an in-progress idempotent command instead of starting a concurrent duplicate", async () => {
@@ -1997,7 +2008,7 @@ describe("remote access authentication", () => {
     expect(failures()).toHaveLength(3);
   });
 
-  it("periodically prunes retained remote-access records without reclaiming incomplete commands", async () => {
+  it("prunes abandoned commands only after their session can no longer retry", async () => {
     const db = await createDatabase();
     let now = new Date("2026-07-15T10:00:00.000Z");
     const oldTimestamp = "2025-01-01T00:00:00.000Z";
@@ -2049,7 +2060,7 @@ describe("remote access authentication", () => {
     });
     expect(db.listRemoteAccessAuditRecords()).toEqual([]);
     expect(db.getRemoteCommandIdempotency("session-retention", "completed-startup")).toBeNull();
-    expect(db.getRemoteCommandIdempotency("session-retention", "incomplete-command")).not.toBeNull();
+    expect(db.getRemoteCommandIdempotency("session-retention", "incomplete-command")).toBeNull();
 
     addOldRecords("periodic");
     expect(db.listRemoteAccessAuditRecords()).toHaveLength(1);
@@ -2057,7 +2068,7 @@ describe("remote access authentication", () => {
     auth.listSessions();
     expect(db.listRemoteAccessAuditRecords()).toEqual([]);
     expect(db.getRemoteCommandIdempotency("session-retention", "completed-periodic")).toBeNull();
-    expect(db.getRemoteCommandIdempotency("session-retention", "incomplete-command")).not.toBeNull();
+    expect(db.getRemoteCommandIdempotency("session-retention", "incomplete-command")).toBeNull();
   });
 
   it("rate limits repeated pairing attempts", async () => {
