@@ -2700,7 +2700,9 @@ const createMainWindow = (scheme: DesignScheme, beforeRendererLoad?: () => Promi
     void loadRenderer();
   } else {
     // The window paints its background meanwhile; the renderer loads once its storage is in place.
-    void (beforeRendererLoad?.() ?? Promise.resolve())
+    void Promise.resolve()
+      .then(beforeRendererLoad)
+      .catch((error: unknown) => logWarn("Renderer storage migration failed.", { error }))
       .then(() => (window.isDestroyed() ? undefined : loadRenderer()))
       .catch((error: unknown) => logError("Could not load the renderer.", { error }));
   }

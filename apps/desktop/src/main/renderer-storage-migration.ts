@@ -148,15 +148,14 @@ export const migrateFileOriginRendererStorage = async (options: RendererStorageM
   const markerPath = join(options.userDataPath, MARKER_FILE_NAME);
   const localStorageMarkerPath = join(options.userDataPath, LOCAL_STORAGE_MARKER_FILE_NAME);
   if (existsSync(markerPath)) return;
-  // A profile that never ran a renderer has no storage to move.
-  if (!existsSync(join(options.userDataPath, "Local Storage")) && !existsSync(join(options.userDataPath, "IndexedDB"))) {
-    writeFileSync(markerPath, "");
-    return;
-  }
   // Every file:// URL shares one storage origin, so any local page can read it.
   const exportPagePath = join(options.userDataPath, EXPORT_PAGE_FILE_NAME);
   let window: MigrationWindow | null = null;
   try {
+    if (!existsSync(join(options.userDataPath, "Local Storage")) && !existsSync(join(options.userDataPath, "IndexedDB"))) {
+      writeFileSync(markerPath, "");
+      return;
+    }
     writeFileSync(exportPagePath, "<!doctype html><html><head><meta charset=\"utf-8\"></head><body></body></html>");
     window = options.createWindow();
     await withTimeout(window.loadFile(exportPagePath), "Opening the earlier renderer storage");
@@ -193,7 +192,15 @@ export const migrateFileOriginRendererStorage = async (options: RendererStorageM
   } catch (error) {
     options.warn("Could not move renderer storage to the renderer origin; it will be retried on the next launch.", { error });
   } finally {
-    window?.destroy();
-    rmSync(exportPagePath, { force: true });
+    try {
+      window?.destroy();
+    } catch (error) {
+      options.warn("Could not close the storage migration window.", { error });
+    }
+    try {
+      rmSync(exportPagePath, { force: true });
+    } catch (error) {
+      options.warn("Could not remove the storage export page.", { error });
+    }
   }
 };
