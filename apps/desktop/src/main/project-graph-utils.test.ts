@@ -30,6 +30,30 @@ describe("project graph utils", () => {
     expect(buildDependencyGraphSnapshotForProjectGraph(repoPath, sources).modules).toHaveLength(1);
   });
 
+  it("resolves imports into initialized submodules and skips empty checkouts", async () => {
+    const repo = await makeTempDir();
+    const lib = join(repo, "lib");
+    const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, windowsHide: true, encoding: "utf8" }).trim();
+    git(repo, "init", "-q");
+    await mkdir(lib);
+    git(lib, "init", "-q");
+    await writeFile(join(lib, "dep.ts"), "export const dep = 1;");
+    git(lib, "add", "dep.ts");
+    git(lib, "-c", "user.name=Test", "-c", "user.email=test@example.org", "-c", "commit.gpgsign=false", "commit", "-qm", "Add dep");
+    const hash = git(lib, "rev-parse", "HEAD");
+    for (const path of ["lib", "empty"]) git(repo, "update-index", "--add", "--cacheinfo", `160000,${hash},${path}`);
+    await mkdir(join(repo, "empty"));
+    await writeFile(join(repo, "main.ts"), 'import { dep } from "./lib/dep";');
+    await writeFile(join(lib, ".gitignore"), "ignored.ts\n");
+    await writeFile(join(lib, "ignored.ts"), "");
+    await writeFile(join(lib, "new file.ts"), "");
+
+    const sources = gitGraphSources(repo, await readProjectSourceCandidates(repo));
+    expect(sources).toEqual(["lib/dep.ts", "lib/new file.ts", "main.ts"]);
+    const { modules } = buildDependencyGraphSnapshotForProjectGraph(repo, sources);
+    expect(modules.find((module) => module.source === "main.ts")?.dependencies).toEqual([{ resolved: "lib/dep.ts" }]);
+  });
+
   it("collects Java files and resolves package imports", async () => {
     const repoPath = await makeTempDir();
     await mkdir(join(repoPath, "src", "main", "java", "com", "example", "service"), { recursive: true });
