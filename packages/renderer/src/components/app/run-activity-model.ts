@@ -131,12 +131,22 @@ export const buildTurnDurationLabels = (
   const labels = new Map<string, string>();
   let turnStartedAt: string | null = hasEarlierSteps ? null : runStartedAt ?? null;
   let firstTurn = !hasEarlierSteps;
+  // The timeline shows one divider per cancelled turn, the request; it takes the time the turn stopped.
+  let cancellationStepId: string | null = null;
   for (const step of steps) {
     if (startsTurn(step)) {
       if (!firstTurn || !turnStartedAt) turnStartedAt = step.createdAt;
+      cancellationStepId = null;
       continue;
     }
-    if (isRunCompletionStatus(step) || isRunCancellationStep(step)) {
+    if (isRunCancellationStep(step)) {
+      cancellationStepId ??= step.id;
+      const label = formatElapsedDuration(turnStartedAt, step.createdAt);
+      if (label) labels.set(cancellationStepId, label);
+      firstTurn = false;
+      continue;
+    }
+    if (isRunCompletionStatus(step)) {
       const label = formatElapsedDuration(turnStartedAt, step.createdAt);
       if (label) labels.set(step.id, label);
       firstTurn = false;
@@ -602,7 +612,7 @@ const createActivityEntries = (
     // placeholders. They contain no image path; the answer's image links hydrate
     // on read. Keep real image output and any descriptive/error status visible.
     if (step.eventType === "status" && metadata.itemType === "imageView" && step.content.trim() === "Image View") continue;
-    if (metadata.source === "user") turnCancelled = false;
+    if (startsTurn(step)) turnCancelled = false;
     if (isRunCancellationStep(step)) {
       // Show one cancellation divider per turn, not the request and the stop error both.
       if (turnCancelled) continue;

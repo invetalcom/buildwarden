@@ -56,6 +56,17 @@ describe("turn durations", () => {
     expect(buildTurnDurationLabels(steps, "2026-05-30T12:00:00.000Z").get("done-2")).toBe("1m 0s");
   });
 
+  it("labels the one cancellation divider with the time the turn stopped", () => {
+    const cancelled = (id: string, eventType: RunActivityStep["eventType"], createdAt: string) =>
+      at({ ...step(id, eventType, {}, "Cancellation requested."), title: "Run cancelled" }, createdAt);
+    const steps = [
+      at(step("prompt-1", "log", { source: "user" }, "Start"), "2026-05-30T12:00:00.000Z"),
+      cancelled("cancel-request", "status", "2026-05-30T12:01:00.000Z"),
+      cancelled("cancel-stopped", "error", "2026-05-30T12:01:20.000Z"),
+    ];
+    expect([...buildTurnDurationLabels(steps, "2026-05-30T12:00:00.000Z")]).toEqual([["cancel-request", "1m 20s"]]);
+  });
+
   it("shows each turn's own duration on its divider", () => {
     const markup = renderToStaticMarkup(
       <RunActivityTimeline steps={turns} run={{ id: "run-turns", status: "completed", mode: "code" }} runStartedAt="2026-05-30T12:00:00.000Z" />,
