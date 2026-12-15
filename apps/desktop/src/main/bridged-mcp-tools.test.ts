@@ -100,6 +100,61 @@ describe("MCP client", () => {
   });
 });
 
+/** A fetch for McpHttpClient that answers `tools/list` and `tools/call` through the given handlers. */
+const fakeMcpFetch = (handlers: { list?: (params: Record<string, unknown>) => unknown; call?: (id: number) => Response }) => {
+  const listCalls: Array<Record<string, unknown>> = [];
+  const fetchImpl = (async (_url: string | URL | Request, init?: RequestInit) => {
+    const message = JSON.parse(String(init?.body)) as { id?: number; method: string; params?: Record<string, unknown> };
+    if (message.id === undefined) return new Response(null, { status: 202 });
+    const json = (result: unknown) => new Response(JSON.stringify({ jsonrpc: "2.0", id: message.id, result }), { headers: { "Content-Type": "application/json" } });
+    if (message.method === "initialize") return json({ protocolVersion: "2025-06-18" });
+    if (message.method === "tools/list") {
+      listCalls.push(message.params ?? {});
+      return json(handlers.list?.(message.params ?? {}) ?? { tools: [] });
+    }
+    return handlers.call?.(message.id) ?? json({ content: [] });
+  }) as typeof fetch;
+  return { fetchImpl, listCalls };
+};
+
+describe("MCP client paging and event streams", () => {
+  it("stops listing tools when a cursor repeats", async () => {
+    const { fetchImpl, listCalls } = fakeMcpFetch({
+      list: (params) => ({ tools: [{ name: `tool-${String(params.cursor ?? "first")}` }], nextCursor: params.cursor === "b" ? "a" : params.cursor === "a" ? "b" : "a" }),
+    });
+    const client = new McpHttpClient({ name: "docs", url: "http://mcp.invalid/mcp" }, fetchImpl);
+    await client.initialize();
+
+    const tools = await client.listTools();
+
+    expect(listCalls).toEqual([{}, { cursor: "a" }, { cursor: "b" }]);
+    expect(tools.map((tool) => tool.name)).toEqual(["tool-first", "tool-a", "tool-b"]);
+  });
+
+  it("stops listing tools after a bounded number of pages", async () => {
+    let page = 0;
+    const { fetchImpl, listCalls } = fakeMcpFetch({ list: () => ({ tools: [], nextCursor: `page-${String(++page)}` }) });
+    const client = new McpHttpClient({ name: "docs", url: "http://mcp.invalid/mcp" }, fetchImpl);
+    await client.initialize();
+
+    await expect(client.listTools()).resolves.toEqual([]);
+    expect(listCalls).toHaveLength(32);
+  });
+
+  it("skips event-stream events that are not JSON", async () => {
+    const { fetchImpl } = fakeMcpFetch({
+      call: (id) => new Response(
+        `data: ping\n\ndata: ${JSON.stringify({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text: "done" }] } })}\n\n`,
+        { headers: { "Content-Type": "text/event-stream" } },
+      ),
+    });
+    const client = new McpHttpClient({ name: "docs", url: "http://mcp.invalid/mcp" }, fetchImpl);
+    await client.initialize();
+
+    await expect(client.callTool("slow", {})).resolves.toMatchObject({ ok: true, content: "done" });
+  });
+});
+
 describe("bridged project MCP tools", () => {
   const bridge = async (mode: "code" | "ask", yoloMode: boolean, decision: "allow-once" | "allow-for-run" | "deny" = "allow-once") => {
     const { url, calls } = await startMcpServer();

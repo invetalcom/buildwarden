@@ -30,6 +30,8 @@ const MCP_PROTOCOL_VERSION = "2025-06-18";
 const MCP_REQUEST_TIMEOUT_MS = 60_000;
 const MCP_TOOL_CALL_TIMEOUT_MS = 10 * 60_000;
 const MAX_TOOLS_PER_SERVER = 128;
+/** A server that pages forever, or one tool at a time, cannot hold up the run's start. */
+const MAX_TOOL_LIST_PAGES = 32;
 const MAX_RESULT_CHARS = 100_000;
 const MAX_ERROR_CHARS = 500;
 /** One unfinished event-stream event; a tool result is capped at MAX_RESULT_CHARS anyway. */
@@ -49,6 +51,16 @@ export const isBridgedMcpToolName = (name: string): boolean => name.startsWith("
 
 type JsonRpcResponse = { id?: number | string; result?: unknown; error?: { code?: number; message?: string } };
 
+/** An event whose data is not a JSON-RPC message, such as a keep-alive, is skipped. */
+const parseSseMessage = (data: string): JsonRpcResponse | null => {
+  try {
+    const parsed: unknown = JSON.parse(data);
+    return isRecord(parsed) ? parsed as JsonRpcResponse : null;
+  } catch {
+    return null;
+  }
+};
+
 /** Reads a JSON-RPC response for `id` from an SSE body, stopping at the first match. */
 const readSseResponse = async (response: Response, id: number): Promise<JsonRpcResponse> => {
   const reader = response.body?.getReader();
@@ -64,10 +76,8 @@ const readSseResponse = async (response: Response, id: number): Promise<JsonRpcR
         const rawEvent = buffer.slice(0, boundary);
         buffer = buffer.slice(boundary).replace(/^\r?\n\r?\n/, "");
         const data = rawEvent.split(/\r?\n/).filter((line) => line.startsWith("data:")).map((line) => line.slice(5).trimStart()).join("\n");
-        if (data) {
-          const message = JSON.parse(data) as JsonRpcResponse;
-          if (message.id === id) return message;
-        }
+        const message = data ? parseSseMessage(data) : null;
+        if (message?.id === id) return message;
         boundary = buffer.search(/\r?\n\r?\n/);
       }
       // A server that never ends an event must not grow the worker's memory without limit.
@@ -102,8 +112,11 @@ export class McpHttpClient {
 
   async listTools(signal?: AbortSignal): Promise<Array<{ name: string; description: string; inputSchema: Record<string, unknown>; readOnly: boolean }>> {
     const tools: Array<{ name: string; description: string; inputSchema: Record<string, unknown>; readOnly: boolean }> = [];
+    const seenCursors = new Set<string>();
     let cursor: string | undefined;
+    let pages = 0;
     do {
+      pages += 1;
       const result = await this.request("tools/list", cursor ? { cursor } : {}, MCP_REQUEST_TIMEOUT_MS, signal);
       const page = isRecord(result) && Array.isArray(result.tools) ? result.tools : [];
       for (const entry of page) {
@@ -116,8 +129,11 @@ export class McpHttpClient {
           readOnly: annotations.readOnlyHint === true,
         });
       }
-      cursor = isRecord(result) && typeof result.nextCursor === "string" && result.nextCursor ? result.nextCursor : undefined;
-    } while (cursor && tools.length < MAX_TOOLS_PER_SERVER);
+      const next = isRecord(result) && typeof result.nextCursor === "string" && result.nextCursor ? result.nextCursor : undefined;
+      // A cursor that comes back again would repeat the same pages forever.
+      cursor = next && !seenCursors.has(next) ? next : undefined;
+      if (cursor) seenCursors.add(cursor);
+    } while (cursor && tools.length < MAX_TOOLS_PER_SERVER && pages < MAX_TOOL_LIST_PAGES);
     return tools.slice(0, MAX_TOOLS_PER_SERVER);
   }
 
