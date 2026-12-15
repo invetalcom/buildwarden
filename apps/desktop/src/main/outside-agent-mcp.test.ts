@@ -127,6 +127,31 @@ describe("BuildWarden MCP for outside agents", () => {
     expect(older.nextOffset).toBeUndefined();
   });
 
+  it("reports a request as pending only while it is open", async () => {
+    const { mcp } = setup();
+    const registry = (mcp as unknown as { operations: RemoteOperationRegistry }).operations;
+    let status: RunRecord["status"] = "running";
+    let steps: RunDetail["steps"] = [];
+    registry.register("getRunDetail", async (runId) => ({ run: run({ id: runId, status }), steps, notes: [], diff: "" }) as unknown as RunDetail,
+      (args): args is [string] => args.length === 1);
+    const step = (eventType: string, metadata: Record<string, unknown> = {}) =>
+      ({ id: eventType, runId: "run-1", eventType, title: "", content: "", metadataJson: JSON.stringify(metadata), createdAt: "" }) as RunDetail["steps"][number];
+    const waitingFor = async () => ((await mcp.handle({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "read_run", arguments: { runId: "run-1" } } },
+      { id: "s", scopes: ["state:read"] }))?.result as { structuredContent: { waitingFor: unknown } }).structuredContent.waitingFor;
+
+    steps = [step("user-input-requested", { requestKind: "user-input", requestStatus: "opened" }), step("status")];
+    expect(await waitingFor()).toBe("input");
+    // Answered in place, followed by steps that do not reset the old check.
+    steps = [step("user-input-requested", { requestKind: "user-input", requestStatus: "resolved" }), step("status"), step("tool-call")];
+    expect(await waitingFor()).toBeNull();
+    steps = [step("approval-requested", { requestKind: "approval", requestStatus: "resolved" })];
+    expect(await waitingFor()).toBeNull();
+    steps = [step("approval-requested", { requestKind: "approval", requestStatus: "opened" })];
+    expect(await waitingFor()).toBe("approval");
+    status = "completed";
+    expect(await waitingFor()).toBeNull();
+  });
+
   it("waits until the run's turn ends", async () => {
     const { call } = setup();
     expect((await call("wait_for_run", { runId: "run-1" })).structuredContent).toMatchObject({
