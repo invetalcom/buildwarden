@@ -1,3 +1,5 @@
+import { EventEmitter } from "node:events";
+import type { Worker } from "node:worker_threads";
 import { buildDependencySummaryText } from "./project-insights";
 import { PrReviewHttpError } from "./pr-review/pr-review-http-client";
 import { GitlabMrReviewProvider } from "./pr-review/gitlab-mr-review-provider";
@@ -5033,6 +5035,23 @@ describe("provider CLI update checks", () => {
     expect(resetAndReinit).not.toHaveBeenCalled();
 
     internals.chatWorkers.delete("chat-1");
+    await harness.controller.resetDatabase();
+    expect(resetAndReinit).toHaveBeenCalledTimes(1);
+  });
+
+  it("waits for a deleted run's worker to stop before resetting the database", async () => {
+    const resetAndReinit = vi.fn(async () => undefined);
+    const harness = createHarness({ resetAndReinit });
+    const internals = internalsOf(harness.controller) as unknown as {
+      stopDetachedWorker: (worker: Worker, requestStop: () => void) => Promise<void>;
+    };
+    // A worker that is told to stop and exits only when the test says so.
+    const worker = Object.assign(new EventEmitter(), { threadId: 1, terminate: vi.fn(async () => 0) }) as unknown as Worker;
+    const stopped = internals.stopDetachedWorker(worker, () => undefined);
+
+    await expect(harness.controller.resetDatabase()).rejects.toThrow("Wait for active runs and chats to finish");
+    (worker as unknown as EventEmitter).emit("exit", 0);
+    await stopped;
     await harness.controller.resetDatabase();
     expect(resetAndReinit).toHaveBeenCalledTimes(1);
   });

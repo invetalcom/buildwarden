@@ -24,6 +24,8 @@ export class ActiveWorkers extends AppService<
   private readonly runStarts = new Map<string, RunStartAttempt>();
   /** Workers that were told to stop and are ended when they do not. */
   private readonly stoppingRunWorkers = new WeakSet<Worker>();
+  /** Stops of workers that were already taken out of their map, until each settles. */
+  private readonly detachedWorkerStops = new Set<Promise<void>>();
   /** Runs whose resources are being removed, with the number of removals that hold each. */
   private readonly runsBeingRemoved = new Map<string, number>();
 
@@ -172,6 +174,22 @@ export class ActiveWorkers extends AppService<
     const endAgent = () => this.services.processes.endAgentProcesses({ kind: "run", id: runId }, active.worker);
     void stopWorkerAfterCleanup(active.worker, () => undefined, endAgent).catch((error) =>
       this.logControllerError("Could not stop a run worker cleanly.", error, { runId }));
+  }
+
+  /**
+   * Stops a worker that its caller takes out of the run or chat map. The worker no longer counts as
+   * active, but it may still be cleaning up; `hasStoppingWorkers` stays true until it has stopped.
+   */
+  stopDetachedWorker(worker: Worker, requestStop: () => void): Promise<void> {
+    const stopped = stopWorkerAfterCleanup(worker, requestStop);
+    this.detachedWorkerStops.add(stopped);
+    void stopped.then(() => this.detachedWorkerStops.delete(stopped), () => this.detachedWorkerStops.delete(stopped));
+    return stopped;
+  }
+
+  /** Whether a detached worker has not finished stopping yet. */
+  hasStoppingWorkers(): boolean {
+    return this.detachedWorkerStops.size > 0;
   }
 
   requestRunWorkerStop(active: ActiveWorker): void {

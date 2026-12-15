@@ -60,7 +60,9 @@ export class SystemService extends AppService<"activeWorkers"> {
   }
 
   private hasActiveWorkers(): boolean {
-    return this.services.activeWorkers.runWorkers.size > 0 || this.services.activeWorkers.chatWorkers.size > 0;
+    const workers = this.services.activeWorkers;
+    // A deleted run or chat takes its worker out of the map before the worker has stopped.
+    return workers.runWorkers.size > 0 || workers.chatWorkers.size > 0 || workers.hasStoppingWorkers();
   }
 
   getDatabaseStorageInfo(): Promise<DatabaseStorageInfo> {

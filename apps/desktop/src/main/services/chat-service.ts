@@ -19,7 +19,6 @@ import {
 import { removeChatWorkspace } from "../chat-workspace";
 import { providerUsesNativeSession, selectHandoffAttachments } from "../provider-context-handoff";
 import { buildRunChatContext, buildRunChatFirstTurnPrompt, buildRunChatUpdateTurnPrompt, providerReplaysChatHistory } from "../run-chat-context";
-import { stopWorkerAfterCleanup } from "../worker-shutdown";
 import { AppService } from "./app-service";
 import { SELECTED_CHAT_KEY } from "./app-service-constants";
 import { assertModelBelongsToProvider, providerAllowsMissingApiKey } from "./provider-model-support";
@@ -459,7 +458,7 @@ export class ChatService extends AppService<
     const active = this.services.activeWorkers.chatWorkers.get(chatId);
     if (active) {
       active.cancelled = true;
-      const stopped = stopWorkerAfterCleanup(active.worker, () => active.worker.postMessage({ type: "cancel" }));
+      const stopped = this.services.activeWorkers.stopDetachedWorker(active.worker, () => active.worker.postMessage({ type: "cancel" }));
       this.services.activeWorkers.chatWorkers.delete(chatId);
       this.services.chatWorkerHost.chatUserInputRequests.delete(chatId);
       this.db.closeChatUserInputRequests(chatId);
@@ -508,7 +507,7 @@ export class ChatService extends AppService<
 
   private async stopChatWorker(chatId: string, active: ActiveWorker): Promise<void> {
     active.cancelled = true;
-    const stopped = stopWorkerAfterCleanup(active.worker, () => active.worker.postMessage({ type: "cancel" }));
+    const stopped = this.services.activeWorkers.stopDetachedWorker(active.worker, () => active.worker.postMessage({ type: "cancel" }));
     // A worker that stays registered blocks the chat, so it is released even when one of these steps fails.
     const results = await Promise.allSettled([
       this.recordChatCancelled(chatId),

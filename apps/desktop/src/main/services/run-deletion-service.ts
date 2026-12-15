@@ -15,7 +15,6 @@ import { buildDataRetentionCleanupPlan, type DataRetentionCleanupPlan, retention
 import { deleteFolderSnapshot } from "../folder-diff";
 import { removeFolderWorkspaceCopy } from "../folder-workspace";
 import { logWarn } from "../logger";
-import { stopWorkerAfterCleanup } from "../worker-shutdown";
 import { AppService } from "./app-service";
 import { ACTIVE_RUN_STATUSES, SELECTED_PROJECT_KEY, SELECTED_RUN_KEY } from "./app-service-constants";
 
@@ -404,7 +403,7 @@ export class RunDeletionService extends AppService<
       const activeChat = this.services.activeWorkers.chatWorkers.get(runChat.id);
       if (activeChat) {
         activeChat.cancelled = true;
-        const stopped = stopWorkerAfterCleanup(activeChat.worker, () => activeChat.worker.postMessage({ type: "cancel" }));
+        const stopped = this.services.activeWorkers.stopDetachedWorker(activeChat.worker, () => activeChat.worker.postMessage({ type: "cancel" }));
         this.services.activeWorkers.chatWorkers.delete(runChat.id);
         this.services.chatWorkerHost.chatUserInputRequests.delete(runChat.id);
         this.db.closeChatUserInputRequests(runChat.id);
@@ -522,7 +521,7 @@ export class RunDeletionService extends AppService<
       // Detach before requesting shutdown: final messages must not mutate a deleting run.
       this.services.activeWorkers.runWorkers.delete(run.id);
       try {
-        await stopWorkerAfterCleanup(active.worker, () => this.services.activeWorkers.requestRunWorkerStop(active));
+        await this.services.activeWorkers.stopDetachedWorker(active.worker, () => this.services.activeWorkers.requestRunWorkerStop(active));
       } catch (error) {
         cleanupErrors.push(`worker termination failed: ${error instanceof Error ? error.message : String(error)}`);
       }
