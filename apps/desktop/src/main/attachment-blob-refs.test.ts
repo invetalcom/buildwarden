@@ -67,6 +67,21 @@ const refsOf = (db: BuildWardenDatabase) => withRaw(db, (raw) =>
     Array<{ ownerTable: string; ownerId: string; blobId: string }>);
 
 describe("attachment blob references", () => {
+  it("stores tool screenshots by reference on write and during legacy migration", async () => {
+    const db = await makeDb();
+    const { run } = makeFixture(db);
+    const data = largeImage().dataBase64;
+    const metadata = JSON.stringify({ toolResultImages: [{ mimeType: "image/png", data }] });
+    const step = db.appendRunStep(run.id, "tool-result", "Browser", "[Image]", metadata);
+    expect(step.metadataJson).not.toContain(data);
+    const blobId = refsOf(db)[0]!.blobId;
+    expect(db.resolveAttachmentBlob(blobId)).toBe(data);
+    withRaw(db, (raw) => raw.prepare("update run_steps set metadata_json = ? where id = ?").run(metadata, step.id));
+    expect(db.migrateInlineAttachmentBatch("run_steps", 0)?.moved).toBe(1);
+    expect(db.getRunSteps(run.id).at(-1)?.metadataJson).toContain(blobId);
+    expect(refsOf(db)).toEqual([{ ownerTable: "run_steps", ownerId: step.id, blobId }]);
+  });
+
   it("follows steps as they are written, changed and deleted", async () => {
     const db = await makeDb();
     const { run, chat } = makeFixture(db);

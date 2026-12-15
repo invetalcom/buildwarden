@@ -184,24 +184,27 @@ export const externalizeAttachmentMetadata = (
   metadata: Record<string, unknown>,
   store: AttachmentBlobStore,
 ): Record<string, unknown> => {
-  if (!Array.isArray(metadata.attachments)) return metadata;
-  let changed = false;
-  const attachments = metadata.attachments.map((value: unknown) => {
-    if (!value || typeof value !== "object" || Array.isArray(value)) return value;
-    const attachment = value as AttachmentRecord;
-    const data = attachment.dataBase64;
-    if (typeof data !== "string" || data.length <= INLINE_ATTACHMENT_MAX_BASE64_CHARS) return value;
-    const bytes = Buffer.from(data, "base64");
-    const { dataBase64: _inline, ...rest } = attachment;
-    changed = true;
-    return { ...rest, blobId: store.put(bytes), byteLength: bytes.length };
-  });
-  return changed ? { ...metadata, attachments } : metadata;
+  let result = metadata;
+  for (const [list, key] of [["attachments", "dataBase64"], ["toolResultImages", "data"]] as const) {
+    const items = metadata[list];
+    if (!Array.isArray(items)) continue;
+    let changed = false;
+    const stored = items.map((value: unknown) => {
+      if (!value || typeof value !== "object" || Array.isArray(value)) return value;
+      const { [key]: data, ...rest } = value as AttachmentRecord;
+      if (typeof data !== "string" || data.length <= INLINE_ATTACHMENT_MAX_BASE64_CHARS) return value;
+      const bytes = Buffer.from(data, "base64");
+      changed = true;
+      return { ...rest, blobId: store.put(bytes), byteLength: bytes.length };
+    });
+    if (changed) result = { ...result, [list]: stored };
+  }
+  return result;
 };
 
 /** Quick text check that avoids parsing the metadata of ordinary steps. */
 export const metadataJsonMayHaveInlineAttachment = (metadataJson: string): boolean =>
-  metadataJson.length > INLINE_ATTACHMENT_MAX_BASE64_CHARS && metadataJson.includes("\"dataBase64\"");
+  metadataJson.length > INLINE_ATTACHMENT_MAX_BASE64_CHARS && (metadataJson.includes('"dataBase64"') || metadataJson.includes('"toolResultImages"'));
 
 export const collectAttachmentBlobIds = (metadataJson: string, into: Set<string>): void => {
   if (!metadataJson.includes("\"blobId\"")) return;
@@ -217,8 +220,8 @@ export const collectAttachmentBlobIds = (metadataJson: string, into: Set<string>
   if (visualReply && typeof visualReply === "object" && isAttachmentBlobId((visualReply as AttachmentRecord).blobId)) {
     into.add((visualReply as AttachmentRecord).blobId as string);
   }
-  const { attachments, responseImages } = metadata as Record<string, unknown>;
-  for (const files of [attachments, responseImages]) {
+  const { attachments, responseImages, toolResultImages } = metadata as Record<string, unknown>;
+  for (const files of [attachments, responseImages, toolResultImages]) {
     if (!Array.isArray(files)) continue;
     for (const file of files) {
       if (!file || typeof file !== "object") continue;

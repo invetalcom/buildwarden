@@ -252,7 +252,7 @@ export { getAttachmentBlobDirectory, INLINE_ATTACHMENT_MAX_BASE64_CHARS, syncDir
 /** Step tables whose metadata may carry attachments. */
 export const ATTACHMENT_STEP_TABLES = ["run_steps", "chat_steps", "bookmark_steps", "chat_bookmark_steps"] as const;
 export type AttachmentStepTable = (typeof ATTACHMENT_STEP_TABLES)[number];
-export const INLINE_ATTACHMENT_MIGRATION = "attachment-blobs-v1";
+export const INLINE_ATTACHMENT_MIGRATION = "attachment-blobs-v2";
 /** Tables outside the history whose rows carry files, in attachments_json. */
 export const ATTACHMENT_OWNER_TABLES = ["project_tasks", "project_automations"] as const;
 export type AttachmentOwnerTable = (typeof ATTACHMENT_OWNER_TABLES)[number];
@@ -262,11 +262,11 @@ export const RESPONSE_IMAGE_MIGRATION = "response-image-blobs-v1";
 export const ATTACHMENT_BLOB_REFS_MIGRATION = "attachment-blob-refs-v2";
 
 /**
- * Rows of attachment_blob_refs for steps: one per entry of `attachments` and `responseImages` with a text
+ * Rows of attachment_blob_refs for steps: one per entry of `attachments`, `toolResultImages` and `responseImages` with a text
  * `blobId`, and one for `visualReply.blobId`. Matches collectAttachmentBlobIds. Invalid JSON yields no rows instead of
  * failing the write. `step` is either a table read as alias `s`, or `new` inside a trigger.
  */
-const ATTACHMENT_BLOB_REF_LISTS = ["attachments", "responseImages"] as const;
+const ATTACHMENT_BLOB_REF_LISTS = ["attachments", "responseImages", "toolResultImages"] as const;
 /** How often `where` appears in attachmentBlobRefRowsSql, so a caller binds its parameters that many times. */
 const ATTACHMENT_BLOB_REF_QUERIES = ATTACHMENT_BLOB_REF_LISTS.length + 1;
 const attachmentBlobRefRowsSql = (table: AttachmentStepTable, step: "new" | "table", where: string): string => {
@@ -680,7 +680,7 @@ export class BuildWardenDatabase {
     if (!ATTACHMENT_STEP_TABLES.includes(table)) throw new Error(`Unsupported attachment table: ${table}`);
     const rows = this.all<{ rowId: number; metadataJson: string }>(
       `select rowid as rowId, metadata_json as metadataJson from ${table}
-       where rowid > ? and metadata_json like '%"dataBase64"%'
+       where rowid > ? and (metadata_json like '%"dataBase64"%' or metadata_json like '%"toolResultImages"%')
        order by rowid limit ?`,
       [afterRowId, limit],
     );
@@ -7908,6 +7908,7 @@ export const databaseSchemaSignature = (): string => {
     .update(JSON.stringify({
       ATTACHMENT_STEP_TABLES,
       ATTACHMENT_OWNER_TABLES,
+      ATTACHMENT_BLOB_REF_LISTS,
       ATTACHMENT_BLOB_REF_MARKER_SQL,
       HISTORY_SEARCH_EVENT_TYPES,
       DEFAULT_RUN_SECTION_COLOR,

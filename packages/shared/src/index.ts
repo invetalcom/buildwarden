@@ -4695,6 +4695,13 @@ export const isAttachmentBlobReference = (value: unknown): value is string => {
   }
 };
 
+/** Tool screenshots in persisted metadata may reference the same store as chat attachments. */
+export type StoredToolResultImage = {
+  mimeType: "image/png" | "image/jpeg" | "image/webp";
+  blobId: string;
+  byteLength: number;
+};
+
 /**
  * An attachment as persisted on a chat, run, or bookmark step. Small files keep their data inline;
  * larger ones reference a content-addressed file that clients load on demand.
