@@ -287,10 +287,13 @@ const trackRepoSearch = (state: AzureLegacyCompletionState): void => {
 
 /**
  * A command with runs of spacing between its arguments collapsed, so `pnpm  test` and `pnpm test`
- * count as one command. Spacing inside quotes, or escaped with \, ` or ^ (the escape characters of
- * bash, PowerShell and cmd.exe), is part of an argument's value and stays as it is.
+ * count as one command. Spacing inside quotes, or escaped, is part of an argument's value and stays
+ * as it is. `run_shell` runs commands in PowerShell on Windows and in `sh` elsewhere, so only that
+ * shell's escape character counts: a backtick in PowerShell, a backslash in `sh`. Any other is a
+ * literal character, and taking it for an escape would hide the quote after it.
  */
-const normalizeShellCommand = (command: string): string => {
+export const normalizeShellCommand = (command: string, platform: NodeJS.Platform = process.platform): string => {
+  const escape = platform === "win32" ? "`" : "\\";
   let normalized = "";
   let quote: string | null = null;
   let spaced = false;
@@ -307,7 +310,7 @@ const normalizeShellCommand = (command: string): string => {
       quote = char;
     } else if (char === quote) {
       quote = null;
-    } else if (quote !== "'" && (char === "\\" || char === "`" || (quote === null && char === "^")) && index + 1 < command.length) {
+    } else if (quote !== "'" && char === escape && index + 1 < command.length) {
       index += 1;
       normalized += command[index];
     }

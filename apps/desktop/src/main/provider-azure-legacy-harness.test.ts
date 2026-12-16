@@ -6,6 +6,7 @@ import {
   buildContinuationPrompt,
   createCompletionState,
   isLikelyValidationCommand,
+  normalizeShellCommand,
   noteContinuationSent,
   serializeCheckpointMessage,
   shouldForceContinuation,
@@ -114,17 +115,32 @@ describe("Azure Legacy harness completion gate", () => {
     updateCompletionStateFromToolResult(state, "write_file", { ok: true, metadata: { path: "src/example.ts" } });
     updateCompletionStateFromToolResult(state, "run_shell", { ok: false, metadata: { command: "pnpm test --testNamePattern='a  b'" } });
     updateCompletionStateFromToolResult(state, "run_shell", { ok: false, metadata: { command: 'pnpm test -t "c  d"' } });
-    updateCompletionStateFromToolResult(state, "run_shell", { ok: false, metadata: { command: "pnpm test e\\  f" } });
     beginToolRound(state);
     updateCompletionStateFromToolResult(state, "run_shell", { ok: true, metadata: { command: "pnpm test --testNamePattern='a b'" } });
     updateCompletionStateFromToolResult(state, "run_shell", { ok: true, metadata: { command: 'pnpm test -t "c d"' } });
-    updateCompletionStateFromToolResult(state, "run_shell", { ok: true, metadata: { command: "pnpm test e\\ f" } });
     expect(shouldForceContinuation("code", state)).toBe(true);
 
     updateCompletionStateFromToolResult(state, "run_shell", { ok: true, metadata: { command: "pnpm  test   --testNamePattern='a  b'" } });
     updateCompletionStateFromToolResult(state, "run_shell", { ok: true, metadata: { command: 'pnpm test  -t "c  d" ' } });
-    updateCompletionStateFromToolResult(state, "run_shell", { ok: true, metadata: { command: "pnpm  test e\\  f" } });
     expect(shouldForceContinuation("code", state)).toBe(false);
+  });
+
+  it("reads escapes as the shell that runs the command does", () => {
+    // sh, where \ escapes and ^ and ` are literal.
+    const sh = (command: string) => normalizeShellCommand(command, "linux");
+    expect(sh("pnpm test --testNamePattern=foo^'a  b'")).not.toBe(sh("pnpm test --testNamePattern=foo^'a b'"));
+    expect(sh("pnpm test e`'a  b'")).not.toBe(sh("pnpm test e`'a b'"));
+    expect(sh("pnpm test e\\  f")).not.toBe(sh("pnpm test e\\ f"));
+    expect(sh('pnpm test "a\\"  b  c"')).not.toBe(sh('pnpm test "a\\" b c"'));
+    expect(sh("  pnpm   test  e\\  f ")).toBe(sh("pnpm test e\\  f"));
+
+    // PowerShell, where ` escapes and \ and ^ are literal.
+    const powershell = (command: string) => normalizeShellCommand(command, "win32");
+    expect(powershell("pnpm test foo^'a  b'")).not.toBe(powershell("pnpm test foo^'a b'"));
+    expect(powershell("pnpm test foo\\'a  b'")).not.toBe(powershell("pnpm test foo\\'a b'"));
+    expect(powershell("pnpm test e`  f")).not.toBe(powershell("pnpm test e` f"));
+    expect(powershell('pnpm test "a`"  b  c"')).not.toBe(powershell('pnpm test "a`" b c"'));
+    expect(powershell("pnpm  test   C:\\work\\  x")).toBe(powershell("pnpm test C:\\work\\ x"));
   });
 
   it("keeps the task text in a checkpoint and restores it on resume", () => {
