@@ -129,16 +129,49 @@ describe("DataBackupService", () => {
       });
     };
     await fixture.database.close();
-    // A leftover from an earlier version, which kept every copy.
+    // Folders this version cannot vouch for: one from an earlier version, which kept every copy,
+    // and one of a restore that failed and could not move its attachments back.
     await mkdir(join(fixture.dataDirectory, "restore-rollback-old"), { recursive: true });
+    const failed = join(fixture.dataDirectory, "restore-rollback-failed");
+    await mkdir(join(failed, "attachments"), { recursive: true });
+    await writeFile(join(failed, "attachments", "only-copy.png"), "image", "utf8");
     await restore();
+    const first = (await readdir(fixture.dataDirectory))
+      .filter((name) => name.startsWith("restore-rollback-") && !["restore-rollback-old", "restore-rollback-failed"].includes(name));
+    expect(first).toHaveLength(1);
     await new Promise((resolve) => setTimeout(resolve, 5));
     await restore();
 
-    const rollbacks = (await readdir(fixture.dataDirectory)).filter((name) => name.startsWith("restore-rollback-"));
-    expect(rollbacks).toHaveLength(1);
-    expect(rollbacks[0]).not.toBe("restore-rollback-old");
-    expect((await readdir(join(fixture.dataDirectory, rollbacks[0]!))).length).toBeGreaterThan(0);
+    const rollbacks = (await readdir(fixture.dataDirectory)).filter((name) => name.startsWith("restore-rollback-")).sort();
+    expect(rollbacks).toHaveLength(3);
+    expect(rollbacks).not.toContain(first[0]);
+    expect(rollbacks).toEqual(expect.arrayContaining(["restore-rollback-failed", "restore-rollback-old"]));
+    expect(await readFile(join(failed, "attachments", "only-copy.png"), "utf8")).toBe("image");
+    const newest = rollbacks.find((name) => name !== "restore-rollback-failed" && name !== "restore-rollback-old")!;
+    expect((await readdir(join(fixture.dataDirectory, newest))).length).toBeGreaterThan(1);
+  });
+
+  it("removes the rollback folder of a failed restore once everything moved back", async () => {
+    const dataDirectory = await mkdtemp(join(tmpdir(), "buildwarden-restore-test-"));
+    temporaryDirectories.push(dataDirectory);
+    const stagingDirectory = join(dataDirectory, "restore-staging-test");
+    await mkdir(stagingDirectory, { recursive: true });
+    await writeFile(join(dataDirectory, "active.sqlite"), "old-database");
+    await writeFile(join(dataDirectory, "active-secrets.json"), "old-secrets");
+    // No staged database, so the restore fails after it moved the current data aside.
+    await writeFile(join(stagingDirectory, "restored-secrets.json"), "new-secrets");
+    const markerPath = join(dataDirectory, "pending-restore.json");
+    await writePendingDataRestore(markerPath, stagingDirectory);
+
+    await expect(applyPendingDataRestore({
+      markerPath,
+      dataDirectory,
+      databaseFileName: "active.sqlite",
+      secretsFileName: "active-secrets.json",
+    })).rejects.toThrow(/missing its database/);
+
+    expect(await readFile(join(dataDirectory, "active.sqlite"), "utf8")).toBe("old-database");
+    expect((await readdir(dataDirectory)).some((name) => name.startsWith("restore-rollback-"))).toBe(false);
   });
 
   it("keeps the rollback copy of a restore that stopped before it activated the backup", async () => {

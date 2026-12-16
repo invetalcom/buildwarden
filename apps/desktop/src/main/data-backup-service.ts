@@ -9,6 +9,7 @@ import {
   readdir,
   rename,
   rm,
+  rmdir,
   stat,
   writeFile,
 } from "node:fs/promises";
@@ -503,12 +504,15 @@ const removeIfExists = async (targetPath: string): Promise<void> => {
 };
 
 const RESTORE_ROLLBACK_PATTERN = /^restore-rollback-[0-9a-z]+$/;
+/** Written into a rollback folder once its restore succeeded; see {@link removeOlderRestoreRollbacks}. */
+const RESTORE_ROLLBACK_COMPLETE_FILE = ".restore-complete";
 
 /**
  * Each restore moves the data it replaces (database, secrets, attachments) into a rollback folder.
  * The newest one is kept, in case the restored data turns out to be wrong; older ones are removed,
- * so restores do not pile up copies of old data. Call it only after a restore that moved the current
- * data aside itself.
+ * so restores do not pile up copies of old data. Only folders of restores that succeeded are
+ * removed: one that failed or stopped midway may hold the only copy of data it could not move back,
+ * and one from a version before this mark cannot tell, so those stay.
  */
 const removeOlderRestoreRollbacks = async (dataDirectory: string, keep: string): Promise<void> => {
   let names: string[];
@@ -519,6 +523,7 @@ const removeOlderRestoreRollbacks = async (dataDirectory: string, keep: string):
   }
   for (const name of names) {
     if (name === basename(keep) || !RESTORE_ROLLBACK_PATTERN.test(name)) continue;
+    if (!existsSync(join(dataDirectory, name, RESTORE_ROLLBACK_COMPLETE_FILE))) continue;
     await rm(join(dataDirectory, name), { recursive: true, force: true }).catch(() => undefined);
   }
 };
@@ -590,17 +595,17 @@ export const applyPendingDataRestore = async (input: {
     }
     await rm(input.markerPath, { force: true });
     await rm(stagingDirectory, { recursive: true, force: true });
-    // An attempt that found no database or secret store to move aside resumes one that stopped
-    // midway. What that one moved aside is only in an older rollback folder, so all of them stay.
-    const replacedCurrentData = [input.databaseFileName, input.secretsFileName]
-      .every((name) => movedOld.some((item) => item.name === name));
-    if (replacedCurrentData) await removeOlderRestoreRollbacks(dataDirectory, rollbackDirectory);
+    // Without the mark the folder stays for good, which is the safe way to fail.
+    await writeFile(join(rollbackDirectory, RESTORE_ROLLBACK_COMPLETE_FILE), "", "utf8").catch(() => undefined);
+    await removeOlderRestoreRollbacks(dataDirectory, rollbackDirectory);
     return true;
   } catch (error) {
     for (const item of activated.reverse()) await removeIfExists(item.active);
     for (const item of movedOld.reverse()) {
       await moveIfExists(join(rollbackDirectory, item.name), item.active).catch(() => false);
     }
+    // Empty when everything went back; otherwise it holds what could not, and stays unmarked.
+    await rmdir(rollbackDirectory).catch(() => undefined);
     await rm(input.markerPath, { force: true });
     throw error;
   }
