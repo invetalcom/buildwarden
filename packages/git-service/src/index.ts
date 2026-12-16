@@ -2233,18 +2233,24 @@ export class GitService {
     }
 
     // An agent's `git add -A` may stage the shared dependency links; the PR leaves them out like a commit does.
+    // A link that a branch commit already holds goes out with the push, so its committed change stays.
     const dependencyLinks = await listWorktreeDependencyLinks(worktreePath);
     const isDependencyLink = isDependencyLinkPath(dependencyLinks);
     const withoutLinks = dependencyLinks.length > 0 ? [".", ...dependencyLinks.map((link) => `:(exclude)${link}`)] : [];
-    const [status, trackedDiff, commitLog] = await Promise.all([
+    const [status, trackedDiff, committedLinkDiff, commitLog] = await Promise.all([
       git.status(),
       runGitRaw(git, ["diff", "--find-renames", mergeBase, "--", ...withoutLinks]),
+      dependencyLinks.length > 0
+        ? runGitRaw(git, ["diff", "--find-renames", mergeBase, "HEAD", "--", ...dependencyLinks])
+        : Promise.resolve(""),
       runGitRaw(git, ["log", "--format=%H%x09%s", `${mergeBase}..HEAD`]),
     ]);
     const sections: string[] = [];
-    const normalizedTrackedDiff = trackedDiff.trim();
-    if (normalizedTrackedDiff) {
-      sections.push(normalizedTrackedDiff);
+    for (const diff of [trackedDiff, committedLinkDiff]) {
+      const normalizedDiff = diff.trim();
+      if (normalizedDiff) {
+        sections.push(normalizedDiff);
+      }
     }
     sections.push(...await renderUntrackedDiffSections(worktreePath, status.not_added.filter((path) => !isDependencyLink(path))));
 

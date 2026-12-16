@@ -142,6 +142,23 @@ describe("GitService pull request context", () => {
     expect(context.hasOpenChanges).toBe(true);
   });
 
+  it("keeps a dependency link that a branch commit already holds, since the push publishes it", async () => {
+    const { path, git } = await createRepository();
+    const shared = await mkdtemp(join(tmpdir(), "buildwarden-pr-shared-modules-"));
+    temporaryRepositories.push(shared);
+    await writeFile(join(shared, "index.js"), "module.exports = 1;\n", "utf8");
+    // A link on POSIX; on Windows a junction, whose files Git commits instead. Either goes out with the push.
+    await symlink(shared, join(path, "node_modules"), "junction");
+    await git.add(["-A"]);
+    await git.commit("Commit the dependency link");
+
+    const context = await new GitService().getPullRequestContext(path, "main");
+
+    expect(context.hasOpenChanges).toBe(false);
+    expect(context.commits.map((commit) => commit.subject)).toEqual(["Commit the dependency link"]);
+    expect(context.diff).toContain("node_modules");
+  });
+
   it("returns an empty patch when the source has no delta against the target", async () => {
     const { path } = await createRepository();
     const context = await new GitService().getPullRequestContext(path, "main");
