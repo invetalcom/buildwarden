@@ -7,7 +7,7 @@ const mocks = vi.hoisted(() => ({ query: vi.fn(), close: vi.fn(), usage: vi.fn()
 vi.mock("@anthropic-ai/claude-agent-sdk", () => ({ query: mocks.query, createSdkMcpServer: vi.fn(), tool: vi.fn() }));
 vi.mock("node:child_process", () => ({ spawn: mocks.spawn, spawnSync: vi.fn(), execFile: vi.fn() }));
 // The shim launch warms up the Windows process list, which would start PowerShell through the mock.
-vi.mock("@buildwarden/agent-runtime", () => ({ prewarmProcessList: vi.fn(), terminateAgentProcesses: vi.fn() }));
+vi.mock("@buildwarden/agent-runtime", () => ({ agentProcessChain: vi.fn(), listProcesses: vi.fn(), prewarmProcessList: vi.fn(), terminateAgentProcesses: vi.fn() }));
 /** What the shim launch uses of the child process it starts. */
 const fakeChild = (stderr = new PassThrough()) => Object.assign(new EventEmitter(), { stderr, kill: vi.fn(), pid: undefined, exitCode: null, signalCode: null });
 afterEach(() => { vi.resetAllMocks(); vi.restoreAllMocks(); vi.useRealTimers(); });

@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -26,6 +26,7 @@ import {
   parseClaudeCodeStreamEvent,
   resolveClaudeCodeProcessLaunch,
   splitLaunchArgs,
+  stopClaudeCodeShim,
 } from "../../../../packages/provider-claude-code/src";
 
 describe("ClaudeCodeProviderAdapter", () => {
@@ -254,6 +255,39 @@ describe("ClaudeCodeProviderAdapter", () => {
         expect(isAlive(started.server)).toBe(true);
       } finally {
         await cleanUp({ dir: started.dir, pids: [started.server, started.cli] });
+      }
+    }, 60_000);
+
+    /** A stand-in shell and a CLI that is not its child, with a process list that links them. */
+    const startStandIns = () => {
+      const dir = mkdtempSync(join(tmpdir(), "buildwarden-claude-shim-stop-"));
+      const script = join(dir, "idle.js");
+      writeFileSync(script, "setInterval(() => {}, 1000);\n");
+      const shell = spawn(process.execPath, [script], { stdio: "ignore", windowsHide: true });
+      const cli = spawn(process.execPath, [script, "cli"], { stdio: "ignore", detached: true, windowsHide: true });
+      const shellExited = new Promise<void>((resolve) => shell.once("exit", () => resolve()));
+      const processes = [
+        { pid: shell.pid!, ppid: process.pid, name: "cmd.exe", commandLine: "cmd.exe /d /s /c claude.cmd" },
+        { pid: cli.pid!, ppid: shell.pid!, name: "node.exe", commandLine: `node ${script} cli` },
+      ];
+      return { dir, shell, shellExited, cli: cli.pid!, processes };
+    };
+
+    it("ends the CLI when ending only the agent ended its shell but left the CLI running", async () => {
+      const started = startStandIns();
+      try {
+        await stopClaudeCodeShim(started.shell, started.shell.kill.bind(started.shell), "agent", {
+          listProcesses: async () => started.processes,
+          // As when taskkill ends cmd.exe but not the CLI.
+          endAgent: async () => {
+            started.shell.kill();
+            await started.shellExited;
+            return false;
+          },
+        });
+        await waitFor(() => !isAlive(started.cli));
+      } finally {
+        await cleanUp({ dir: started.dir, pids: [started.cli, started.shell.pid!] });
       }
     }, 60_000);
 

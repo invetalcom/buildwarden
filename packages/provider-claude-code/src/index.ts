@@ -3,7 +3,14 @@ export { readClaudeBackgroundAgentTasks } from "./background-work";
 import { hasClaudeManagedMcpConfig, resolveClaudeCodeBinaryPath } from "./configuration";
 export { resolveClaudeCodeBinaryPath, readClaudeCodeReleaseChannel } from "./configuration";
 import { presentToolResult, requestOneTimeApproval, RESPONSE_PRESENTATION_INSTRUCTIONS, toolPresentation } from "@buildwarden/shared";
-import { prewarmProcessList, terminateAgentProcesses, type AgentShutdownScope } from "@buildwarden/agent-runtime";
+import {
+  agentProcessChain,
+  listProcesses,
+  prewarmProcessList,
+  terminateAgentProcesses,
+  type AgentShutdownScope,
+  type ProcessListEntry,
+} from "@buildwarden/agent-runtime";
 import { Buffer } from "node:buffer";
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { join } from "node:path";
@@ -542,15 +549,40 @@ export const claudeCodeSpawnOptions = (
   };
 };
 
+/** What {@link stopClaudeCodeShim} runs; replaceable in tests. */
+export type ClaudeCodeShimStopDeps = {
+  listProcesses?: () => Promise<ProcessListEntry[] | null>;
+  /** Ends the shell and the CLI only; resolves whether none of them is left. */
+  endAgent?: (pid: number, list: () => Promise<ProcessListEntry[] | null>) => Promise<boolean>;
+  /** Runs taskkill with these arguments; rejects when it fails. */
+  runTaskkill?: (args: string[]) => Promise<void>;
+};
+
+const runTaskkill = (args: string[]): Promise<void> =>
+  new Promise((resolve, reject) => {
+    execFile(join(process.env.SystemRoot ?? "C:\\Windows", "System32", "taskkill.exe"), args,
+      { windowsHide: true, timeout: 5_000 }, (error) => (error ? reject(error) : resolve()));
+  });
+
+const mayBeRunning = (pid: number): boolean => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException | null)?.code !== "ESRCH";
+  }
+};
+
 /**
  * Ends a cmd.exe shim and the Claude CLI below it. A finished query ends only the CLI, so a dev server
  * it started keeps running, as when the SDK kills a CLI it started itself. A cancelled one ends
  * everything below the shell. Without a process list, or when the CLI survives, the whole tree ends.
  */
-const stopClaudeCodeShim = async (
+export const stopClaudeCodeShim = async (
   child: ChildProcess,
   killShell: (signal?: NodeJS.Signals) => boolean,
   scope: AgentShutdownScope,
+  deps: ClaudeCodeShimStopDeps = {},
 ): Promise<void> => {
   const hasExited = () => child.exitCode !== null || child.signalCode !== null;
   if (hasExited()) return;
@@ -559,16 +591,43 @@ const stopClaudeCodeShim = async (
     killShell("SIGKILL");
     return;
   }
-  if (scope === "agent" && await terminateAgentProcesses(pid).catch(() => false)) return;
-  if (hasExited()) return;
-  await new Promise<void>((resolve) => {
-    execFile(join(process.env.SystemRoot ?? "C:\\Windows", "System32", "taskkill.exe"), ["/pid", String(pid), "/T", "/F"],
-      { windowsHide: true, timeout: 5_000 }, (error) => {
-        if (error && !hasExited()) {
-          try { killShell("SIGKILL"); } catch { /* Already exited. */ }
-        }
-        resolve();
-      });
+  const list = deps.listProcesses ?? (() => listProcesses());
+  // Read before anything ends: once the shell has exited, a list no longer links the CLI to it.
+  const processes = scope === "agent" ? await list().catch(() => null) : null;
+  const endAgent = deps.endAgent ?? ((root, listed) => terminateAgentProcesses(root, { list: listed }));
+  if (processes && await endAgent(pid, async () => processes).catch(() => false)) return;
+  // Ending only the agent may have ended the shell and left the CLI running; then the CLI is the
+  // root of the tree to end.
+  const roots = hasExited() ? await survivingAgentProcesses(pid, processes, list) : [pid];
+  if (roots.length === 0) return;
+  try {
+    await (deps.runTaskkill ?? runTaskkill)(["/T", "/F", ...roots.flatMap((root) => ["/PID", String(root)])]);
+  } catch {
+    if (!hasExited()) {
+      try { killShell("SIGKILL"); } catch { /* Already exited. */ }
+    }
+  }
+};
+
+/**
+ * The CLI processes below an exited shell, from a list read while it ran, that still run. A PID
+ * counts only while a fresh list still shows it with the name and command line it had, since an
+ * ended process's PID may already belong to another.
+ */
+const survivingAgentProcesses = async (
+  shellPid: number,
+  processes: ProcessListEntry[] | null,
+  list: () => Promise<ProcessListEntry[] | null>,
+): Promise<number[]> => {
+  const candidates = processes ? agentProcessChain(shellPid, processes).filter((pid) => pid !== shellPid && mayBeRunning(pid)) : [];
+  if (candidates.length === 0) return [];
+  const current = await list().catch(() => null);
+  if (!current) return [];
+  const entry = (entries: ProcessListEntry[], pid: number) => entries.find((item) => item.pid === pid);
+  return candidates.filter((pid) => {
+    const before = entry(processes!, pid);
+    const now = entry(current, pid);
+    return Boolean(before && now && before.name === now.name && before.commandLine === now.commandLine);
   });
 };
 
