@@ -30,8 +30,11 @@ const MCP_PROTOCOL_VERSION = "2025-06-18";
 const MCP_REQUEST_TIMEOUT_MS = 60_000;
 const MCP_TOOL_CALL_TIMEOUT_MS = 10 * 60_000;
 const MAX_TOOLS_PER_SERVER = 128;
-/** A server that pages forever, or one tool at a time, cannot hold up the run's start. */
-const MAX_TOOL_LIST_PAGES = 32;
+/**
+ * A server that pages forever with pages without tools cannot hold up the run's start. One page per
+ * tool the limit allows: a server that lists at least one tool per page reaches that limit first.
+ */
+const MAX_TOOL_LIST_PAGES = MAX_TOOLS_PER_SERVER;
 const MAX_RESULT_CHARS = 100_000;
 const MAX_ERROR_CHARS = 500;
 /** One unfinished event-stream event; a tool result is capped at MAX_RESULT_CHARS anyway. */

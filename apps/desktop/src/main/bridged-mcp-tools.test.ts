@@ -138,7 +138,23 @@ describe("MCP client paging and event streams", () => {
     await client.initialize();
 
     await expect(client.listTools()).resolves.toEqual([]);
-    expect(listCalls).toHaveLength(32);
+    expect(listCalls).toHaveLength(128);
+  });
+
+  it("lists every tool of a server that sends one tool per page, up to the tool limit", async () => {
+    const { fetchImpl, listCalls } = fakeMcpFetch({
+      list: (params) => {
+        const index = Number(params.cursor ?? 0);
+        return { tools: [{ name: `tool-${String(index)}` }], ...(index < 39 ? { nextCursor: String(index + 1) } : {}) };
+      },
+    });
+    const client = new McpHttpClient({ name: "docs", url: "http://mcp.invalid/mcp" }, fetchImpl);
+    await client.initialize();
+
+    const tools = await client.listTools();
+
+    expect(listCalls).toHaveLength(40);
+    expect(tools.at(-1)?.name).toBe("tool-39");
   });
 
   it("skips event-stream events that are not JSON", async () => {
