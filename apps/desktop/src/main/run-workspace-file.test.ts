@@ -5,7 +5,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { parseRunWorkspaceFileReference } from "@buildwarden/shared";
 import { isPathInsideRoot, readRunWorkspaceFileForPreview } from "./run-workspace-file";
 
-const fsMocks = vi.hoisted(() => ({ beforeOpen: null as null | ((path: string) => Promise<void>) }));
+const fsMocks = vi.hoisted(() => ({
+  beforeOpen: null as null | ((path: string) => Promise<void>),
+  /** The most bytes one read returns, as a network drive may do before the end of the file. */
+  readChunkBytes: null as number | null,
+}));
 vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs/promises")>();
   return {
@@ -14,7 +18,13 @@ vi.mock("node:fs/promises", async (importOriginal) => {
       const hook = fsMocks.beforeOpen;
       fsMocks.beforeOpen = null;
       if (hook) await hook(String(args[0]));
-      return actual.open(...args);
+      const handle = await actual.open(...args);
+      const chunk = fsMocks.readChunkBytes;
+      if (chunk === null) return handle;
+      const read = handle.read.bind(handle) as (buffer: Buffer, offset: number, length: number, position: number) => ReturnType<typeof handle.read>;
+      return Object.assign(handle, {
+        read: (buffer: Buffer, offset: number, length: number, position: number) => read(buffer, offset, Math.min(length, chunk), position),
+      });
     },
   };
 });
@@ -112,6 +122,22 @@ describe("run workspace file guard", () => {
     expect(result.content).toBe("short\n");
     expect(result.sizeBytes).toBe(6);
     expect(result.truncated).toBe(false);
+  });
+
+  it("reads on when one read returns fewer bytes before the end of the file", async () => {
+    const root = await makeTempDir();
+    await writeFile(join(root, "notes.txt"), "first line\nsecond line\n", "utf8");
+    fsMocks.readChunkBytes = 5;
+
+    try {
+      const result = await readRunWorkspaceFileForPreview({ workspacePath: root, requestedPath: "notes.txt" });
+
+      expect(result.content).toBe("first line\nsecond line\n");
+      expect(result.sizeBytes).toBe(23);
+      expect(result.truncated).toBe(false);
+    } finally {
+      fsMocks.readChunkBytes = null;
+    }
   });
 
   it("returns structured unavailable reasons", async () => {

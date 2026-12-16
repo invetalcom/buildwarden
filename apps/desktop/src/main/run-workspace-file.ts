@@ -78,14 +78,19 @@ export const readRunWorkspaceFileForPreview = async ({
   if (byteLength > 0) {
     const handle = await open(targetReal, "r");
     try {
-      // The file may shrink after the stat; only the bytes actually read belong to it.
-      bytesRead = (await handle.read(buffer, 0, byteLength, 0)).bytesRead;
+      // A read may return fewer bytes than asked before the end (a network drive, for one), so read
+      // on until the buffer is full or a read returns nothing: the end of a file that shrank.
+      while (bytesRead < byteLength) {
+        const read = (await handle.read(buffer, bytesRead, byteLength - bytesRead, bytesRead)).bytesRead;
+        if (read === 0) break;
+        bytesRead += read;
+      }
     } finally {
       await handle.close();
     }
   }
   const content = buffer.subarray(0, bytesRead);
-  // A short read means the file shrank and all of it was read: its size is what was read.
+  // The buffer could not be filled, so the file shrank after the stat and all of it was read.
   const shrank = bytesRead < byteLength;
   const sizeBytes = shrank ? bytesRead : stat.size;
 
