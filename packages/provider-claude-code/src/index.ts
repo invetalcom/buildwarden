@@ -3,8 +3,9 @@ export { readClaudeBackgroundAgentTasks } from "./background-work";
 import { hasClaudeManagedMcpConfig, resolveClaudeCodeBinaryPath } from "./configuration";
 export { resolveClaudeCodeBinaryPath, readClaudeCodeReleaseChannel } from "./configuration";
 import { presentToolResult, requestOneTimeApproval, RESPONSE_PRESENTATION_INSTRUCTIONS, toolPresentation } from "@buildwarden/shared";
+import { prewarmProcessList, terminateAgentProcesses, type AgentShutdownScope } from "@buildwarden/agent-runtime";
 import { Buffer } from "node:buffer";
-import { spawn } from "node:child_process";
+import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { join } from "node:path";
 import {
   query,
@@ -496,6 +497,10 @@ export const resolveClaudeCodeProcessLaunch = (binaryPath: string, args: string[
  * such a wrapper runs through cmd.exe, as `resolveClaudeCodeProcessLaunch` does for direct launches.
  * The SDK reads stderr only from processes it starts itself, so this one reads it: a full pipe would
  * block the CLI. `onStderr` gets the text, as the SDK's `stderr` option would.
+ *
+ * The SDK stops its process with `kill()` and, when the query was aborted, then aborts the spawn
+ * signal. Either would end only cmd.exe and leave the CLI below it running, so both go through
+ * {@link stopClaudeCodeShim} instead.
  */
 export const claudeCodeSpawnOptions = (
   binaryPath: string,
@@ -509,7 +514,6 @@ export const claudeCodeSpawnOptions = (
       const child = spawn(launch.command, launch.args, {
         cwd: options.cwd,
         env: options.env,
-        signal: options.signal,
         stdio: ["pipe", "pipe", "pipe"],
         windowsHide: true,
         ...(launch.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
@@ -517,9 +521,55 @@ export const claudeCodeSpawnOptions = (
       child.stderr.setEncoding("utf8");
       child.stderr.on("data", (data: string) => onStderr?.(data));
       child.stderr.on("error", () => undefined);
+      const killShell = child.kill.bind(child);
+      let stopping: Promise<void> | null = null;
+      const stop = (scope: AgentShutdownScope): void => {
+        stopping ??= stopClaudeCodeShim(child, killShell, scope);
+      };
+      const onAbort = () => stop("tree");
+      options.signal.addEventListener("abort", onAbort, { once: true });
+      child.once("exit", () => options.signal.removeEventListener("abort", onAbort));
+      // An aborted query aborts the signal right after this kill; wait for that to pick the scope.
+      child.kill = () => {
+        queueMicrotask(() => stop(options.signal.aborted ? "tree" : "agent"));
+        return true;
+      };
+      if (options.signal.aborted) onAbort();
+      // A finished turn lists processes to end only the CLI; get that ready meanwhile.
+      prewarmProcessList();
       return child;
     },
   };
+};
+
+/**
+ * Ends a cmd.exe shim and the Claude CLI below it. A finished query ends only the CLI, so a dev server
+ * it started keeps running, as when the SDK kills a CLI it started itself. A cancelled one ends
+ * everything below the shell. Without a process list, or when the CLI survives, the whole tree ends.
+ */
+const stopClaudeCodeShim = async (
+  child: ChildProcess,
+  killShell: (signal?: NodeJS.Signals) => boolean,
+  scope: AgentShutdownScope,
+): Promise<void> => {
+  const hasExited = () => child.exitCode !== null || child.signalCode !== null;
+  if (hasExited()) return;
+  const pid = child.pid;
+  if (pid === undefined) {
+    killShell("SIGKILL");
+    return;
+  }
+  if (scope === "agent" && await terminateAgentProcesses(pid).catch(() => false)) return;
+  if (hasExited()) return;
+  await new Promise<void>((resolve) => {
+    execFile(join(process.env.SystemRoot ?? "C:\\Windows", "System32", "taskkill.exe"), ["/pid", String(pid), "/T", "/F"],
+      { windowsHide: true, timeout: 5_000 }, (error) => {
+        if (error && !hasExited()) {
+          try { killShell("SIGKILL"); } catch { /* Already exited. */ }
+        }
+        resolve();
+      });
+  });
 };
 
 type ParsedClaudeCodeVersion = {

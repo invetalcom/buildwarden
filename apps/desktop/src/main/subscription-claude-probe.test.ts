@@ -1,10 +1,15 @@
+import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { claudeCodeSpawnOptions, discoverClaudeCodeModels, listClaudeCodeSlashCommands, readClaudeSubscription } from "@buildwarden/provider-claude-code";
 
 const mocks = vi.hoisted(() => ({ query: vi.fn(), close: vi.fn(), usage: vi.fn(), spawn: vi.fn() }));
 vi.mock("@anthropic-ai/claude-agent-sdk", () => ({ query: mocks.query, createSdkMcpServer: vi.fn(), tool: vi.fn() }));
-vi.mock("node:child_process", () => ({ spawn: mocks.spawn, spawnSync: vi.fn() }));
+vi.mock("node:child_process", () => ({ spawn: mocks.spawn, spawnSync: vi.fn(), execFile: vi.fn() }));
+// The shim launch warms up the Windows process list, which would start PowerShell through the mock.
+vi.mock("@buildwarden/agent-runtime", () => ({ prewarmProcessList: vi.fn(), terminateAgentProcesses: vi.fn() }));
+/** What the shim launch uses of the child process it starts. */
+const fakeChild = (stderr = new PassThrough()) => Object.assign(new EventEmitter(), { stderr, kill: vi.fn(), pid: undefined, exitCode: null, signalCode: null });
 afterEach(() => { vi.resetAllMocks(); vi.restoreAllMocks(); vi.useRealTimers(); });
 
 describe("Claude subscription SDK probe", () => {
@@ -43,8 +48,8 @@ it("launches Windows npm shims through the Windows command resolver", async () =
   const binary = "C:/Program Files/Claude/claude.cmd";
   await expect(readClaudeSubscription({ cwd: ".", config: { claudeBinaryPath: binary } })).rejects.toThrow("stop");
   const launch = mocks.query.mock.calls[0]![0].options.spawnClaudeCodeProcess;
-  mocks.spawn.mockReturnValue({ stderr: new PassThrough() });
-  launch({ command: "node", args: [binary, "--output-format", "stream-json"], cwd: ".", env: {} });
+  mocks.spawn.mockReturnValue(fakeChild());
+  launch({ command: "node", args: [binary, "--output-format", "stream-json"], cwd: ".", env: {}, signal: new AbortController().signal });
   expect(mocks.spawn).toHaveBeenCalledWith(expect.stringMatching(/cmd.exe$/i), ["/d", "/s", "/c", expect.stringContaining('"C:/Program Files/Claude/claude.cmd"')], expect.objectContaining({ windowsHide: true }));
   expect(mocks.spawn.mock.calls[0]![1][3]).not.toContain("node");
 });
@@ -65,7 +70,7 @@ it("gives every SDK launch of a Windows npm shim the command resolver", async ()
 it("reads the stderr of a Windows npm shim it starts, so the CLI cannot block on a full pipe", () => {
   vi.spyOn(process, "platform", "get").mockReturnValue("win32");
   const stderr = new PassThrough();
-  mocks.spawn.mockReturnValue({ stderr });
+  mocks.spawn.mockReturnValue(fakeChild(stderr));
   const received: string[] = [];
   const binary = "C:/Users/dev/AppData/Roaming/npm/claude.cmd";
   const { spawnClaudeCodeProcess } = claudeCodeSpawnOptions(binary, (data) => received.push(data));
@@ -75,7 +80,7 @@ it("reads the stderr of a Windows npm shim it starts, so the CLI cannot block on
   expect(received).toEqual(["warning: slow network\n"]);
   // Without a callback the pipe is still drained.
   const quiet = new PassThrough();
-  mocks.spawn.mockReturnValue({ stderr: quiet });
+  mocks.spawn.mockReturnValue(fakeChild(quiet));
   claudeCodeSpawnOptions(binary).spawnClaudeCodeProcess!({ command: binary, args: [], cwd: ".", env: {}, signal: new AbortController().signal });
   expect(quiet.listenerCount("data")).toBe(1);
 });

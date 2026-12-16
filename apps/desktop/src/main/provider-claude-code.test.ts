@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -11,6 +11,7 @@ import {
   buildClaudePrompt,
   buildClaudeSdkPrompt,
   buildClaudeResumeDialogHandler,
+  claudeCodeSpawnOptions,
   ClaudeCodeProviderAdapter,
   ClaudeModelUsageBreakdown,
   claudeTurnAggregateUsage,
@@ -186,6 +187,81 @@ describe("ClaudeCodeProviderAdapter", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  describe.runIf(process.platform === "win32")("stopping a CLI started through a shim", () => {
+    const isAlive = (pid: number) => {
+      try {
+        process.kill(pid, 0);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    const waitFor = async (check: () => boolean, timeoutMs = 20_000) => {
+      const deadline = Date.now() + timeoutMs;
+      while (!check()) {
+        if (Date.now() > deadline) throw new Error("Timed out.");
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+    };
+    /** A CLI that ignores the end of its input and has started a dev server, as one may mid-tool-call. */
+    const startShimCli = async () => {
+      const dir = mkdtempSync(join(tmpdir(), "buildwarden-claude-shim-stop-"));
+      const pidFile = (name: string) => join(dir, `${name}.pid`);
+      const readPid = (name: string) => Number(readFileSync(pidFile(name), "utf8"));
+      writeFileSync(join(dir, "server.js"), `require("fs").writeFileSync(${JSON.stringify(pidFile("server"))}, String(process.pid)); setInterval(() => {}, 1000);\n`);
+      writeFileSync(join(dir, "cli.js"), [
+        // Detached: Node would otherwise end the server along with this process.
+        `require("child_process").spawn(process.execPath, [${JSON.stringify(join(dir, "server.js"))}], { stdio: "ignore", detached: true, windowsHide: true });`,
+        `require("fs").writeFileSync(${JSON.stringify(pidFile("cli"))}, String(process.pid));`,
+        "process.stdin.resume();",
+        "setInterval(() => {}, 1000);",
+      ].join("\n"));
+      const shim = join(dir, "claude.cmd");
+      writeFileSync(shim, `@"${process.execPath}" "${join(dir, "cli.js")}" %*\r\n`);
+      const abort = new AbortController();
+      const child = claudeCodeSpawnOptions(shim).spawnClaudeCodeProcess!({ command: shim, args: [], cwd: dir, env: { ...process.env }, signal: abort.signal });
+      const exited = new Promise<void>((resolve) => child.once("exit", () => resolve()));
+      await waitFor(() => existsSync(pidFile("cli")) && existsSync(pidFile("server")));
+      return { dir, abort, child, exited, cli: readPid("cli"), server: readPid("server") };
+    };
+
+    const cleanUp = async (started: { dir: string; cli: number; server: number }) => {
+      for (const pid of [started.server, started.cli]) {
+        if (isAlive(pid)) process.kill(pid);
+      }
+      // A process that is still exiting keeps the folder, its working directory, in use.
+      await waitFor(() => !isAlive(started.server) && !isAlive(started.cli));
+      rmSync(started.dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    };
+
+    it("ends the CLI but leaves its dev server running when a finished query stops it", async () => {
+      const started = await startShimCli();
+      try {
+        started.child.stdin.end();
+        // What the SDK does when the CLI has not exited after its input closed.
+        started.child.kill("SIGKILL");
+        await started.exited;
+        await waitFor(() => !isAlive(started.cli));
+        expect(isAlive(started.server)).toBe(true);
+      } finally {
+        await cleanUp(started);
+      }
+    }, 60_000);
+
+    it("ends the CLI and everything it started when the query is cancelled", async () => {
+      const started = await startShimCli();
+      try {
+        // On a cancelled query the SDK aborts the spawn signal right after its kill.
+        started.child.kill("SIGKILL");
+        started.abort.abort();
+        await started.exited;
+        await waitFor(() => !isAlive(started.cli) && !isAlive(started.server));
+      } finally {
+        await cleanUp(started);
+      }
+    }, 60_000);
   });
 
   it("leaves bare Windows PATH commands unquoted when routing through cmd", () => {
