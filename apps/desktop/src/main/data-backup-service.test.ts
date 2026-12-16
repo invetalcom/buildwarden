@@ -129,26 +129,57 @@ describe("DataBackupService", () => {
       });
     };
     await fixture.database.close();
-    // Folders this version cannot vouch for: one from an earlier version, which kept every copy,
-    // and one of a restore that failed and could not move its attachments back.
-    await mkdir(join(fixture.dataDirectory, "restore-rollback-old"), { recursive: true });
-    const failed = join(fixture.dataDirectory, "restore-rollback-failed");
-    await mkdir(join(failed, "attachments"), { recursive: true });
-    await writeFile(join(failed, "attachments", "only-copy.png"), "image", "utf8");
+    const rollbacks = async () => (await readdir(fixture.dataDirectory)).filter((name) => name.startsWith("restore-rollback-"));
     await restore();
-    const first = (await readdir(fixture.dataDirectory))
-      .filter((name) => name.startsWith("restore-rollback-") && !["restore-rollback-old", "restore-rollback-failed"].includes(name));
+    const first = await rollbacks();
     expect(first).toHaveLength(1);
     await new Promise((resolve) => setTimeout(resolve, 5));
     await restore();
 
-    const rollbacks = (await readdir(fixture.dataDirectory)).filter((name) => name.startsWith("restore-rollback-")).sort();
-    expect(rollbacks).toHaveLength(3);
-    expect(rollbacks).not.toContain(first[0]);
-    expect(rollbacks).toEqual(expect.arrayContaining(["restore-rollback-failed", "restore-rollback-old"]));
-    expect(await readFile(join(failed, "attachments", "only-copy.png"), "utf8")).toBe("image");
-    const newest = rollbacks.find((name) => name !== "restore-rollback-failed" && name !== "restore-rollback-old")!;
-    expect((await readdir(join(fixture.dataDirectory, newest))).length).toBeGreaterThan(1);
+    const left = await rollbacks();
+    expect(left).toHaveLength(1);
+    expect(left).not.toContain(first[0]);
+    expect((await readdir(join(fixture.dataDirectory, left[0]!))).length).toBeGreaterThan(1);
+  });
+
+  it("keeps the first rollback copy after a folder from an earlier version", async () => {
+    const fixture = await createFixture();
+    const backupPath = join(fixture.dataDirectory, "portable.bwarden");
+    await fixture.service.exportTo(backupPath, "correct horse battery staple");
+    const restore = async () => {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      const staged = await fixture.service.stageImport(backupPath, "correct horse battery staple");
+      await writePendingDataRestore(join(fixture.dataDirectory, "pending-restore.json"), staged.stagingDirectory);
+      await applyPendingDataRestore({
+        markerPath: join(fixture.dataDirectory, "pending-restore.json"),
+        dataDirectory: fixture.dataDirectory,
+        databaseFileName: "buildwarden.sqlite",
+        secretsFileName: "secrets.json",
+      });
+    };
+    await fixture.database.close();
+    // A restore of an earlier version failed and could not move its attachments back; its database
+    // went back and is live now, so the next restore moves it into the first marked folder.
+    const legacyName = `restore-rollback-${(Date.now() - 60_000).toString(36)}`;
+    const rollbacks = async () => (await readdir(fixture.dataDirectory))
+      .filter((name) => name.startsWith("restore-rollback-") && name !== legacyName);
+    const legacy = join(fixture.dataDirectory, legacyName);
+    await mkdir(join(legacy, "attachments"), { recursive: true });
+    await writeFile(join(legacy, "attachments", "only-copy.png"), "image", "utf8");
+    await restore();
+    const first = await rollbacks();
+    expect(first).toHaveLength(1);
+    await restore();
+    const second = (await rollbacks()).filter((name) => !first.includes(name));
+    expect(second).toHaveLength(1);
+    await restore();
+
+    const left = await rollbacks();
+    expect(left).toHaveLength(2);
+    expect(left).toContain(first[0]);
+    expect(left).not.toContain(second[0]);
+    expect(existsSync(join(fixture.dataDirectory, first[0]!, "buildwarden.sqlite"))).toBe(true);
+    expect(await readFile(join(legacy, "attachments", "only-copy.png"), "utf8")).toBe("image");
   });
 
   it("removes no rollback folder while an earlier restore is unresolved", async () => {

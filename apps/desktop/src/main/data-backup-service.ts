@@ -522,6 +522,12 @@ const RESTORE_ROLLBACK_INCOMPLETE_FILE = ".restore-incomplete";
  * and one from a version before this mark cannot tell, so those stay. While a restore is unresolved
  * nothing is removed at all: the data that belongs with its pieces (a database whose attachments
  * did not move back, or secrets whose database did not) may have gone into any later folder.
+ *
+ * A folder without either mark comes from a version before them (or is the empty folder of a
+ * restore that moved everything back). It may be a restore that failed midway, whose other pieces
+ * stayed live; the next restore moved everything live into its own folder, so that one, the first
+ * marked folder after it, stays as long as it does. Folders after that one hold only data restored
+ * since, so pruning goes on.
  */
 const removeOlderRestoreRollbacks = async (dataDirectory: string, keep: string): Promise<void> => {
   let names: string[];
@@ -532,9 +538,15 @@ const removeOlderRestoreRollbacks = async (dataDirectory: string, keep: string):
   }
   const rollbacks = names.filter((name) => RESTORE_ROLLBACK_PATTERN.test(name));
   if (rollbacks.some((name) => existsSync(join(dataDirectory, name, RESTORE_ROLLBACK_INCOMPLETE_FILE)))) return;
-  for (const name of names) {
-    if (name === basename(keep) || !RESTORE_ROLLBACK_PATTERN.test(name)) continue;
-    if (!existsSync(join(dataDirectory, name, RESTORE_ROLLBACK_COMPLETE_FILE))) continue;
+  const createdAt = (name: string) => Number.parseInt(name.slice("restore-rollback-".length), 36);
+  const complete = rollbacks
+    .filter((name) => existsSync(join(dataDirectory, name, RESTORE_ROLLBACK_COMPLETE_FILE)))
+    .sort((left, right) => createdAt(left) - createdAt(right));
+  const heldBack = new Set(rollbacks
+    .filter((name) => !complete.includes(name))
+    .map((unmarked) => complete.find((name) => createdAt(name) > createdAt(unmarked))));
+  for (const name of complete) {
+    if (name === basename(keep) || heldBack.has(name)) continue;
     await rm(join(dataDirectory, name), { recursive: true, force: true }).catch(() => undefined);
   }
 };
