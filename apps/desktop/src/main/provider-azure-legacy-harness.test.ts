@@ -156,6 +156,18 @@ describe("Azure Legacy harness completion gate", () => {
     expect(powershell("pnpm test a\u200bb")).not.toBe(powershell("pnpm test a b"));
   });
 
+  it("reads PowerShell's typographic quotes as quotes", () => {
+    const powershell = (command: string) => normalizeShellCommand(command, "win32");
+    for (const [open, close] of [["\u2018", "\u2019"], ["\u201A", "'"], ["'", "\u201B"], ["\u201C", "\u201D"], ["\u201E", '"'], ['"', "\u201D"]]) {
+      expect(powershell(`pnpm test -t ${open}a  b${close}`)).not.toBe(powershell(`pnpm test -t ${open}a b${close}`));
+      expect(powershell(`pnpm  test  -t ${open}a  b${close}`)).toBe(powershell(`pnpm test -t ${open}a  b${close}`));
+    }
+    // A double quote does not end a single-quoted string, nor the other way round.
+    expect(powershell("pnpm test -t \u2018a\u201D  b\u2019")).not.toBe(powershell("pnpm test -t \u2018a\u201D b\u2019"));
+    // sh has no such quotes.
+    expect(normalizeShellCommand("pnpm test \u2018a  b\u2019", "linux")).toBe(normalizeShellCommand("pnpm test \u2018a b\u2019", "linux"));
+  });
+
   it("keeps the task text in a checkpoint and restores it on resume", () => {
     const input = { mode: "code", prompt: "Rename the helper", repoContext: "repo summary", isChat: false } as RunExecutionRequest;
     const { messages } = buildAzureAgentSetup(input, { tools: [], executeTool: async () => ({ ok: true, content: "" }) } as never);

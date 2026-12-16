@@ -293,13 +293,20 @@ const trackRepoSearch = (state: AzureLegacyCompletionState): void => {
  * literal character, and taking it for an escape would hide the quote after it. Likewise only that
  * shell's separators collapse: spaces and tabs in `sh`, where a no-break space is part of an
  * argument, and in PowerShell also the Unicode spaces, vertical tab, form feed and U+0085. A line
- * break ends a command in both, so it stays.
+ * break ends a command in both, so it stays. PowerShell also reads the typographic quotes as quotes,
+ * any single one closing any other, as `run_shell`'s own command scanner does.
  */
 export const normalizeShellCommand = (command: string, platform: NodeJS.Platform = process.platform): string => {
-  const escape = platform === "win32" ? "`" : "\\";
-  const separator = platform === "win32" ? /[\t\v\f\u0085\p{Zs}]/u : /[ \t]/;
+  const windows = platform === "win32";
+  const escape = windows ? "`" : "\\";
+  const separator = windows ? /[\t\v\f\u0085\p{Zs}]/u : /[ \t]/;
+  const quoteKind = (char: string): "'" | '"' | null => {
+    if (char === "'" || (windows && "\u2018\u2019\u201A\u201B".includes(char))) return "'";
+    if (char === '"' || (windows && "\u201C\u201D\u201E".includes(char))) return '"';
+    return null;
+  };
   let normalized = "";
-  let quote: string | null = null;
+  let quote: "'" | '"' | null = null;
   let spaced = false;
   for (let index = 0; index < command.length; index += 1) {
     const char = command[index]!;
@@ -310,9 +317,9 @@ export const normalizeShellCommand = (command: string, platform: NodeJS.Platform
     if (spaced && normalized) normalized += " ";
     spaced = false;
     normalized += char;
-    if (quote === null && (char === "'" || char === '"')) {
-      quote = char;
-    } else if (char === quote) {
+    if (quote === null && quoteKind(char)) {
+      quote = quoteKind(char);
+    } else if (quote !== null && quoteKind(char) === quote) {
       quote = null;
     } else if (quote !== "'" && char === escape && index + 1 < command.length) {
       index += 1;
