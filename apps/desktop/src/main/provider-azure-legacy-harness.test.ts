@@ -143,6 +143,19 @@ describe("Azure Legacy harness completion gate", () => {
     expect(powershell("pnpm  test   C:\\work\\  x")).toBe(powershell("pnpm test C:\\work\\ x"));
   });
 
+  it("collapses only the characters that separate arguments in the shell that runs the command", () => {
+    const sh = (command: string) => normalizeShellCommand(command, "linux");
+    // A no-break space is part of an argument in sh; a line break ends a command in both shells.
+    expect(sh("pnpm test --testNamePattern=a\u00a0b")).not.toBe(sh("pnpm test --testNamePattern=a b"));
+    expect(sh("pnpm test\nrm x")).not.toBe(sh("pnpm test rm x"));
+    expect(sh("pnpm\t test \t-t x")).toBe(sh("pnpm test -t x"));
+
+    const powershell = (command: string) => normalizeShellCommand(command, "win32");
+    expect(powershell("pnpm test\nrm x")).not.toBe(powershell("pnpm test rm x"));
+    expect(powershell("pnpm\u00a0test\u2003\u3000-t\u0085\v\fx")).toBe(powershell("pnpm test -t x"));
+    expect(powershell("pnpm test a\u200bb")).not.toBe(powershell("pnpm test a b"));
+  });
+
   it("keeps the task text in a checkpoint and restores it on resume", () => {
     const input = { mode: "code", prompt: "Rename the helper", repoContext: "repo summary", isChat: false } as RunExecutionRequest;
     const { messages } = buildAzureAgentSetup(input, { tools: [], executeTool: async () => ({ ok: true, content: "" }) } as never);

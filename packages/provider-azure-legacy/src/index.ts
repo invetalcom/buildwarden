@@ -290,16 +290,20 @@ const trackRepoSearch = (state: AzureLegacyCompletionState): void => {
  * count as one command. Spacing inside quotes, or escaped, is part of an argument's value and stays
  * as it is. `run_shell` runs commands in PowerShell on Windows and in `sh` elsewhere, so only that
  * shell's escape character counts: a backtick in PowerShell, a backslash in `sh`. Any other is a
- * literal character, and taking it for an escape would hide the quote after it.
+ * literal character, and taking it for an escape would hide the quote after it. Likewise only that
+ * shell's separators collapse: spaces and tabs in `sh`, where a no-break space is part of an
+ * argument, and in PowerShell also the Unicode spaces, vertical tab, form feed and U+0085. A line
+ * break ends a command in both, so it stays.
  */
 export const normalizeShellCommand = (command: string, platform: NodeJS.Platform = process.platform): string => {
   const escape = platform === "win32" ? "`" : "\\";
+  const separator = platform === "win32" ? /[\t\v\f\u0085\p{Zs}]/u : /[ \t]/;
   let normalized = "";
   let quote: string | null = null;
   let spaced = false;
   for (let index = 0; index < command.length; index += 1) {
     const char = command[index]!;
-    if (quote === null && /\s/.test(char)) {
+    if (quote === null && separator.test(char)) {
       spaced = true;
       continue;
     }
