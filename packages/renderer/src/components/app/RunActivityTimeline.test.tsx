@@ -56,6 +56,16 @@ describe("turn durations", () => {
     expect(buildTurnDurationLabels(steps, "2026-05-30T12:00:00.000Z").get("done-2")).toBe("1m 0s");
   });
 
+  it("measures a follow-up from its own prompt after the first turn failed", () => {
+    const steps = [
+      at(step("prompt-1", "log", { source: "user", commandType: "initial" }, "Start"), "2026-05-30T12:00:00.000Z"),
+      at({ ...step("failed-1", "error", {}, "Provider error"), title: "Run failed" }, "2026-05-30T12:01:00.000Z"),
+      at(step("prompt-2", "log", { source: "user", commandType: "follow-up" }, "Try again"), "2026-05-30T12:10:00.000Z"),
+      done("done-2", "2026-05-30T12:11:00.000Z"),
+    ];
+    expect(buildTurnDurationLabels(steps, "2026-05-30T12:00:00.000Z").get("done-2")).toBe("1m 0s");
+  });
+
   it("labels the one cancellation divider with the time the turn stopped", () => {
     const cancelled = (id: string, eventType: RunActivityStep["eventType"], createdAt: string) =>
       at({ ...step(id, eventType, {}, "Cancellation requested."), title: "Run cancelled" }, createdAt);

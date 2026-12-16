@@ -130,12 +130,15 @@ export const buildTurnDurationLabels = (
 ): Map<string, string> => {
   const labels = new Map<string, string>();
   let turnStartedAt: string | null = hasEarlierSteps ? null : runStartedAt ?? null;
+  // Only the run's first prompt keeps `runStartedAt`. It ends with its prompt, so a first turn that
+  // failed (no completion or cancellation step) does not hand the run's start to the next prompt.
   let firstTurn = !hasEarlierSteps;
   // The timeline shows one divider per cancelled turn, the request; it takes the time the turn stopped.
   let cancellationStepId: string | null = null;
   for (const step of steps) {
     if (startsTurn(step)) {
       if (!firstTurn || !turnStartedAt) turnStartedAt = step.createdAt;
+      firstTurn = false;
       cancellationStepId = null;
       continue;
     }
