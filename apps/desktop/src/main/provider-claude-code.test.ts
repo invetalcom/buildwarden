@@ -223,18 +223,25 @@ describe("ClaudeCodeProviderAdapter", () => {
       const abort = new AbortController();
       const child = claudeCodeSpawnOptions(shim).spawnClaudeCodeProcess!({ command: shim, args: [], cwd: dir, env: { ...process.env }, signal: abort.signal });
       const exited = new Promise<void>((resolve) => child.once("exit", () => resolve()));
-      await waitFor(() => existsSync(pidFile("cli")) && existsSync(pidFile("server")));
+      try {
+        await waitFor(() => existsSync(pidFile("cli")) && existsSync(pidFile("server")));
+      } catch (error) {
+        // The tests' own clean-up never runs when the start fails, so end what did start here.
+        abort.abort();
+        await cleanUp({ dir, pids: ["cli", "server"].filter((name) => existsSync(pidFile(name))).map(readPid) });
+        throw error;
+      }
       return { dir, abort, child, exited, cli: readPid("cli"), server: readPid("server") };
     };
 
-    const cleanUp = async (started: { dir: string; cli: number; server: number }) => {
-      for (const pid of [started.server, started.cli]) {
+    async function cleanUp(started: { dir: string; pids: number[] }) {
+      for (const pid of started.pids) {
         if (isAlive(pid)) process.kill(pid);
       }
       // A process that is still exiting keeps the folder, its working directory, in use.
-      await waitFor(() => !isAlive(started.server) && !isAlive(started.cli));
+      await waitFor(() => !started.pids.some(isAlive));
       rmSync(started.dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
-    };
+    }
 
     it("ends the CLI but leaves its dev server running when a finished query stops it", async () => {
       const started = await startShimCli();
@@ -246,7 +253,7 @@ describe("ClaudeCodeProviderAdapter", () => {
         await waitFor(() => !isAlive(started.cli));
         expect(isAlive(started.server)).toBe(true);
       } finally {
-        await cleanUp(started);
+        await cleanUp({ dir: started.dir, pids: [started.server, started.cli] });
       }
     }, 60_000);
 
@@ -259,7 +266,7 @@ describe("ClaudeCodeProviderAdapter", () => {
         await started.exited;
         await waitFor(() => !isAlive(started.cli) && !isAlive(started.server));
       } finally {
-        await cleanUp(started);
+        await cleanUp({ dir: started.dir, pids: [started.server, started.cli] });
       }
     }, 60_000);
   });
