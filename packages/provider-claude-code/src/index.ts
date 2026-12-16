@@ -508,11 +508,13 @@ export const resolveClaudeCodeProcessLaunch = (binaryPath: string, args: string[
  *
  * The SDK stops its process with `kill()` and, when the query was aborted, then aborts the spawn
  * signal. Either would end only cmd.exe and leave the CLI below it running, so both go through
- * {@link stopClaudeCodeShim} instead.
+ * {@link stopClaudeCodeShim} instead. Each shim goes into `shims`, whose owner ends what is left of
+ * it when its turn ends (see {@link ClaudeCodeShims}).
  */
 export const claudeCodeSpawnOptions = (
   binaryPath: string,
   onStderr?: (data: string) => void,
+  shims?: ClaudeCodeShims,
 ): Pick<ClaudeAgentOptions, "spawnClaudeCodeProcess"> => {
   if (process.platform !== "win32" || !/\.(?:cmd|bat)$/i.test(binaryPath)) return {};
   return {
@@ -531,24 +533,65 @@ export const claudeCodeSpawnOptions = (
       child.stderr.on("error", () => undefined);
       const killShell = child.kill.bind(child);
       let stopping: Promise<void> | null = null;
-      const stop = (scope: AgentShutdownScope): void => {
-        stopping ??= stopClaudeCodeShim(child, killShell, scope);
-      };
-      const onAbort = () => stop("tree");
+      const stop = (scope: AgentShutdownScope): Promise<void> => (stopping ??= stopClaudeCodeShim(child, killShell, scope));
+      const onAbort = () => void stop("tree");
       options.signal.addEventListener("abort", onAbort, { once: true });
       child.once("exit", () => options.signal.removeEventListener("abort", onAbort));
       // An aborted query aborts the signal right after this kill; wait for that to pick the scope.
       child.kill = () => {
-        queueMicrotask(() => stop(options.signal.aborted ? "tree" : "agent"));
+        queueMicrotask(() => void stop(options.signal.aborted ? "tree" : "agent"));
         return true;
       };
       if (options.signal.aborted) onAbort();
+      shims?.add(child, stop, () => stopping);
       // A finished turn lists processes to end only the CLI; get that ready meanwhile.
       prewarmProcessList();
       return child;
     },
   };
 };
+
+/** How long a shim may take to exit after its query closed before {@link ClaudeCodeShims} ends it. */
+const SHIM_EXIT_GRACE_MS = 2_000;
+
+/**
+ * The cmd.exe shims a turn's queries started, so the turn can end what is left of them before it
+ * settles. The SDK ends a CLI that did not exit once its input closed only seconds later, on timers
+ * that do not keep the process alive, and a turn runs in a worker that the host ends as soon as the
+ * turn has settled: neither those timers nor a stop they started would run to the end, and the CLI
+ * would keep running.
+ */
+export class ClaudeCodeShims {
+  readonly #shims: Array<{
+    child: ChildProcess;
+    stop: (scope: AgentShutdownScope) => Promise<void>;
+    stopping: () => Promise<void> | null;
+  }> = [];
+
+  add(child: ChildProcess, stop: (scope: AgentShutdownScope) => Promise<void>, stopping: () => Promise<void> | null): void {
+    this.#shims.push({ child, stop, stopping });
+  }
+
+  /**
+   * Waits for each shim: for its stop, if one has started, and otherwise up to `graceMs` for it to
+   * exit. One that still runs then is stopped in `scope` (`tree` for a cancelled turn), and the
+   * stop is waited for. Call it after the query was closed, which closes the CLI's input.
+   */
+  async settle(scope: AgentShutdownScope, graceMs = SHIM_EXIT_GRACE_MS): Promise<void> {
+    const shims = this.#shims.splice(0);
+    await Promise.all(shims.map(async ({ child, stop, stopping }) => {
+      const hasExited = () => child.exitCode !== null || child.signalCode !== null;
+      if (!stopping() && !hasExited()) {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        await Promise.race([
+          new Promise<void>((resolve) => child.once("exit", () => resolve())),
+          new Promise<void>((resolve) => { timer = setTimeout(resolve, graceMs); }),
+        ]).finally(() => clearTimeout(timer));
+      }
+      if (stopping() || !hasExited()) await stop(scope).catch(() => undefined);
+    }));
+  }
+}
 
 /** What {@link stopClaudeCodeShim} runs; replaceable in tests. */
 export type ClaudeCodeShimStopDeps = {
@@ -2946,6 +2989,7 @@ async function executeClaudeTurn(options: ClaudeTurnExecutionOptions): Promise<C
   const backgroundWork = new ClaudeBackgroundWork();
 
   const sdkOptions = buildClaudeTurnSdkOptions(options, abortController);
+  const shims = new ClaudeCodeShims();
   let claudeQuery: ReturnType<typeof query> | undefined;
   const modelUsageBreakdown = new ClaudeModelUsageBreakdown(sdkOptions.model ?? CLAUDE_DEFAULT_MODEL);
   let resumedSession = false;
@@ -2975,7 +3019,7 @@ async function executeClaudeTurn(options: ClaudeTurnExecutionOptions): Promise<C
       options: {
         ...sdkOptions,
         // A Windows npm shim is started by claudeCodeSpawnOptions, which must forward stderr itself.
-        ...claudeCodeSpawnOptions(sdkOptions.pathToClaudeCodeExecutable ?? "", logSdkStderr),
+        ...claudeCodeSpawnOptions(sdkOptions.pathToClaudeCodeExecutable ?? "", logSdkStderr, shims),
         stderr: logSdkStderr,
       },
     });
@@ -3272,7 +3316,10 @@ async function executeClaudeTurn(options: ClaudeTurnExecutionOptions): Promise<C
     clearTimeout(backgroundWaitTimer);
     options.steering?.close();
     options.signal.removeEventListener("abort", abort);
+    // Read before close(), which may abort it too.
+    const cancelled = abortController.signal.aborted;
     claudeQuery?.close();
+    await shims.settle(cancelled ? "tree" : "agent");
   }
 
   devLogger.log("sdk.completed", { sessionId, usage });

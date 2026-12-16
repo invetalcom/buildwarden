@@ -13,6 +13,7 @@ import {
   buildClaudeResumeDialogHandler,
   claudeCodeSpawnOptions,
   ClaudeCodeProviderAdapter,
+  ClaudeCodeShims,
   ClaudeModelUsageBreakdown,
   claudeTurnAggregateUsage,
   claudeTurnModelUsage,
@@ -207,7 +208,7 @@ describe("ClaudeCodeProviderAdapter", () => {
       }
     };
     /** A CLI that ignores the end of its input and has started a dev server, as one may mid-tool-call. */
-    const startShimCli = async () => {
+    const startShimCli = async (shims?: ClaudeCodeShims) => {
       const dir = mkdtempSync(join(tmpdir(), "buildwarden-claude-shim-stop-"));
       const pidFile = (name: string) => join(dir, `${name}.pid`);
       const readPid = (name: string) => Number(readFileSync(pidFile(name), "utf8"));
@@ -222,7 +223,7 @@ describe("ClaudeCodeProviderAdapter", () => {
       const shim = join(dir, "claude.cmd");
       writeFileSync(shim, `@"${process.execPath}" "${join(dir, "cli.js")}" %*\r\n`);
       const abort = new AbortController();
-      const child = claudeCodeSpawnOptions(shim).spawnClaudeCodeProcess!({ command: shim, args: [], cwd: dir, env: { ...process.env }, signal: abort.signal });
+      const child = claudeCodeSpawnOptions(shim, undefined, shims).spawnClaudeCodeProcess!({ command: shim, args: [], cwd: dir, env: { ...process.env }, signal: abort.signal });
       const exited = new Promise<void>((resolve) => child.once("exit", () => resolve()));
       try {
         await waitFor(() => existsSync(pidFile("cli")) && existsSync(pidFile("server")));
@@ -252,6 +253,46 @@ describe("ClaudeCodeProviderAdapter", () => {
         started.child.kill("SIGKILL");
         await started.exited;
         await waitFor(() => !isAlive(started.cli));
+        expect(isAlive(started.server)).toBe(true);
+      } finally {
+        await cleanUp({ dir: started.dir, pids: [started.server, started.cli] });
+      }
+    }, 60_000);
+
+    it("ends a CLI that a finished turn's query left running, but not its dev server", async () => {
+      const shims = new ClaudeCodeShims();
+      const started = await startShimCli(shims);
+      try {
+        // What closing the query does; the SDK's own kill would come seconds later, if at all.
+        started.child.stdin.end();
+        await shims.settle("agent", 200);
+        await waitFor(() => !isAlive(started.cli), 5_000);
+        expect(isAlive(started.server)).toBe(true);
+      } finally {
+        await cleanUp({ dir: started.dir, pids: [started.server, started.cli] });
+      }
+    }, 60_000);
+
+    it("ends a CLI that a cancelled turn's query left running, and everything it started", async () => {
+      const shims = new ClaudeCodeShims();
+      const started = await startShimCli(shims);
+      try {
+        started.child.stdin.end();
+        await shims.settle("tree", 200);
+        await waitFor(() => !isAlive(started.cli) && !isAlive(started.server), 5_000);
+      } finally {
+        await cleanUp({ dir: started.dir, pids: [started.server, started.cli] });
+      }
+    }, 60_000);
+
+    it("waits for a stop that the SDK started before the turn ended", async () => {
+      const shims = new ClaudeCodeShims();
+      const started = await startShimCli(shims);
+      try {
+        started.child.kill("SIGKILL");
+        await shims.settle("tree", 0);
+        // The stop that ran was the SDK's, which ends only the CLI.
+        await waitFor(() => !isAlive(started.cli), 5_000);
         expect(isAlive(started.server)).toBe(true);
       } finally {
         await cleanUp({ dir: started.dir, pids: [started.server, started.cli] });
