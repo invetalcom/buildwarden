@@ -135,7 +135,10 @@ export type AzureLegacyCompletionState = {
   repoSearches: number;
   shellValidationsAttempted: string[];
   shellValidationSucceeded: boolean;
+  /** Whether a validation command failed and has not passed since; see {@link failedValidationCommands}. */
   shellValidationFailed: boolean;
+  /** Validation commands that failed and have not passed since, with their whitespace normalized. */
+  failedValidationCommands: Set<string>;
   /** Failed tool calls of the latest tool round; a failure earlier in the run does not count. */
   toolFailures: number;
   latestRoundHadEdits: boolean;
@@ -258,6 +261,7 @@ export const createCompletionState = (): AzureLegacyCompletionState => ({
   shellValidationsAttempted: [],
   shellValidationSucceeded: false,
   shellValidationFailed: false,
+  failedValidationCommands: new Set<string>(),
   toolFailures: 0,
   latestRoundHadEdits: false,
   latestRoundHadFollowupInspection: false,
@@ -285,13 +289,16 @@ const trackShellValidation = (state: AzureLegacyCompletionState, toolResult: { o
   const command = typeof toolResult.metadata?.command === "string" ? toolResult.metadata.command : "";
   if (!isLikelyValidationCommand(command)) return;
   state.shellValidationsAttempted.push(command);
-  // The latest validation decides: a passing run after a failing one clears the failure.
+  // Only a passing run of the same command clears its failure: a passing lint says nothing about a
+  // test that failed.
+  const normalized = command.trim().replace(/\s+/g, " ");
   if (toolResult.ok) {
     state.shellValidationSucceeded = true;
-    state.shellValidationFailed = false;
+    state.failedValidationCommands.delete(normalized);
   } else {
-    state.shellValidationFailed = true;
+    state.failedValidationCommands.add(normalized);
   }
+  state.shellValidationFailed = state.failedValidationCommands.size > 0;
 };
 
 /** Starts a round of tool calls; only its failures hold back the next final answer. */
