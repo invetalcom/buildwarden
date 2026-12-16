@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BuildWardenDatabase } from "@buildwarden/db";
@@ -139,6 +139,34 @@ describe("DataBackupService", () => {
     expect(rollbacks).toHaveLength(1);
     expect(rollbacks[0]).not.toBe("restore-rollback-old");
     expect((await readdir(join(fixture.dataDirectory, rollbacks[0]!))).length).toBeGreaterThan(0);
+  });
+
+  it("keeps the rollback copy of a restore that stopped before it activated the backup", async () => {
+    const fixture = await createFixture();
+    const backupPath = join(fixture.dataDirectory, "portable.bwarden");
+    await fixture.service.exportTo(backupPath, "correct horse battery staple");
+    const staged = await fixture.service.stageImport(backupPath, "correct horse battery staple");
+    const markerPath = join(fixture.dataDirectory, "pending-restore.json");
+    await writePendingDataRestore(markerPath, staged.stagingDirectory);
+    await fixture.database.close();
+    await writeFile(join(fixture.dataDirectory, "secrets.json"), "{}", "utf8");
+    // The first attempt moved the current data aside, then the app stopped.
+    const interrupted = join(fixture.dataDirectory, "restore-rollback-interrupted");
+    await mkdir(interrupted, { recursive: true });
+    for (const name of ["buildwarden.sqlite", "secrets.json"]) {
+      await rename(join(fixture.dataDirectory, name), join(interrupted, name));
+    }
+
+    await expect(applyPendingDataRestore({
+      markerPath,
+      dataDirectory: fixture.dataDirectory,
+      databaseFileName: "buildwarden.sqlite",
+      secretsFileName: "secrets.json",
+    })).resolves.toBe(true);
+
+    // The only copy of the data from before the restore.
+    expect((await readdir(interrupted)).sort()).toEqual(["buildwarden.sqlite", "secrets.json"]);
+    expect(existsSync(join(fixture.dataDirectory, "buildwarden.sqlite"))).toBe(true);
   });
 
   it("rejects an incorrect password without leaving staged plaintext data", async () => {
