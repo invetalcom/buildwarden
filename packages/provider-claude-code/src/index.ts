@@ -666,11 +666,16 @@ const survivingAgentProcesses = async (
   return candidates.filter((pid) => sameProcess(processes, current, pid));
 };
 
-/** Whether both lists show `pid` with the same name and command line. */
+/**
+ * Whether both lists show `pid` as the same process: with the same name and command line, and with
+ * the same creation time when both lists have one. The name and command line alone would accept
+ * another run of the same command that took over the PID.
+ */
 const sameProcess = (before: ProcessListEntry[] | null, now: ProcessListEntry[], pid: number): boolean => {
   const earlier = before?.find((entry) => entry.pid === pid);
   const current = now.find((entry) => entry.pid === pid);
-  return Boolean(earlier && current && earlier.name === current.name && earlier.commandLine === current.commandLine);
+  if (!earlier || !current || earlier.name !== current.name || earlier.commandLine !== current.commandLine) return false;
+  return typeof earlier.createdAtMs !== "number" || typeof current.createdAtMs !== "number" || earlier.createdAtMs === current.createdAtMs;
 };
 
 type ParsedClaudeCodeVersion = {

@@ -391,6 +391,39 @@ describe("ClaudeCodeProviderAdapter", () => {
       }
     }, 60_000);
 
+    it("leaves a CLI PID alone that another run of the same command took over", async () => {
+      const started = startStandIns();
+      const other = spawn(process.execPath, [join(started.dir, "idle.js"), "other"], { stdio: "ignore", detached: true, windowsHide: true });
+      const [shell, cli] = started.processes as [typeof started.processes[0], typeof started.processes[0]];
+      const before = [{ ...shell, createdAtMs: 1_000 }, { ...cli, createdAtMs: 2_000 }];
+      // Same name and command line, but started later and below another parent.
+      const reused = [
+        { ...cli, ppid: 4, createdAtMs: 9_000 },
+        { pid: other.pid!, ppid: started.cli, name: "node.exe", commandLine: "node other-child.js", createdAtMs: 9_500 },
+      ];
+      let calls = 0;
+      const taskkills: string[][] = [];
+      try {
+        await stopClaudeCodeShim(started.shell, started.shell.kill.bind(started.shell), "agent", {
+          listProcesses: async () => (++calls === 1 ? before : reused),
+          endAgent: async () => {
+            started.shell.kill();
+            await started.shellExited;
+            return false;
+          },
+          runTaskkill: async (args) => {
+            taskkills.push(args);
+            throw new Error("taskkill could not start.");
+          },
+        });
+        expect(taskkills).toEqual([]);
+        expect(isAlive(other.pid!)).toBe(true);
+        expect(isAlive(started.cli)).toBe(true);
+      } finally {
+        await cleanUp({ dir: started.dir, pids: [other.pid!, started.cli, started.shell.pid!] });
+      }
+    }, 60_000);
+
     it("ends the CLI and everything it started when the query is cancelled", async () => {
       const started = await startShimCli();
       try {
