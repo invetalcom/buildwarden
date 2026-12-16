@@ -506,13 +506,22 @@ const removeIfExists = async (targetPath: string): Promise<void> => {
 const RESTORE_ROLLBACK_PATTERN = /^restore-rollback-[0-9a-z]+$/;
 /** Written into a rollback folder once its restore succeeded; see {@link removeOlderRestoreRollbacks}. */
 const RESTORE_ROLLBACK_COMPLETE_FILE = ".restore-complete";
+/**
+ * Written into a rollback folder before its restore moves anything, and removed only when the
+ * restore ends with a complete set in the folder or with everything moved back. A folder that keeps
+ * it belongs to a restore that failed or stopped midway, whose data may be split between that
+ * folder and what is live now.
+ */
+const RESTORE_ROLLBACK_INCOMPLETE_FILE = ".restore-incomplete";
 
 /**
  * Each restore moves the data it replaces (database, secrets, attachments) into a rollback folder.
  * The newest one is kept, in case the restored data turns out to be wrong; older ones are removed,
  * so restores do not pile up copies of old data. Only folders of restores that succeeded are
  * removed: one that failed or stopped midway may hold the only copy of data it could not move back,
- * and one from a version before this mark cannot tell, so those stay.
+ * and one from a version before this mark cannot tell, so those stay. While a restore is unresolved
+ * nothing is removed at all: the data that belongs with its pieces (a database whose attachments
+ * did not move back, or secrets whose database did not) may have gone into any later folder.
  */
 const removeOlderRestoreRollbacks = async (dataDirectory: string, keep: string): Promise<void> => {
   let names: string[];
@@ -521,6 +530,8 @@ const removeOlderRestoreRollbacks = async (dataDirectory: string, keep: string):
   } catch {
     return;
   }
+  const rollbacks = names.filter((name) => RESTORE_ROLLBACK_PATTERN.test(name));
+  if (rollbacks.some((name) => existsSync(join(dataDirectory, name, RESTORE_ROLLBACK_INCOMPLETE_FILE)))) return;
   for (const name of names) {
     if (name === basename(keep) || !RESTORE_ROLLBACK_PATTERN.test(name)) continue;
     if (!existsSync(join(dataDirectory, name, RESTORE_ROLLBACK_COMPLETE_FILE))) continue;
@@ -584,6 +595,7 @@ export const applyPendingDataRestore = async (input: {
 
   try {
     await mkdir(rollbackDirectory, { recursive: true });
+    await writeFile(join(rollbackDirectory, RESTORE_ROLLBACK_INCOMPLETE_FILE), "", "utf8");
     for (const item of [...activeItems, ...sidecars]) {
       if (await moveIfExists(item.active, join(rollbackDirectory, item.name))) movedOld.push(item);
     }
@@ -598,21 +610,28 @@ export const applyPendingDataRestore = async (input: {
     // Only a folder that holds everything this restore replaced is marked. The database is moved
     // aside first, so an attempt that found none to move resumes one that stopped midway: its folder
     // holds only the rest of that data (such as the attachments), which belongs with the database
-    // in the earlier, unmarked folder, so both stay. Without the mark a folder stays for good,
-    // which is the safe way to fail.
+    // in the earlier folder, so this one stays unresolved too. Without the marks a folder stays for
+    // good, which is the safe way to fail.
     const replacedCurrentData = movedOld.some((item) => item.name === input.databaseFileName);
     if (replacedCurrentData) {
-      await writeFile(join(rollbackDirectory, RESTORE_ROLLBACK_COMPLETE_FILE), "", "utf8").catch(() => undefined);
+      await writeFile(join(rollbackDirectory, RESTORE_ROLLBACK_COMPLETE_FILE), "", "utf8")
+        .then(() => rm(join(rollbackDirectory, RESTORE_ROLLBACK_INCOMPLETE_FILE), { force: true }))
+        .catch(() => undefined);
     }
     await removeOlderRestoreRollbacks(dataDirectory, rollbackDirectory);
     return true;
   } catch (error) {
     for (const item of activated.reverse()) await removeIfExists(item.active);
+    let movedBack = true;
     for (const item of movedOld.reverse()) {
-      await moveIfExists(join(rollbackDirectory, item.name), item.active).catch(() => false);
+      if (!await moveIfExists(join(rollbackDirectory, item.name), item.active).catch(() => false)) movedBack = false;
     }
-    // Empty when everything went back; otherwise it holds what could not, and stays unmarked.
-    await rmdir(rollbackDirectory).catch(() => undefined);
+    // Once everything went back the folder is empty but for its mark; otherwise it holds what
+    // could not, and keeps the mark that holds back the removal of every rollback folder.
+    if (movedBack) {
+      await rm(join(rollbackDirectory, RESTORE_ROLLBACK_INCOMPLETE_FILE), { force: true }).catch(() => undefined);
+      await rmdir(rollbackDirectory).catch(() => undefined);
+    }
     await rm(input.markerPath, { force: true });
     throw error;
   }

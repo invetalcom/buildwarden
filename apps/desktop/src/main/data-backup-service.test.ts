@@ -151,6 +151,42 @@ describe("DataBackupService", () => {
     expect((await readdir(join(fixture.dataDirectory, newest))).length).toBeGreaterThan(1);
   });
 
+  it("removes no rollback folder while an earlier restore is unresolved", async () => {
+    const fixture = await createFixture();
+    const backupPath = join(fixture.dataDirectory, "portable.bwarden");
+    await fixture.service.exportTo(backupPath, "correct horse battery staple");
+    const restore = async () => {
+      const staged = await fixture.service.stageImport(backupPath, "correct horse battery staple");
+      await writePendingDataRestore(join(fixture.dataDirectory, "pending-restore.json"), staged.stagingDirectory);
+      await applyPendingDataRestore({
+        markerPath: join(fixture.dataDirectory, "pending-restore.json"),
+        dataDirectory: fixture.dataDirectory,
+        databaseFileName: "buildwarden.sqlite",
+        secretsFileName: "secrets.json",
+      });
+    };
+    await fixture.database.close();
+    // A restore failed and could not move its database back; its secrets did go back, so they are
+    // live now and belong with that database.
+    const failed = join(fixture.dataDirectory, "restore-rollback-failed");
+    await mkdir(failed, { recursive: true });
+    await writeFile(join(failed, ".restore-incomplete"), "", "utf8");
+    await writeFile(join(failed, "buildwarden.sqlite"), "old-database", "utf8");
+    await writeFile(join(fixture.dataDirectory, "secrets.json"), "old-secrets", "utf8");
+    await restore();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await restore();
+
+    const rollbacks = (await readdir(fixture.dataDirectory)).filter((name) => name.startsWith("restore-rollback-"));
+    expect(rollbacks).toHaveLength(3);
+    const secretCopies = await Promise.all(rollbacks.map(async (name) =>
+      existsSync(join(fixture.dataDirectory, name, "secrets.json"))
+        ? readFile(join(fixture.dataDirectory, name, "secrets.json"), "utf8")
+        : null));
+    expect(secretCopies).toContain("old-secrets");
+    expect(await readFile(join(failed, "buildwarden.sqlite"), "utf8")).toBe("old-database");
+  });
+
   it("removes the rollback folder of a failed restore once everything moved back", async () => {
     const dataDirectory = await mkdtemp(join(tmpdir(), "buildwarden-restore-test-"));
     temporaryDirectories.push(dataDirectory);
@@ -228,6 +264,7 @@ describe("DataBackupService", () => {
     // moved the attachments.
     const interrupted = join(fixture.dataDirectory, "restore-rollback-interrupted");
     await mkdir(interrupted, { recursive: true });
+    await writeFile(join(interrupted, ".restore-incomplete"), "", "utf8");
     for (const name of ["buildwarden.sqlite", "secrets.json"]) {
       await rename(join(fixture.dataDirectory, name), join(interrupted, name));
     }
@@ -242,7 +279,7 @@ describe("DataBackupService", () => {
     await restore();
 
     expect(await readFile(oldBlob, "utf8")).toBe("image");
-    expect((await readdir(interrupted)).sort()).toEqual(["buildwarden.sqlite", "secrets.json"]);
+    expect((await readdir(interrupted)).sort()).toEqual([".restore-incomplete", "buildwarden.sqlite", "secrets.json"]);
   });
 
   it("rejects an incorrect password without leaving staged plaintext data", async () => {
