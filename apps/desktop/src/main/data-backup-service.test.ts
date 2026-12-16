@@ -1,8 +1,8 @@
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { BuildWardenDatabase } from "@buildwarden/db";
+import { basename, join } from "node:path";
+import { BuildWardenDatabase, getAttachmentBlobDirectory } from "@buildwarden/db";
 import { afterEach, describe, expect, it } from "vitest";
 import { applyPendingDataRestore, DataBackupService, writePendingDataRestore } from "./data-backup-service";
 
@@ -200,6 +200,49 @@ describe("DataBackupService", () => {
     // The only copy of the data from before the restore.
     expect((await readdir(interrupted)).sort()).toEqual(["buildwarden.sqlite", "secrets.json"]);
     expect(existsSync(join(fixture.dataDirectory, "buildwarden.sqlite"))).toBe(true);
+  });
+
+  it("keeps the rest of an interrupted restore's old data through later restores", async () => {
+    const fixture = await createFixture();
+    const backupPath = join(fixture.dataDirectory, "portable.bwarden");
+    await fixture.service.exportTo(backupPath, "correct horse battery staple");
+    const markerPath = join(fixture.dataDirectory, "pending-restore.json");
+    const restore = async () => {
+      const staged = await fixture.service.stageImport(backupPath, "correct horse battery staple");
+      await writePendingDataRestore(markerPath, staged.stagingDirectory);
+      await applyPendingDataRestore({
+        markerPath,
+        dataDirectory: fixture.dataDirectory,
+        databaseFileName: "buildwarden.sqlite",
+        secretsFileName: "secrets.json",
+      });
+    };
+    const staged = await fixture.service.stageImport(backupPath, "correct horse battery staple");
+    await writePendingDataRestore(markerPath, staged.stagingDirectory);
+    await fixture.database.close();
+    await writeFile(join(fixture.dataDirectory, "secrets.json"), "{}", "utf8");
+    const attachments = getAttachmentBlobDirectory(join(fixture.dataDirectory, "buildwarden.sqlite"));
+    await mkdir(attachments, { recursive: true });
+    await writeFile(join(attachments, "old-blob"), "image", "utf8");
+    // The first attempt moved the database and secret store aside, then the app stopped before it
+    // moved the attachments.
+    const interrupted = join(fixture.dataDirectory, "restore-rollback-interrupted");
+    await mkdir(interrupted, { recursive: true });
+    for (const name of ["buildwarden.sqlite", "secrets.json"]) {
+      await rename(join(fixture.dataDirectory, name), join(interrupted, name));
+    }
+    await applyPendingDataRestore({ markerPath, dataDirectory: fixture.dataDirectory, databaseFileName: "buildwarden.sqlite", secretsFileName: "secrets.json" });
+    const resumed = (await readdir(fixture.dataDirectory))
+      .filter((name) => name.startsWith("restore-rollback-") && name !== "restore-rollback-interrupted");
+    expect(resumed).toHaveLength(1);
+    const oldBlob = join(fixture.dataDirectory, resumed[0]!, basename(attachments), "old-blob");
+    expect(await readFile(oldBlob, "utf8")).toBe("image");
+
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await restore();
+
+    expect(await readFile(oldBlob, "utf8")).toBe("image");
+    expect((await readdir(interrupted)).sort()).toEqual(["buildwarden.sqlite", "secrets.json"]);
   });
 
   it("rejects an incorrect password without leaving staged plaintext data", async () => {

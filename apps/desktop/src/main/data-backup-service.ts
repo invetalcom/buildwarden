@@ -595,8 +595,15 @@ export const applyPendingDataRestore = async (input: {
     }
     await rm(input.markerPath, { force: true });
     await rm(stagingDirectory, { recursive: true, force: true });
-    // Without the mark the folder stays for good, which is the safe way to fail.
-    await writeFile(join(rollbackDirectory, RESTORE_ROLLBACK_COMPLETE_FILE), "", "utf8").catch(() => undefined);
+    // Only a folder that holds everything this restore replaced is marked. The database is moved
+    // aside first, so an attempt that found none to move resumes one that stopped midway: its folder
+    // holds only the rest of that data (such as the attachments), which belongs with the database
+    // in the earlier, unmarked folder, so both stay. Without the mark a folder stays for good,
+    // which is the safe way to fail.
+    const replacedCurrentData = movedOld.some((item) => item.name === input.databaseFileName);
+    if (replacedCurrentData) {
+      await writeFile(join(rollbackDirectory, RESTORE_ROLLBACK_COMPLETE_FILE), "", "utf8").catch(() => undefined);
+    }
     await removeOlderRestoreRollbacks(dataDirectory, rollbackDirectory);
     return true;
   } catch (error) {
