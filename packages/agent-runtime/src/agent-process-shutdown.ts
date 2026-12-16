@@ -21,7 +21,21 @@ export interface ProcessListEntry {
    * second; Node offers no stable handle (such as a pidfd) for a process it did not spawn.
    */
   startedAt?: string | null;
+  /**
+   * When the process was created (Windows only), in milliseconds since 1601. Windows keeps the
+   * parent PID a process was started with after that parent ends, and the PID may then go to a new
+   * process; a real child was created after its parent, so the time tells a stale link apart.
+   */
+  createdAtMs?: number | null;
 }
+
+/**
+ * Whether `child`, listed with `parent`'s PID as its parent, really was started by it: a process
+ * created before its listed parent only kept the PID of an ended one. Without both creation times
+ * the link is taken as listed.
+ */
+const isChildOf = (child: ProcessListEntry, parent: ProcessListEntry | undefined): boolean =>
+  typeof child.createdAtMs !== "number" || typeof parent?.createdAtMs !== "number" || child.createdAtMs >= parent.createdAtMs;
 
 const LIST_TIMEOUT_MS = 10_000;
 const POSIX_GRACE_MS = 1_000;
@@ -29,8 +43,9 @@ const POSIX_GRACE_MS = 1_000;
 const WINDOWS_EXIT_WAIT_MS = 1_000;
 
 const WINDOWS_LIST_SCRIPT =
-  "Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,Name,CommandLine | " +
-  "ForEach-Object { [pscustomobject]@{ i = [int]$_.ProcessId; p = [int]$_.ParentProcessId; n = [string]$_.Name; c = $_.CommandLine } } | " +
+  "Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,Name,CommandLine,CreationDate | " +
+  "ForEach-Object { [pscustomobject]@{ i = [int]$_.ProcessId; p = [int]$_.ParentProcessId; n = [string]$_.Name; c = $_.CommandLine; " +
+  "s = if ($_.CreationDate) { [long]($_.CreationDate.ToFileTimeUtc() / 10000) } else { $null } } } | " +
   "ConvertTo-Json -Compress";
 
 const windowsPowershellPath = (): string =>
@@ -54,14 +69,20 @@ export const prewarmProcessList = (platform: NodeJS.Platform = process.platform)
   if (platform === "win32") getWindowsListHost().prewarm();
 };
 
-const parseWindowsProcessList = (json: string): ProcessListEntry[] => {
+export const parseWindowsProcessList = (json: string): ProcessListEntry[] => {
   const parsed = JSON.parse(json) as unknown;
   const rows = Array.isArray(parsed) ? parsed : parsed ? [parsed] : [];
   return rows.flatMap((row): ProcessListEntry[] => {
     if (!row || typeof row !== "object") return [];
     const value = row as Record<string, unknown>;
     if (typeof value.i !== "number" || typeof value.p !== "number") return [];
-    return [{ pid: value.i, ppid: value.p, name: typeof value.n === "string" ? value.n : "", commandLine: typeof value.c === "string" ? value.c : null }];
+    return [{
+      pid: value.i,
+      ppid: value.p,
+      name: typeof value.n === "string" ? value.n : "",
+      commandLine: typeof value.c === "string" ? value.c : null,
+      createdAtMs: typeof value.s === "number" ? value.s : null,
+    }];
   });
 };
 
@@ -128,7 +149,7 @@ export const agentProcessChain = (rootPid: number, processes: ProcessListEntry[]
   const byPid = new Map(processes.map((entry) => [entry.pid, entry]));
   const children = new Map<number, ProcessListEntry[]>();
   for (const entry of processes) {
-    if (entry.pid === entry.ppid) continue;
+    if (entry.pid === entry.ppid || !isChildOf(entry, byPid.get(entry.ppid))) continue;
     const list = children.get(entry.ppid) ?? [];
     list.push(entry);
     children.set(entry.ppid, list);
@@ -170,11 +191,12 @@ const mayBeAlive = (pid: number): boolean => {
   }
 };
 
-/** The root and every process below it in the list. */
+/** The root and every process below it in the list, through parent links that are not stale. */
 export const processTree = (rootPid: number, processes: ProcessListEntry[]): number[] => {
+  const byPid = new Map(processes.map((entry) => [entry.pid, entry]));
   const children = new Map<number, number[]>();
   for (const entry of processes) {
-    if (entry.pid === entry.ppid) continue;
+    if (entry.pid === entry.ppid || !isChildOf(entry, byPid.get(entry.ppid))) continue;
     const list = children.get(entry.ppid) ?? [];
     list.push(entry.pid);
     children.set(entry.ppid, list);

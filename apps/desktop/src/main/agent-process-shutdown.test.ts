@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { agentProcessChain, parsePosixProcessList, processTree, terminateAgentProcesses, terminatePosixProcessTree, type ProcessListEntry } from "@buildwarden/agent-runtime";
+import { agentProcessChain, parsePosixProcessList, parseWindowsProcessList, processTree, terminateAgentProcesses, terminatePosixProcessTree, type ProcessListEntry } from "@buildwarden/agent-runtime";
 
 const STARTED = "Thu Nov 19 07:00:00 2026";
 const entry = (pid: number, ppid: number, name: string, commandLine: string | null = name, startedAt: string | null = STARTED): ProcessListEntry => ({ pid, ppid, name, commandLine, startedAt });
@@ -67,6 +67,38 @@ describe("agentProcessChain", () => {
       await expect(terminateAgentProcesses(50, { platform: "linux", list })).resolves.toBe(false);
       expect(kill).toHaveBeenCalledWith(50, "SIGKILL");
     });
+  });
+});
+
+describe("stale parent links on Windows", () => {
+  // Windows keeps a process's parent PID after the parent ends, and the PID can go to a new process.
+  const win = (pid: number, ppid: number, name: string, createdAtMs: number): ProcessListEntry =>
+    ({ pid, ppid, name, commandLine: name, createdAtMs });
+
+  it("reads each process's creation time from the Windows list", () => {
+    expect(parseWindowsProcessList(JSON.stringify([{ i: 10, p: 4, n: "cmd.exe", c: "cmd /c x", s: 13441416139193 }, { i: 11, p: 10, n: "node.exe", c: null, s: null }])))
+      .toEqual([
+        { pid: 10, ppid: 4, name: "cmd.exe", commandLine: "cmd /c x", createdAtMs: 13441416139193 },
+        { pid: 11, ppid: 10, name: "node.exe", commandLine: null, createdAtMs: null },
+      ]);
+  });
+
+  it("leaves out a process created before the one that now has its parent's PID", () => {
+    const processes = [
+      win(100, 1, "cmd.exe", 5_000),
+      win(101, 100, "node.exe", 5_100),
+      win(102, 101, "esbuild.exe", 5_200),
+      // Started by an earlier process 100, which ended before this cmd.exe got its PID.
+      win(200, 100, "node.exe", 1_000),
+      win(201, 200, "server.exe", 1_100),
+    ];
+    expect(processTree(100, processes)).toEqual([100, 101, 102]);
+    expect(agentProcessChain(100, processes)).toEqual([100, 101]);
+  });
+
+  it("follows a parent link as listed when a creation time is missing", () => {
+    const processes = [win(100, 1, "cmd.exe", 5_000), { pid: 101, ppid: 100, name: "node.exe", commandLine: "node.exe" }];
+    expect(processTree(100, processes)).toEqual([100, 101]);
   });
 });
 
