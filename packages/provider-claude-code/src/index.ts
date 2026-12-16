@@ -614,8 +614,9 @@ export const stopClaudeCodeShim = async (
   const endAgent = deps.endAgent ?? ((root, listed) => terminateAgentProcesses(root, { list: listed }));
   if (scope === "agent" && processes && await endAgent(pid, async () => processes).catch(() => false)) return;
   // Ending only the agent may have ended the shell and left the CLI running; then the CLI is the
-  // root of the tree to end.
-  const roots = hasExited() ? await survivingAgentProcesses(pid, processes, list) : [pid];
+  // root of the tree to end. On a cancel the shell may also have exited while the list was read;
+  // then whatever ran below it and still runs is.
+  const roots = hasExited() ? await survivingProcesses(pid, processes, list, scope) : [pid];
   if (roots.length === 0) return;
   try {
     await (deps.runTaskkill ?? runTaskkill)(["/T", "/F", ...roots.flatMap((root) => ["/PID", String(root)])]);
@@ -649,21 +650,27 @@ export const stopClaudeCodeShim = async (
 };
 
 /**
- * The CLI processes below an exited shell, from a list read while it ran, that still run. A PID
- * counts only while a fresh list still shows it with the name and command line it had, since an
- * ended process's PID may already belong to another.
+ * The processes below an exited shell, from a list read while it ran, that still run: the CLI's
+ * for a finished query, all of them for a cancelled one. A PID counts only while a fresh list still
+ * shows it as the same process, since an ended process's PID may already belong to another. Only
+ * the topmost are returned: taskkill /T ends the rest with them, and a PID it already ended would
+ * make it fail.
  */
-const survivingAgentProcesses = async (
+const survivingProcesses = async (
   shellPid: number,
   processes: ProcessListEntry[] | null,
   list: () => Promise<ProcessListEntry[] | null>,
+  scope: AgentShutdownScope,
 ): Promise<number[]> => {
-  const candidates = processes ? agentProcessChain(shellPid, processes).filter((pid) => pid !== shellPid && mayBeRunning(pid)) : [];
+  if (!processes) return [];
+  const below = scope === "tree" ? processTree(shellPid, processes) : agentProcessChain(shellPid, processes);
+  const candidates = below.filter((pid) => pid !== shellPid && mayBeRunning(pid));
   if (candidates.length === 0) return [];
   // Without a fresh list no PID can be checked, and one may belong to another process by now.
   const current = await listWithRetry(list);
   if (!current) return [];
-  return candidates.filter((pid) => sameProcess(processes, current, pid));
+  const survivors = candidates.filter((pid) => sameProcess(processes, current, pid));
+  return survivors.filter((pid) => !survivors.some((other) => other !== pid && processTree(other, processes).includes(pid)));
 };
 
 /**

@@ -391,6 +391,33 @@ describe("ClaudeCodeProviderAdapter", () => {
       }
     }, 60_000);
 
+    it("ends the dev server on a cancel when the shell and the CLI exited while the list was read", async () => {
+      const started = startStandIns();
+      const server = spawn(process.execPath, [join(started.dir, "idle.js"), "server"], { stdio: "ignore", detached: true, windowsHide: true });
+      const processes = [
+        ...started.processes,
+        { pid: server.pid!, ppid: started.cli, name: "node.exe", commandLine: "node server.js" },
+      ];
+      let calls = 0;
+      try {
+        await stopClaudeCodeShim(started.shell, started.shell.kill.bind(started.shell), "tree", {
+          listProcesses: async () => {
+            if (++calls === 1) {
+              // The CLI ended by itself, and its shell with it.
+              process.kill(started.cli);
+              started.shell.kill();
+              await started.shellExited;
+              await waitFor(() => !isAlive(started.cli));
+            }
+            return calls === 1 ? processes : processes.filter((entry) => entry.pid === server.pid);
+          },
+        });
+        await waitFor(() => !isAlive(server.pid!));
+      } finally {
+        await cleanUp({ dir: started.dir, pids: [server.pid!, started.cli, started.shell.pid!] });
+      }
+    }, 60_000);
+
     it("leaves a CLI PID alone that another run of the same command took over", async () => {
       const started = startStandIns();
       const other = spawn(process.execPath, [join(started.dir, "idle.js"), "other"], { stdio: "ignore", detached: true, windowsHide: true });
