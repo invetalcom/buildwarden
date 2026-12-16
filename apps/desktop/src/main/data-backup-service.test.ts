@@ -142,7 +142,11 @@ describe("DataBackupService", () => {
     expect((await readdir(join(fixture.dataDirectory, left[0]!))).length).toBeGreaterThan(1);
   });
 
-  it("keeps the first rollback copy after a folder from an earlier version", async () => {
+  // A folder name holds the time it was made; the clock may have gone back since.
+  it.each([
+    ["", -60_000],
+    [" when the clock went back since", 60_000],
+  ])("keeps the first rollback copy after a folder from an earlier version%s", async (_, legacyOffsetMs) => {
     const fixture = await createFixture();
     const backupPath = join(fixture.dataDirectory, "portable.bwarden");
     await fixture.service.exportTo(backupPath, "correct horse battery staple");
@@ -160,7 +164,7 @@ describe("DataBackupService", () => {
     await fixture.database.close();
     // A restore of an earlier version failed and could not move its attachments back; its database
     // went back and is live now, so the next restore moves it into the first marked folder.
-    const legacyName = `restore-rollback-${(Date.now() - 60_000).toString(36)}`;
+    const legacyName = `restore-rollback-${(Date.now() + legacyOffsetMs).toString(36)}`;
     const rollbacks = async () => (await readdir(fixture.dataDirectory))
       .filter((name) => name.startsWith("restore-rollback-") && name !== legacyName);
     const legacy = join(fixture.dataDirectory, legacyName);
