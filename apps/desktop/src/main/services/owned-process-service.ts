@@ -2,7 +2,6 @@ import type { Worker } from "node:worker_threads";
 import type { ManageOwnedProcessesInput, OwnedProcessesSnapshot, OwnedProcessOutput, OwnedProcessOutputCursor, OwnedProcessOwner, RunRecord } from "@buildwarden/shared";
 import { createOwnedProcessRegistry, type OwnedProcessRegistry } from "../owned-processes";
 import type { WorkerProcessSpawnedMessage } from "../worker-process-reporting";
-import { stopWorkerAfterCleanup } from "../worker-shutdown";
 import { AppService } from "./app-service";
 
 /** Lists and stops the processes that runs and chats started. */
@@ -81,7 +80,7 @@ export class OwnedProcessService extends AppService<"activeWorkers" | "chatWorke
     };
     const active = this.services.activeWorkers.runWorkers.get(runId);
     if (active) {
-      const stopped = stopWorkerAfterCleanup(active.worker, () => this.services.activeWorkers.requestRunWorkerStop(active));
+      const stopped = this.services.activeWorkers.stopDetachedWorker(active.worker, () => this.services.activeWorkers.requestRunWorkerStop(active));
       this.services.activeWorkers.runWorkers.delete(runId);
       await attempt(stopped);
     }
@@ -89,7 +88,7 @@ export class OwnedProcessService extends AppService<"activeWorkers" | "chatWorke
       const activeChat = this.services.activeWorkers.chatWorkers.get(runChat.id);
       if (activeChat) {
         activeChat.cancelled = true;
-        const stopped = stopWorkerAfterCleanup(activeChat.worker, () => activeChat.worker.postMessage({ type: "cancel" }));
+        const stopped = this.services.activeWorkers.stopDetachedWorker(activeChat.worker, () => activeChat.worker.postMessage({ type: "cancel" }));
         this.services.activeWorkers.chatWorkers.delete(runChat.id);
         this.services.chatWorkerHost.chatUserInputRequests.delete(runChat.id);
         this.db.closeChatUserInputRequests(runChat.id);

@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -121,6 +121,42 @@ describe("GitService pull request context", () => {
       "Commit remaining changes",
       "Implement committed feature",
     ]);
+  });
+
+  // A Windows junction cannot be staged as a link (Git adds the files behind it), so this is POSIX only.
+  it.skipIf(process.platform === "win32")("leaves a staged shared dependency link out of the patch", async () => {
+    const { path, git } = await createRepository();
+    const shared = await mkdtemp(join(tmpdir(), "buildwarden-pr-shared-modules-"));
+    temporaryRepositories.push(shared);
+    await writeFile(join(shared, "index.js"), "module.exports = 1;\n", "utf8");
+    await symlink(shared, join(path, "node_modules"), "dir");
+    await writeFile(join(path, "tracked.txt"), "base\nchanged\n", "utf8");
+    // An agent's `git add -A` stages the link along with its work.
+    await git.add(["-A"]);
+    expect(await git.raw(["diff", "--cached", "--name-only"])).toContain("node_modules");
+
+    const context = await new GitService().getPullRequestContext(path, "main");
+
+    expect(context.diff).toContain("+changed");
+    expect(context.diff).not.toContain("node_modules");
+    expect(context.hasOpenChanges).toBe(true);
+  });
+
+  it("keeps a dependency link that a branch commit already holds, since the push publishes it", async () => {
+    const { path, git } = await createRepository();
+    const shared = await mkdtemp(join(tmpdir(), "buildwarden-pr-shared-modules-"));
+    temporaryRepositories.push(shared);
+    await writeFile(join(shared, "index.js"), "module.exports = 1;\n", "utf8");
+    // A link on POSIX; on Windows a junction, whose files Git commits instead. Either goes out with the push.
+    await symlink(shared, join(path, "node_modules"), "junction");
+    await git.add(["-A"]);
+    await git.commit("Commit the dependency link");
+
+    const context = await new GitService().getPullRequestContext(path, "main");
+
+    expect(context.hasOpenChanges).toBe(false);
+    expect(context.commits.map((commit) => commit.subject)).toEqual(["Commit the dependency link"]);
+    expect(context.diff).toContain("node_modules");
   });
 
   it("returns an empty patch when the source has no delta against the target", async () => {

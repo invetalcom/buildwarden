@@ -1,5 +1,6 @@
 import { appendFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
+import { devLogFileName, redactDevLogHeaders, redactDevLogUrl } from "@buildwarden/shared";
 
 type DevLoggerInput = {
   logDirPath?: string;
@@ -35,7 +36,7 @@ const headersToObject = (headers: HeadersInit | undefined): Record<string, strin
   if (!headers) {
     return {};
   }
-  return Object.fromEntries(new Headers(headers).entries());
+  return redactDevLogHeaders(Object.fromEntries(new Headers(headers).entries()));
 };
 
 const bodyToString = (body: BodyInit | null | undefined): string | undefined => {
@@ -61,22 +62,30 @@ const bodyToString = (body: BodyInit | null | undefined): string | undefined => 
 };
 
 export const createDevLogger = ({ logDirPath, runId, providerType, modelId, sessionType }: DevLoggerInput) => {
-  const enabled = Boolean(logDirPath?.trim());
-  // Model IDs can contain path separators and Windows-reserved filename characters.
-  const fileName = [sessionType, runId, providerType, modelId]
-    .map((part) => encodeURIComponent(part).replace(/\*/g, "%2A"))
-    .join("-") + ".jsonl";
-  const filePath = enabled ? join(logDirPath!.trim(), fileName) : "";
-
-  if (enabled) {
-    mkdirSync(logDirPath!.trim(), { recursive: true });
+  const logDir = logDirPath?.trim() ?? "";
+  const fileName = devLogFileName([sessionType, runId, providerType, modelId]);
+  let filePath = "";
+  if (logDir) {
+    try {
+      mkdirSync(logDir, { recursive: true });
+      filePath = join(logDir, fileName);
+    } catch {
+      // An unavailable diagnostics folder must not stop the request.
+    }
   }
+  // Without a folder to write to, requests are not instrumented: reading every response body for a
+  // log that is thrown away would only cost time and memory.
+  const enabled = Boolean(filePath);
 
   const log = (event: string, data: unknown) => {
-    if (!enabled) {
+    if (!filePath) {
       return;
     }
-    appendFileSync(filePath, toJsonLine(event, data), "utf8");
+    try {
+      appendFileSync(filePath, toJsonLine(event, data), "utf8");
+    } catch {
+      // Diagnostic logging must not fail the request it describes.
+    }
   };
 
   return {
@@ -87,7 +96,7 @@ export const createDevLogger = ({ logDirPath, runId, providerType, modelId, sess
         return baseFetch;
       }
       return async (input, init) => {
-        const url = getRequestUrl(input);
+        const url = redactDevLogUrl(getRequestUrl(input));
         const method = init?.method ?? (input instanceof Request ? input.method : "GET");
         const requestHeaders = headersToObject(init?.headers ?? (input instanceof Request ? input.headers : undefined));
         const requestBody =

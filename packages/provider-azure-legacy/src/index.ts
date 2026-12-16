@@ -135,7 +135,11 @@ export type AzureLegacyCompletionState = {
   repoSearches: number;
   shellValidationsAttempted: string[];
   shellValidationSucceeded: boolean;
+  /** Whether a validation command failed and has not passed since; see {@link failedValidationCommands}. */
   shellValidationFailed: boolean;
+  /** Validation commands that failed and have not passed since, with their whitespace normalized. */
+  failedValidationCommands: Set<string>;
+  /** Failed tool calls of the latest tool round; a failure earlier in the run does not count. */
   toolFailures: number;
   latestRoundHadEdits: boolean;
   latestRoundHadFollowupInspection: boolean;
@@ -257,6 +261,7 @@ export const createCompletionState = (): AzureLegacyCompletionState => ({
   shellValidationsAttempted: [],
   shellValidationSucceeded: false,
   shellValidationFailed: false,
+  failedValidationCommands: new Set<string>(),
   toolFailures: 0,
   latestRoundHadEdits: false,
   latestRoundHadFollowupInspection: false,
@@ -280,12 +285,78 @@ const trackRepoSearch = (state: AzureLegacyCompletionState): void => {
   if (state.filesChanged.size > 0) state.latestRoundHadFollowupInspection = true;
 };
 
+/**
+ * A command with runs of spacing between its arguments collapsed, so `pnpm  test` and `pnpm test`
+ * count as one command. Spacing inside quotes, or escaped, is part of an argument's value and stays
+ * as it is. `run_shell` runs commands in PowerShell on Windows and in `sh` elsewhere, so only that
+ * shell's escape character counts: a backtick in PowerShell, a backslash in `sh`. Any other is a
+ * literal character, and taking it for an escape would hide the quote after it. Likewise only that
+ * shell's separators collapse: spaces and tabs in `sh`, where a no-break space is part of an
+ * argument, and in PowerShell also the Unicode spaces, vertical tab, form feed and U+0085. A line
+ * break ends a command in both, so it stays. PowerShell also reads the typographic quotes as quotes,
+ * any single one closing any other, as `run_shell`'s own command scanner does.
+ */
+export const normalizeShellCommand = (command: string, platform: NodeJS.Platform = process.platform): string => {
+  const windows = platform === "win32";
+  const escape = windows ? "`" : "\\";
+  const separator = windows ? /[\t\v\f\u0085\p{Zs}]/u : /[ \t]/;
+  const quoteKind = (char: string): "'" | '"' | null => {
+    if (char === "'" || (windows && "\u2018\u2019\u201A\u201B".includes(char))) return "'";
+    if (char === '"' || (windows && "\u201C\u201D\u201E".includes(char))) return '"';
+    return null;
+  };
+  let normalized = "";
+  let quote: "'" | '"' | null = null;
+  let spaced = false;
+  for (let index = 0; index < command.length; index += 1) {
+    const char = command[index]!;
+    if (quote === null && separator.test(char)) {
+      spaced = true;
+      continue;
+    }
+    if (spaced && normalized) normalized += " ";
+    spaced = false;
+    normalized += char;
+    if (quote === null && quoteKind(char)) {
+      quote = quoteKind(char);
+    } else if (quote !== null && quoteKind(char) === quote) {
+      quote = null;
+    } else if (quote !== "'" && char === escape && index + 1 < command.length) {
+      index += 1;
+      normalized += command[index];
+    }
+  }
+  return normalized;
+};
+
 const trackShellValidation = (state: AzureLegacyCompletionState, toolResult: { ok: boolean; metadata?: Record<string, unknown> }): void => {
   const command = typeof toolResult.metadata?.command === "string" ? toolResult.metadata.command : "";
   if (!isLikelyValidationCommand(command)) return;
   state.shellValidationsAttempted.push(command);
-  if (toolResult.ok) state.shellValidationSucceeded = true;
-  else state.shellValidationFailed = true;
+  // Only a passing run of the same command clears its failure: a passing lint says nothing about a
+  // test that failed.
+  const normalized = normalizeShellCommand(command);
+  if (toolResult.ok) {
+    state.shellValidationSucceeded = true;
+    state.failedValidationCommands.delete(normalized);
+  } else {
+    state.failedValidationCommands.add(normalized);
+  }
+  state.shellValidationFailed = state.failedValidationCommands.size > 0;
+};
+
+/** Starts a round of tool calls; only its failures hold back the next final answer. */
+export const beginToolRound = (state: AzureLegacyCompletionState): void => {
+  state.toolFailures = 0;
+};
+
+/**
+ * Records that the agent was told to continue. A failed tool call is reported once: the agent may
+ * decide that it does not matter (a read of a file that does not exist), and asking again until the
+ * round limit would only end the run with an error.
+ */
+export const noteContinuationSent = (state: AzureLegacyCompletionState): void => {
+  if (!state.shellValidationFailed) state.toolFailures = 0;
 };
 
 const completionHasFailure = (state: AzureLegacyCompletionState): boolean => state.toolFailures > 0 || state.shellValidationFailed;
@@ -361,7 +432,18 @@ export const buildContinuationPrompt = (state: AzureLegacyCompletionState): stri
   return "You are not done yet. In code mode, after modifying files you must verify the result before finishing. Run relevant validation if available, or inspect changed files and affected references before concluding.";
 };
 
-const serializeCheckpointMessage = (message: OpenAI.Chat.ChatCompletionMessageParam): AzureLegacyResumeCheckpointMessage => {
+/**
+ * A run's first user message is a list of parts (task and environment). A checkpoint keeps their
+ * text; images are not stored, as a resumed run cannot send them again anyway.
+ */
+const checkpointText = (content: OpenAI.Chat.ChatCompletionMessageParam["content"]): string | null => {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return null;
+  const text = content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n\n");
+  return text || null;
+};
+
+export const serializeCheckpointMessage = (message: OpenAI.Chat.ChatCompletionMessageParam): AzureLegacyResumeCheckpointMessage => {
   if (message.role === "tool") return {
     role: "tool",
     content: typeof message.content === "string" ? message.content : JSON.stringify(message.content ?? ""),
@@ -378,7 +460,7 @@ const serializeCheckpointMessage = (message: OpenAI.Chat.ChatCompletionMessagePa
   };
   if (message.role === "system" || message.role === "user") return {
     role: message.role,
-    content: typeof message.content === "string" ? message.content : null,
+    content: checkpointText(message.content),
   };
   return { role: "system", content: typeof message.content === "string" ? message.content : null };
 };
@@ -654,6 +736,7 @@ const runAzureLegacyAgent = async (
           role: "user",
           content: continuationPrompt,
         });
+        noteContinuationSent(completionState);
         onChunk({
           type: "status",
           value: continuationPrompt,
@@ -676,6 +759,7 @@ const runAzureLegacyAgent = async (
       tool_calls: toolCalls,
     });
 
+    beginToolRound(completionState);
     const toolResultsForCheckpoint = await executeAzureLegacyToolCalls(
       toolCalls,
       messages,

@@ -26,8 +26,8 @@ export class HeadlessPlatformServices implements DesktopPlatformServices {
     throw new Error(UNAVAILABLE);
   }
 
-  openSystemTerminalAtPath(): ExternalUrlOpenResult {
-    return { ok: false, error: UNAVAILABLE };
+  openSystemTerminalAtPath(): Promise<ExternalUrlOpenResult> {
+    return Promise.resolve({ ok: false, error: UNAVAILABLE });
   }
 
   installApplicationMenu(): void {

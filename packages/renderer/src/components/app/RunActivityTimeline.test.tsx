@@ -6,6 +6,7 @@ import { RunToolCallCollapseThresholdProvider } from "../../lib/run-tool-call-co
 import {
   buildActivityEntries,
   buildTimelineRenderItems,
+  buildTurnDurationLabels,
   deriveRunSubagents,
   findFinalAnswerEntries,
   describeToolTarget,
@@ -26,6 +27,63 @@ const step = (
   content,
   metadataJson: JSON.stringify(metadata),
   createdAt: "2026-05-30T12:00:00.000Z",
+});
+
+describe("turn durations", () => {
+  const at = (entry: RunActivityStep, createdAt: string): RunActivityStep => ({ ...entry, createdAt });
+  const done = (id: string, createdAt: string) => at({ ...step(id, "status", {}, "Run completed successfully"), title: "Run completed" }, createdAt);
+  const turns = [
+    at(step("prompt-1", "log", { source: "user" }, "Start"), "2026-05-30T12:00:00.000Z"),
+    done("done-1", "2026-05-30T12:02:03.000Z"),
+    at(step("prompt-2", "log", { source: "user" }, "Follow up"), "2026-05-30T12:10:00.000Z"),
+    done("done-2", "2026-05-30T12:10:45.000Z"),
+  ];
+
+  it("measures each turn from its own prompt", () => {
+    expect([...buildTurnDurationLabels(turns, "2026-05-30T12:00:01.000Z")]).toEqual([["done-1", "2m 2s"], ["done-2", "45s"]]);
+    // Without older history, the first loaded prompt is a follow-up, not the run's start.
+    expect(buildTurnDurationLabels(turns.slice(2), "2026-05-30T12:00:01.000Z", true).get("done-2")).toBe("45s");
+  });
+
+  it("starts a turn at a council or orchestration follow-up, not at a steer", () => {
+    const steps = [
+      at(step("prompt-1", "log", { source: "user", commandType: "initial" }, "Start"), "2026-05-30T12:00:00.000Z"),
+      done("done-1", "2026-05-30T12:01:00.000Z"),
+      at(step("repair", "log", { source: "council", commandType: "follow-up" }, "Fix the findings"), "2026-05-30T12:10:00.000Z"),
+      at(step("steer", "log", { source: "user", commandType: "steer" }, "Also check tests"), "2026-05-30T12:10:30.000Z"),
+      done("done-2", "2026-05-30T12:11:00.000Z"),
+    ];
+    expect(buildTurnDurationLabels(steps, "2026-05-30T12:00:00.000Z").get("done-2")).toBe("1m 0s");
+  });
+
+  it("measures a follow-up from its own prompt after the first turn failed", () => {
+    const steps = [
+      at(step("prompt-1", "log", { source: "user", commandType: "initial" }, "Start"), "2026-05-30T12:00:00.000Z"),
+      at({ ...step("failed-1", "error", {}, "Provider error"), title: "Run failed" }, "2026-05-30T12:01:00.000Z"),
+      at(step("prompt-2", "log", { source: "user", commandType: "follow-up" }, "Try again"), "2026-05-30T12:10:00.000Z"),
+      done("done-2", "2026-05-30T12:11:00.000Z"),
+    ];
+    expect(buildTurnDurationLabels(steps, "2026-05-30T12:00:00.000Z").get("done-2")).toBe("1m 0s");
+  });
+
+  it("labels the one cancellation divider with the time the turn stopped", () => {
+    const cancelled = (id: string, eventType: RunActivityStep["eventType"], createdAt: string) =>
+      at({ ...step(id, eventType, {}, "Cancellation requested."), title: "Run cancelled" }, createdAt);
+    const steps = [
+      at(step("prompt-1", "log", { source: "user" }, "Start"), "2026-05-30T12:00:00.000Z"),
+      cancelled("cancel-request", "status", "2026-05-30T12:01:00.000Z"),
+      cancelled("cancel-stopped", "error", "2026-05-30T12:01:20.000Z"),
+    ];
+    expect([...buildTurnDurationLabels(steps, "2026-05-30T12:00:00.000Z")]).toEqual([["cancel-request", "1m 20s"]]);
+  });
+
+  it("shows each turn's own duration on its divider", () => {
+    const markup = renderToStaticMarkup(
+      <RunActivityTimeline steps={turns} run={{ id: "run-turns", status: "completed", mode: "code" }} runStartedAt="2026-05-30T12:00:00.000Z" />,
+    );
+    expect(markup).toContain("2m 3s");
+    expect(markup).toContain("45s");
+  });
 });
 
 describe("run activity timeline shaping", () => {
@@ -99,7 +157,7 @@ describe("run activity timeline shaping", () => {
         steps={steps}
         run={{ id: "run-1", status: "completed", mode: "code" }}
         density="detailed"
-        runDurationLabel="2m 3s"
+        runStartedAt="2026-01-01T00:00:00.000Z"
         restorablePromptStepId="prompt"
         onCopyStepContent={async () => undefined}
         onUndoRunToLastPrompt={() => undefined}

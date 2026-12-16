@@ -229,6 +229,27 @@ describe("useRunDetail", () => {
     expect(vi.mocked(client.getRunDetail).mock.calls.map(([id]) => id)).toEqual(["a", "b"]);
   });
 
+  it("keeps the loaded copy of a step when an earlier history page repeats it", async () => {
+    const page = { beforeCursor: "cursor-1", hasMore: true, snapshotRevision: "r1" };
+    const client = {
+      getRunDetail: vi.fn(async () => ({ ...detail([step("step-new", "updated live")]), historyPage: page })),
+      getEarlierRunHistory: vi.fn(async () => ({ stale: false, steps: [step("step-old", "old"), step("step-new", "older copy")], page: { ...page, hasMore: false } })),
+      refreshRunForgeRequest: vi.fn(() => new Promise<void>(() => undefined)),
+      onRunEvent: vi.fn(() => vi.fn()),
+      onRunForgeRequestChanged: vi.fn(() => vi.fn()),
+    } as unknown as BuildWardenClient;
+    let store!: ReturnType<typeof useRunDetail>;
+    const Harness = () => {
+      store = useRunDetail(client, run.id);
+      return <output>{store.detail?.steps.map((s) => `${s.id}=${s.content}`).join(",") ?? ""}</output>;
+    };
+    container = document.createElement("div");
+    root = createRoot(container);
+    await act(async () => root?.render(<Harness />));
+    await act(async () => { await store.loadEarlierHistory(); });
+    expect(container.textContent).toBe("step-old=old,step-new=updated live");
+  });
+
   it("clears an earlier-history error when a later history load succeeds without clearing a detail load error", async () => {
     const page1 = { beforeCursor: "cursor-1", hasMore: true, snapshotRevision: "r1" };
     const page2 = { beforeCursor: "cursor-2", hasMore: true, snapshotRevision: "r1" };

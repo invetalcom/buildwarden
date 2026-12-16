@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { IPty } from "node-pty";
 import type { TerminalShell } from "@buildwarden/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { HostTerminalService, TERMINAL_OUTPUT_BATCH_MS } from "./host-terminal-service";
+import { appendScrollback, HostTerminalService, TERMINAL_OUTPUT_BATCH_MS, visibleScrollback } from "./host-terminal-service";
 
 const tempDirs: string[] = [];
 
@@ -280,5 +280,21 @@ describe("HostTerminalService", () => {
     terminal.killForRunId("run-2");
 
     expect(proc.kill).toHaveBeenCalledOnce();
+  });
+});
+
+describe("terminal scrollback", () => {
+  it("appends without copying until the buffer holds twice the limit, and shows the last 256 KiB", () => {
+    const limit = 256 * 1024;
+    let scrollback = "";
+    for (let index = 0; index < 2 * limit; index += 1024) scrollback = appendScrollback(scrollback, "x".repeat(1023) + String(index % 10));
+    expect(scrollback.length).toBe(2 * limit);
+    scrollback = appendScrollback(scrollback, "tail");
+    expect(scrollback.length).toBe(limit);
+    expect(scrollback.endsWith("tail")).toBe(true);
+
+    const full = "a".repeat(limit) + "b".repeat(10);
+    expect(visibleScrollback(full)).toBe("a".repeat(limit - 10) + "b".repeat(10));
+    expect(visibleScrollback("short")).toBe("short");
   });
 });

@@ -148,11 +148,29 @@ const runSummary = (run: Pick<RunRecord, "id" | "projectId" | "status" | "mode" 
   workspace: run.worktreePath,
 });
 
-/** A turn waits for the user when its latest request has no answer yet. */
+const requestStatusOf = (metadataJson: string): unknown => {
+  try {
+    const metadata = JSON.parse(metadataJson || "{}") as unknown;
+    return isRecord(metadata) ? metadata.requestStatus : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+/**
+ * A turn waits for the user when its latest request has no answer yet. Answering a request updates
+ * its step in place (`requestStatus: "resolved"`), so the step's own status decides, not the steps
+ * that follow it. A finished run waits for nothing.
+ */
 const pendingRequest = (detail: RunDetail): "approval" | "input" | null => {
+  if (TERMINAL_STATUSES.has(detail.run.status)) return null;
   for (const step of [...detail.steps].reverse()) {
-    if (step.eventType === "approval-requested") return "approval";
-    if (step.eventType === "user-input-requested") return "input";
+    const kind = step.eventType === "approval-requested" ? "approval" : step.eventType === "user-input-requested" ? "input" : null;
+    if (kind) {
+      const status = requestStatusOf(step.metadataJson);
+      // Older steps carry no status; the next reply or result still tells that they were answered.
+      return status === "opened" || status === undefined ? kind : null;
+    }
     if (["approval-resolved", "log", "output", "tool-result"].includes(step.eventType)) return null;
   }
   return null;

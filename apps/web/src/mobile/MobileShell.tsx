@@ -1,6 +1,6 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from "react";
 import { APP_SETTING_KEYS, parseDesignScheme, type DeepLinkTarget } from "@buildwarden/shared";
-import { applyDesignSchemeToDocument } from "@buildwarden/renderer/design-scheme";
+import { applyDesignSchemeToDocument, readCachedBrowserDesignScheme } from "@buildwarden/renderer/design-scheme";
 import type { BuildWardenClient } from "@buildwarden/renderer";
 import { DeepLinkNavigationContext, InstanceBadge, LazyPanelErrorBoundary, useInstanceContext, useResolveDeepLink, parseScopedId } from "@buildwarden/renderer";
 import { FolderGit2, Plus, Settings } from "lucide-react";
@@ -152,15 +152,21 @@ export const MobileShell = ({
   const rawScheme = snapshot.settings[APP_SETTING_KEYS.designScheme];
   const rawUiTheme = snapshot.settings[APP_SETTING_KEYS.uiTheme];
   const rawDarkMode = snapshot.settings[APP_SETTING_KEYS.darkMode];
+  // Until the first snapshot arrives its settings are empty, so they would name the default theme.
+  // Keep the cached one meanwhile, and never write the default over that cache (as desktop does).
+  const snapshotReady = snapshotStore.loaded && !snapshotStore.error;
   const designScheme = useMemo(
-    () => parseDesignScheme({ [APP_SETTING_KEYS.designScheme]: rawScheme, [APP_SETTING_KEYS.uiTheme]: rawUiTheme, [APP_SETTING_KEYS.darkMode]: rawDarkMode }),
-    [rawScheme, rawUiTheme, rawDarkMode],
+    () => snapshotReady
+      ? parseDesignScheme({ [APP_SETTING_KEYS.designScheme]: rawScheme, [APP_SETTING_KEYS.uiTheme]: rawUiTheme, [APP_SETTING_KEYS.darkMode]: rawDarkMode })
+      : readCachedBrowserDesignScheme(),
+    [snapshotReady, rawScheme, rawUiTheme, rawDarkMode],
   );
   const theme = designScheme.mode;
 
   useEffect(() => {
+    if (!snapshotReady) return;
     applyDesignSchemeToDocument(designScheme);
-  }, [designScheme]);
+  }, [designScheme, snapshotReady]);
 
   // Adopt the host's selected project until the user picks one here.
   useEffect(() => {

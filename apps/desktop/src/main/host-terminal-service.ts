@@ -83,6 +83,17 @@ const isSafeTerminalCwd = (cwd: string): boolean => {
 type TerminalRecord = RunTerminalSummary & { cwd: string; scrollback: string; sequence: number };
 const MAX_SCROLLBACK = 256 * 1024;
 
+/**
+ * Output is appended and cut back only when it holds twice the limit, so a chunk costs a string
+ * append instead of a copy of the whole scrollback. Readers get the last `MAX_SCROLLBACK` characters.
+ */
+export const appendScrollback = (scrollback: string, data: string): string => {
+  const next = scrollback + data;
+  return next.length > 2 * MAX_SCROLLBACK ? next.slice(-MAX_SCROLLBACK) : next;
+};
+export const visibleScrollback = (scrollback: string): string =>
+  scrollback.length > MAX_SCROLLBACK ? scrollback.slice(-MAX_SCROLLBACK) : scrollback;
+
 export const terminalRunId = (input: RunTerminalStartInput): string => {
   const prefix = "buildwarden-run-terminal:";
   const embedded = input.sessionId.startsWith(prefix) ? input.sessionId.slice(prefix.length).split(":")[0]! : "";
@@ -135,7 +146,7 @@ export class HostTerminalService implements HostTerminal {
     if (record && record.runId !== runId) return { ok: false, error: "Terminal owner changed." };
     if (record && record.cwd === cwd && !input.restart) {
       this.sessions.get(sessionId)?.flushOutput?.();
-      return { ok: true, generation: record.generation, reused: true, scrollback: record.scrollback, sequence: record.sequence,
+      return { ok: true, generation: record.generation, reused: true, scrollback: visibleScrollback(record.scrollback), sequence: record.sequence,
         status: record.status, shellFile: record.shellFile };
     }
     if (!isSafeTerminalCwd(cwd)) {
@@ -200,7 +211,7 @@ export class HostTerminalService implements HostTerminal {
       if (this.sessions.get(sessionId) !== session) {
         return;
       }
-      current.scrollback = (current.scrollback + data).slice(-MAX_SCROLLBACK);
+      current.scrollback = appendScrollback(current.scrollback, data);
       current.sequence++;
       pending += data;
       if (batchTimer) return;
@@ -220,7 +231,7 @@ export class HostTerminalService implements HostTerminal {
         listener({ sessionId, generation: current.generation, exitCode: typeof exitCode === "number" ? exitCode : -1 });
       }
     }));
-    return { ok: true, generation: current.generation, shellFile, status: current.status, sequence: current.sequence, scrollback: current.scrollback };
+    return { ok: true, generation: current.generation, shellFile, status: current.status, sequence: current.sequence, scrollback: visibleScrollback(current.scrollback) };
   }
 
   list(runId: string): RunTerminalListResult {

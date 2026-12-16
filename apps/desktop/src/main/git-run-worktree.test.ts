@@ -275,6 +275,9 @@ describe("GitService run worktree lifecycle", () => {
     expect(plan("\n\nÜbersicht für Läufe\nDetails").branchName).toBe("ubersicht-fur-laufe-3f2a1b9c");
     expect(basename(plan("Fix login").worktreePath)).toBe(plan("Fix login").branchName);
     for (const label of [undefined, "", "修复登录"]) expect(plan(label).branchName).toBe("kanban-3f2a1b9c-0000-4000-8000-000000000000");
+    // Neither the project name nor the prompt has a letter a branch name can keep.
+    expect(new GitService().planRunWorktree("/repo", "看板", "3f2a1b9c-0000-4000-8000-000000000000", "/worktrees", "修复登录").branchName)
+      .toBe("run-3f2a1b9c-0000-4000-8000-000000000000");
   });
 
   it("reuses its own worktree but never a leftover folder at the worktree path", async () => {

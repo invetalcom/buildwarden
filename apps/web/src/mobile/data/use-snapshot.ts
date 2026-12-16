@@ -31,6 +31,15 @@ export const useSnapshot = (client: BuildWardenClient): SnapshotStore => {
   const [refreshing, setRefreshing] = useState(false);
   const disposed = useRef(false);
   const timerRef = useRef<number | null>(null);
+  // The first load and later refreshes can overlap, and a slow host may answer them out of order.
+  // Each request takes a number; an answer older than one already applied is dropped.
+  const requestOrder = useRef({ started: 0, applied: 0 });
+  const startRequest = () => ++requestOrder.current.started;
+  const acceptAnswer = (request: number): boolean => {
+    if (request < requestOrder.current.applied) return false;
+    requestOrder.current.applied = request;
+    return true;
+  };
 
   useEffect(() => {
     disposed.current = false;
@@ -41,15 +50,16 @@ export const useSnapshot = (client: BuildWardenClient): SnapshotStore => {
 
   const refresh = useCallback(async () => {
     setRefreshing(true);
+    const request = startRequest();
     try {
       const next = await client.refreshSnapshot();
-      if (disposed.current) return;
+      if (disposed.current || !acceptAnswer(request)) return;
       // Keep unchanged projects, runs and settings by identity, so memoized screens skip them.
       setSnapshot((current) => replaceEqualDeep(current, next));
       setLoaded(true);
       setError(null);
     } catch (caught) {
-      if (!disposed.current) setError(errorMessage(caught, "Could not reach the BuildWarden host."));
+      if (!disposed.current && acceptAnswer(request)) setError(errorMessage(caught, "Could not reach the BuildWarden host."));
     } finally {
       if (!disposed.current) setRefreshing(false);
     }
@@ -65,15 +75,16 @@ export const useSnapshot = (client: BuildWardenClient): SnapshotStore => {
 
   useEffect(() => {
     let cancelled = false;
+    const request = startRequest();
     void (async () => {
       try {
         const initial = await client.getSnapshot();
-        if (!cancelled) {
+        if (!cancelled && acceptAnswer(request)) {
           setSnapshot(initial);
           setLoaded(true);
         }
       } catch (caught) {
-        if (!cancelled) {
+        if (!cancelled && acceptAnswer(request)) {
           setError(errorMessage(caught, "Could not reach the BuildWarden host."));
           setLoaded(true);
         }

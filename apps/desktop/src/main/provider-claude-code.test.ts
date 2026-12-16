@@ -1,3 +1,7 @@
+import { execFile, spawn } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import type { HarnessToolContext, RunUserInputAnswers, RunUserInputRequest } from "@buildwarden/shared";
 import {
@@ -7,7 +11,9 @@ import {
   buildClaudePrompt,
   buildClaudeSdkPrompt,
   buildClaudeResumeDialogHandler,
+  claudeCodeSpawnOptions,
   ClaudeCodeProviderAdapter,
+  ClaudeCodeShims,
   ClaudeModelUsageBreakdown,
   claudeTurnAggregateUsage,
   claudeTurnModelUsage,
@@ -21,6 +27,7 @@ import {
   parseClaudeCodeStreamEvent,
   resolveClaudeCodeProcessLaunch,
   splitLaunchArgs,
+  stopClaudeCodeShim,
 } from "../../../../packages/provider-claude-code/src";
 
 describe("ClaudeCodeProviderAdapter", () => {
@@ -138,6 +145,397 @@ describe("ClaudeCodeProviderAdapter", () => {
     } else {
       expect(launch.command).toBe(binaryPath);
     }
+  });
+
+  it.runIf(process.platform === "win32")("passes arguments with trailing backslashes and quotes intact through a shim", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "buildwarden-claude-shim-"));
+    try {
+      // A shim like npm's: it hands its arguments to node, which prints what it received.
+      const script = join(dir, "print-args.js");
+      writeFileSync(script, "console.log(JSON.stringify(process.argv.slice(2)));\n");
+      const shim = join(dir, "claude.cmd");
+      writeFileSync(shim, `@"${process.execPath}" "${script}" %*\r\n`);
+      const args = ["--add-dir", "C:\\work dir\\", "--name", 'say "hi"\\', "--last"];
+      const launch = resolveClaudeCodeProcessLaunch(shim, args);
+      const output = await new Promise<string>((resolve, reject) => {
+        execFile(launch.command, launch.args, { windowsVerbatimArguments: launch.windowsVerbatimArguments === true, windowsHide: true },
+          (error, stdout) => (error ? reject(error) : resolve(stdout)));
+      });
+      expect(JSON.parse(output.trim())).toEqual(args);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it.runIf(process.platform === "win32")("keeps %NAME% literal through a shim when NAME is set", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "buildwarden-claude-shim-"));
+    try {
+      const script = join(dir, "print-args.js");
+      writeFileSync(script, "console.log(JSON.stringify(process.argv.slice(2)));\n");
+      const shim = join(dir, "claude.cmd");
+      writeFileSync(shim, `@"${process.execPath}" "${script}" %*\r\n`);
+      // The MCP configuration travels on the command line, headers included.
+      const mcpConfig = JSON.stringify({ mcpServers: { review: { type: "http", url: "https://mcp.example", headers: { "X-Test": "%REVIEW_SENTINEL%", Quota: 'say "hi" 50%' } } } });
+      const args = ["--mcp-config", mcpConfig, "%REVIEW_SENTINEL%", "C:\\dir\\%REVIEW_SENTINEL%", "100%", "%%", '%"%', "%PATH%"];
+      const launch = resolveClaudeCodeProcessLaunch(shim, args);
+      const output = await new Promise<string>((resolve, reject) => {
+        execFile(launch.command, launch.args, {
+          windowsVerbatimArguments: launch.windowsVerbatimArguments === true,
+          windowsHide: true,
+          env: { ...process.env, REVIEW_SENTINEL: "expanded" },
+        }, (error, stdout) => (error ? reject(error) : resolve(stdout)));
+      });
+      expect(JSON.parse(output.trim())).toEqual(args);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  describe.runIf(process.platform === "win32")("stopping a CLI started through a shim", () => {
+    const isAlive = (pid: number) => {
+      try {
+        process.kill(pid, 0);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    const waitFor = async (check: () => boolean, timeoutMs = 20_000) => {
+      const deadline = Date.now() + timeoutMs;
+      while (!check()) {
+        if (Date.now() > deadline) throw new Error("Timed out.");
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+    };
+    /** A CLI that ignores the end of its input and has started a dev server, as one may mid-tool-call. */
+    const startShimCli = async (shims?: ClaudeCodeShims) => {
+      const dir = mkdtempSync(join(tmpdir(), "buildwarden-claude-shim-stop-"));
+      const pidFile = (name: string) => join(dir, `${name}.pid`);
+      const readPid = (name: string) => Number(readFileSync(pidFile(name), "utf8"));
+      writeFileSync(join(dir, "server.js"), `require("fs").writeFileSync(${JSON.stringify(pidFile("server"))}, String(process.pid)); setInterval(() => {}, 1000);\n`);
+      writeFileSync(join(dir, "cli.js"), [
+        // Detached: Node would otherwise end the server along with this process.
+        `require("child_process").spawn(process.execPath, [${JSON.stringify(join(dir, "server.js"))}], { stdio: "ignore", detached: true, windowsHide: true });`,
+        `require("fs").writeFileSync(${JSON.stringify(pidFile("cli"))}, String(process.pid));`,
+        "process.stdin.resume();",
+        "setInterval(() => {}, 1000);",
+      ].join("\n"));
+      const shim = join(dir, "claude.cmd");
+      writeFileSync(shim, `@"${process.execPath}" "${join(dir, "cli.js")}" %*\r\n`);
+      const abort = new AbortController();
+      const child = claudeCodeSpawnOptions(shim, undefined, shims).spawnClaudeCodeProcess!({ command: shim, args: [], cwd: dir, env: { ...process.env }, signal: abort.signal });
+      const exited = new Promise<void>((resolve) => child.once("exit", () => resolve()));
+      try {
+        await waitFor(() => existsSync(pidFile("cli")) && existsSync(pidFile("server")));
+      } catch (error) {
+        // The tests' own clean-up never runs when the start fails, so end what did start here.
+        abort.abort();
+        await cleanUp({ dir, pids: ["cli", "server"].filter((name) => existsSync(pidFile(name))).map(readPid) });
+        throw error;
+      }
+      return { dir, abort, child, exited, cli: readPid("cli"), server: readPid("server") };
+    };
+
+    async function cleanUp(started: { dir: string; pids: number[] }) {
+      for (const pid of started.pids) {
+        if (isAlive(pid)) process.kill(pid);
+      }
+      // A process that is still exiting keeps the folder, its working directory, in use.
+      await waitFor(() => !started.pids.some(isAlive));
+      rmSync(started.dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    }
+
+    it("ends the CLI but leaves its dev server running when a finished query stops it", async () => {
+      const started = await startShimCli();
+      try {
+        started.child.stdin.end();
+        // What the SDK does when the CLI has not exited after its input closed.
+        started.child.kill("SIGKILL");
+        await started.exited;
+        await waitFor(() => !isAlive(started.cli));
+        expect(isAlive(started.server)).toBe(true);
+      } finally {
+        await cleanUp({ dir: started.dir, pids: [started.server, started.cli] });
+      }
+    }, 60_000);
+
+    it("ends a CLI that a finished turn's query left running, but not its dev server", async () => {
+      const shims = new ClaudeCodeShims();
+      const started = await startShimCli(shims);
+      try {
+        // What closing the query does; the SDK's own kill would come seconds later, if at all.
+        started.child.stdin.end();
+        await shims.settle(new AbortController().signal, 200);
+        await waitFor(() => !isAlive(started.cli), 5_000);
+        expect(isAlive(started.server)).toBe(true);
+      } finally {
+        await cleanUp({ dir: started.dir, pids: [started.server, started.cli] });
+      }
+    }, 60_000);
+
+    it("ends a CLI that a cancelled turn's query left running, and everything it started", async () => {
+      const shims = new ClaudeCodeShims();
+      const started = await startShimCli(shims);
+      try {
+        started.child.stdin.end();
+        await shims.settle(AbortSignal.abort(), 200);
+        await waitFor(() => !isAlive(started.cli) && !isAlive(started.server), 5_000);
+      } finally {
+        await cleanUp({ dir: started.dir, pids: [started.server, started.cli] });
+      }
+    }, 60_000);
+
+    it("waits for a stop that the SDK started before the turn ended", async () => {
+      const shims = new ClaudeCodeShims();
+      const started = await startShimCli(shims);
+      try {
+        started.child.kill("SIGKILL");
+        await shims.settle(new AbortController().signal, 0);
+        // The stop that ran was the SDK's, which ends only the CLI.
+        await waitFor(() => !isAlive(started.cli), 5_000);
+        expect(isAlive(started.server)).toBe(true);
+      } finally {
+        await cleanUp({ dir: started.dir, pids: [started.server, started.cli] });
+      }
+    }, 60_000);
+
+    it("ends everything the CLI started when the turn is cancelled while its shim settles", async () => {
+      const shims = new ClaudeCodeShims();
+      const started = await startShimCli(shims);
+      const cancel = new AbortController();
+      try {
+        started.child.stdin.end();
+        const settled = shims.settle(cancel.signal, 10_000);
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        cancel.abort();
+        await settled;
+        await waitFor(() => !isAlive(started.cli) && !isAlive(started.server), 5_000);
+      } finally {
+        await cleanUp({ dir: started.dir, pids: [started.server, started.cli] });
+      }
+    }, 60_000);
+
+    it("widens a stop under way for a finished query when the turn is cancelled", async () => {
+      const shims = new ClaudeCodeShims();
+      const started = await startShimCli(shims);
+      const cancel = new AbortController();
+      try {
+        // The SDK's stop for a finished query, which would end only the CLI.
+        started.child.kill("SIGKILL");
+        const settled = shims.settle(cancel.signal, 0);
+        cancel.abort();
+        await settled;
+        await waitFor(() => !isAlive(started.cli) && !isAlive(started.server), 5_000);
+      } finally {
+        await cleanUp({ dir: started.dir, pids: [started.server, started.cli] });
+      }
+    }, 60_000);
+
+    /** A stand-in shell and a CLI that is not its child, with a process list that links them. */
+    const startStandIns = () => {
+      const dir = mkdtempSync(join(tmpdir(), "buildwarden-claude-shim-stop-"));
+      const script = join(dir, "idle.js");
+      writeFileSync(script, "setInterval(() => {}, 1000);\n");
+      const shell = spawn(process.execPath, [script], { stdio: "ignore", windowsHide: true });
+      const cli = spawn(process.execPath, [script, "cli"], { stdio: "ignore", detached: true, windowsHide: true });
+      const shellExited = new Promise<void>((resolve) => shell.once("exit", () => resolve()));
+      const processes = [
+        { pid: shell.pid!, ppid: process.pid, name: "cmd.exe", commandLine: "cmd.exe /d /s /c claude.cmd" },
+        { pid: cli.pid!, ppid: shell.pid!, name: "node.exe", commandLine: `node ${script} cli` },
+      ];
+      return { dir, shell, shellExited, cli: cli.pid!, processes };
+    };
+
+    it("ends the CLI when ending only the agent ended its shell but left the CLI running", async () => {
+      const started = startStandIns();
+      try {
+        await stopClaudeCodeShim(started.shell, started.shell.kill.bind(started.shell), "agent", {
+          listProcesses: async () => started.processes,
+          // As when taskkill ends cmd.exe but not the CLI.
+          endAgent: async () => {
+            started.shell.kill();
+            await started.shellExited;
+            return false;
+          },
+        });
+        await waitFor(() => !isAlive(started.cli));
+      } finally {
+        await cleanUp({ dir: started.dir, pids: [started.cli, started.shell.pid!] });
+      }
+    }, 60_000);
+
+    it("ends the CLI, not only its shell, when taskkill fails on a cancelled query", async () => {
+      const started = startStandIns();
+      try {
+        await stopClaudeCodeShim(started.shell, started.shell.kill.bind(started.shell), "tree", {
+          listProcesses: async () => started.processes,
+          runTaskkill: async () => {
+            throw new Error("taskkill could not start.");
+          },
+        });
+        await waitFor(() => !isAlive(started.cli) && !isAlive(started.shell.pid!));
+      } finally {
+        await cleanUp({ dir: started.dir, pids: [started.cli, started.shell.pid!] });
+      }
+    }, 60_000);
+
+    /** A list that is unavailable on the given calls, counted from 1, and otherwise the stand-ins'. */
+    const listFailingOn = (processes: Array<{ pid: number; ppid: number; name: string; commandLine: string }>, failing: number[]) => {
+      let calls = 0;
+      return async () => (failing.includes(++calls) ? null : processes);
+    };
+
+    it("tries the process list again before it gives up on a CLI below an exited shell", async () => {
+      const started = startStandIns();
+      try {
+        await stopClaudeCodeShim(started.shell, started.shell.kill.bind(started.shell), "agent", {
+          listProcesses: listFailingOn(started.processes, [2]),
+          endAgent: async () => {
+            started.shell.kill();
+            await started.shellExited;
+            return false;
+          },
+        });
+        await waitFor(() => !isAlive(started.cli));
+      } finally {
+        await cleanUp({ dir: started.dir, pids: [started.cli, started.shell.pid!] });
+      }
+    }, 60_000);
+
+    it("tries the process list again when taskkill fails and the first list is unavailable", async () => {
+      const started = startStandIns();
+      try {
+        await stopClaudeCodeShim(started.shell, started.shell.kill.bind(started.shell), "tree", {
+          // The list read before taskkill, then the fallback's first one.
+          listProcesses: listFailingOn(started.processes, [1, 2]),
+          runTaskkill: async () => {
+            throw new Error("taskkill could not start.");
+          },
+        });
+        await waitFor(() => !isAlive(started.cli) && !isAlive(started.shell.pid!));
+      } finally {
+        await cleanUp({ dir: started.dir, pids: [started.cli, started.shell.pid!] });
+      }
+    }, 60_000);
+
+    it("ends the CLI on a cancel when taskkill ended only the shell and then failed", async () => {
+      const started = startStandIns();
+      try {
+        await stopClaudeCodeShim(started.shell, started.shell.kill.bind(started.shell), "tree", {
+          listProcesses: async () => started.processes,
+          runTaskkill: async () => {
+            started.shell.kill();
+            await started.shellExited;
+            throw new Error("taskkill ended the shell, then failed.");
+          },
+        });
+        await waitFor(() => !isAlive(started.cli));
+      } finally {
+        await cleanUp({ dir: started.dir, pids: [started.cli, started.shell.pid!] });
+      }
+    }, 60_000);
+
+    it("leaves the processes below a reused CLI PID alone when taskkill fails", async () => {
+      const started = startStandIns();
+      const other = spawn(process.execPath, [join(started.dir, "idle.js"), "other"], { stdio: "ignore", detached: true, windowsHide: true });
+      // By the time taskkill has failed, the CLI's PID belongs to a process that started another.
+      const reused = [
+        { pid: started.cli, ppid: 4, name: "node.exe", commandLine: "node other-tool.js" },
+        { pid: other.pid!, ppid: started.cli, name: "node.exe", commandLine: "node other-child.js" },
+      ];
+      let calls = 0;
+      try {
+        await stopClaudeCodeShim(started.shell, started.shell.kill.bind(started.shell), "agent", {
+          listProcesses: async () => (++calls <= 2 ? started.processes : reused),
+          endAgent: async () => {
+            started.shell.kill();
+            await started.shellExited;
+            return false;
+          },
+          runTaskkill: async () => {
+            throw new Error("taskkill could not start.");
+          },
+        });
+        expect(calls).toBe(3);
+        expect(isAlive(other.pid!)).toBe(true);
+        expect(isAlive(started.cli)).toBe(true);
+      } finally {
+        await cleanUp({ dir: started.dir, pids: [other.pid!, started.cli, started.shell.pid!] });
+      }
+    }, 60_000);
+
+    it("ends the dev server on a cancel when the shell and the CLI exited while the list was read", async () => {
+      const started = startStandIns();
+      const server = spawn(process.execPath, [join(started.dir, "idle.js"), "server"], { stdio: "ignore", detached: true, windowsHide: true });
+      const processes = [
+        ...started.processes,
+        { pid: server.pid!, ppid: started.cli, name: "node.exe", commandLine: "node server.js" },
+      ];
+      let calls = 0;
+      try {
+        await stopClaudeCodeShim(started.shell, started.shell.kill.bind(started.shell), "tree", {
+          listProcesses: async () => {
+            if (++calls === 1) {
+              // The CLI ended by itself, and its shell with it.
+              process.kill(started.cli);
+              started.shell.kill();
+              await started.shellExited;
+              await waitFor(() => !isAlive(started.cli));
+            }
+            return calls === 1 ? processes : processes.filter((entry) => entry.pid === server.pid);
+          },
+        });
+        await waitFor(() => !isAlive(server.pid!));
+      } finally {
+        await cleanUp({ dir: started.dir, pids: [server.pid!, started.cli, started.shell.pid!] });
+      }
+    }, 60_000);
+
+    it("leaves a CLI PID alone that another run of the same command took over", async () => {
+      const started = startStandIns();
+      const other = spawn(process.execPath, [join(started.dir, "idle.js"), "other"], { stdio: "ignore", detached: true, windowsHide: true });
+      const [shell, cli] = started.processes as [typeof started.processes[0], typeof started.processes[0]];
+      const before = [{ ...shell, createdAtMs: 1_000 }, { ...cli, createdAtMs: 2_000 }];
+      // Same name and command line, but started later and below another parent.
+      const reused = [
+        { ...cli, ppid: 4, createdAtMs: 9_000 },
+        { pid: other.pid!, ppid: started.cli, name: "node.exe", commandLine: "node other-child.js", createdAtMs: 9_500 },
+      ];
+      let calls = 0;
+      const taskkills: string[][] = [];
+      try {
+        await stopClaudeCodeShim(started.shell, started.shell.kill.bind(started.shell), "agent", {
+          listProcesses: async () => (++calls === 1 ? before : reused),
+          endAgent: async () => {
+            started.shell.kill();
+            await started.shellExited;
+            return false;
+          },
+          runTaskkill: async (args) => {
+            taskkills.push(args);
+            throw new Error("taskkill could not start.");
+          },
+        });
+        expect(taskkills).toEqual([]);
+        expect(isAlive(other.pid!)).toBe(true);
+        expect(isAlive(started.cli)).toBe(true);
+      } finally {
+        await cleanUp({ dir: started.dir, pids: [other.pid!, started.cli, started.shell.pid!] });
+      }
+    }, 60_000);
+
+    it("ends the CLI and everything it started when the query is cancelled", async () => {
+      const started = await startShimCli();
+      try {
+        // On a cancelled query the SDK aborts the spawn signal right after its kill.
+        started.child.kill("SIGKILL");
+        started.abort.abort();
+        await started.exited;
+        await waitFor(() => !isAlive(started.cli) && !isAlive(started.server));
+      } finally {
+        await cleanUp({ dir: started.dir, pids: [started.server, started.cli] });
+      }
+    }, 60_000);
   });
 
   it("leaves bare Windows PATH commands unquoted when routing through cmd", () => {

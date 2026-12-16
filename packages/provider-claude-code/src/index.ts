@@ -3,8 +3,17 @@ export { readClaudeBackgroundAgentTasks } from "./background-work";
 import { hasClaudeManagedMcpConfig, resolveClaudeCodeBinaryPath } from "./configuration";
 export { resolveClaudeCodeBinaryPath, readClaudeCodeReleaseChannel } from "./configuration";
 import { presentToolResult, requestOneTimeApproval, RESPONSE_PRESENTATION_INSTRUCTIONS, toolPresentation } from "@buildwarden/shared";
+import {
+  agentProcessChain,
+  listProcesses,
+  prewarmProcessList,
+  processTree,
+  terminateAgentProcesses,
+  type AgentShutdownScope,
+  type ProcessListEntry,
+} from "@buildwarden/agent-runtime";
 import { Buffer } from "node:buffer";
-import { spawn } from "node:child_process";
+import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { join } from "node:path";
 import {
   query,
@@ -376,7 +385,19 @@ export const splitLaunchArgs = (value: string): string[] => {
   return args;
 };
 
-const quoteWindowsShellArg = (value: string): string => `"${value.replace(/"/g, '""')}"`;
+/**
+ * Quotes one argument for cmd.exe and the program a shim starts, which splits its command line by the
+ * Microsoft C runtime rules: quotes are doubled, and backslashes are doubled where they come before a
+ * quote, the closing one included. Otherwise `C:\work dir\` would escape its closing quote and take
+ * the next argument with it.
+ *
+ * cmd.exe replaces `%NAME%` with a set variable even inside quotes, and only a caret outside them
+ * stops it, so each `%` is written as `"^%"`: the quote closes, `^%` gives a literal `%`, and the
+ * quote opens again. The program still reads one argument. A shim's `%*` does not expand its
+ * arguments a second time.
+ */
+const quoteWindowsShellArg = (value: string): string =>
+  `"${value.replace(/(\\*)"/g, '$1$1""').replace(/(\\*)%/g, '$1$1"^%"').replace(/(\\+)$/, "$1$1")}"`;
 
 export const normalizeClaudeCodeModelId = (modelId: string): string => {
   const trimmed = modelId.trim();
@@ -476,6 +497,255 @@ export const resolveClaudeCodeProcessLaunch = (binaryPath: string, args: string[
   }
 
   return { command: binaryPath, args };
+};
+
+/**
+ * The SDK starts its executable without a shell, and Node cannot start a `.cmd` or `.bat` wrapper
+ * (what an npm install puts on PATH) that way on Windows. Every `query()` spreads these options so
+ * such a wrapper runs through cmd.exe, as `resolveClaudeCodeProcessLaunch` does for direct launches.
+ * The SDK reads stderr only from processes it starts itself, so this one reads it: a full pipe would
+ * block the CLI. `onStderr` gets the text, as the SDK's `stderr` option would.
+ *
+ * The SDK stops its process with `kill()` and, when the query was aborted, then aborts the spawn
+ * signal. Either would end only cmd.exe and leave the CLI below it running, so both go through
+ * {@link stopClaudeCodeShim} instead. Each shim goes into `shims`, whose owner ends what is left of
+ * it when its turn ends (see {@link ClaudeCodeShims}).
+ */
+export const claudeCodeSpawnOptions = (
+  binaryPath: string,
+  onStderr?: (data: string) => void,
+  shims?: ClaudeCodeShims,
+): Pick<ClaudeAgentOptions, "spawnClaudeCodeProcess"> => {
+  if (process.platform !== "win32" || !/\.(?:cmd|bat)$/i.test(binaryPath)) return {};
+  return {
+    spawnClaudeCodeProcess: (options) => {
+      const args = options.args[0] === binaryPath ? options.args.slice(1) : options.args;
+      const launch = resolveClaudeCodeProcessLaunch(binaryPath, args);
+      const child = spawn(launch.command, launch.args, {
+        cwd: options.cwd,
+        env: options.env,
+        stdio: ["pipe", "pipe", "pipe"],
+        windowsHide: true,
+        ...(launch.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
+      });
+      child.stderr.setEncoding("utf8");
+      child.stderr.on("data", (data: string) => onStderr?.(data));
+      child.stderr.on("error", () => undefined);
+      const killShell = child.kill.bind(child);
+      let stopping: Promise<void> | null = null;
+      // A cancel widens a stop that already runs for a finished query, so the scope is read as it goes.
+      let tree = false;
+      const stop = (scope: AgentShutdownScope): Promise<void> => {
+        if (scope === "tree") tree = true;
+        return (stopping ??= stopClaudeCodeShim(child, killShell, () => (tree ? "tree" : "agent")));
+      };
+      const onAbort = () => void stop("tree");
+      options.signal.addEventListener("abort", onAbort, { once: true });
+      child.once("exit", () => options.signal.removeEventListener("abort", onAbort));
+      // An aborted query aborts the signal right after this kill; wait for that to pick the scope.
+      child.kill = () => {
+        queueMicrotask(() => void stop(options.signal.aborted ? "tree" : "agent"));
+        return true;
+      };
+      if (options.signal.aborted) onAbort();
+      shims?.add(child, stop, () => stopping);
+      // A finished turn lists processes to end only the CLI; get that ready meanwhile.
+      prewarmProcessList();
+      return child;
+    },
+  };
+};
+
+/** How long a shim may take to exit after its query closed before {@link ClaudeCodeShims} ends it. */
+const SHIM_EXIT_GRACE_MS = 2_000;
+
+/**
+ * The cmd.exe shims a turn's queries started, so the turn can end what is left of them before it
+ * settles. The SDK ends a CLI that did not exit once its input closed only seconds later, on timers
+ * that do not keep the process alive, and a turn runs in a worker that the host ends as soon as the
+ * turn has settled: neither those timers nor a stop they started would run to the end, and the CLI
+ * would keep running.
+ */
+export class ClaudeCodeShims {
+  readonly #shims: Array<{
+    child: ChildProcess;
+    stop: (scope: AgentShutdownScope) => Promise<void>;
+    stopping: () => Promise<void> | null;
+  }> = [];
+
+  add(child: ChildProcess, stop: (scope: AgentShutdownScope) => Promise<void>, stopping: () => Promise<void> | null): void {
+    this.#shims.push({ child, stop, stopping });
+  }
+
+  /**
+   * Waits for each shim: for its stop, if one has started, and otherwise up to `graceMs` for it to
+   * exit. One that still runs then is stopped, and the stop is waited for. It ends only the CLI,
+   * unless the turn was cancelled (`cancel` aborted), also while this runs: then it ends everything
+   * below the shell, a stop already under way included. Call it after the query was closed, which
+   * closes the CLI's input.
+   */
+  async settle(cancel: AbortSignal, graceMs = SHIM_EXIT_GRACE_MS): Promise<void> {
+    const shims = this.#shims.splice(0);
+    const onCancel = () => {
+      for (const { stop } of shims) void stop("tree").catch(() => undefined);
+    };
+    cancel.addEventListener("abort", onCancel, { once: true });
+    try {
+      await Promise.all(shims.map(async ({ child, stop, stopping }) => {
+        const hasExited = () => child.exitCode !== null || child.signalCode !== null;
+        if (!stopping() && !hasExited()) {
+          let timer: ReturnType<typeof setTimeout> | undefined;
+          await Promise.race([
+            new Promise<void>((resolve) => child.once("exit", () => resolve())),
+            new Promise<void>((resolve) => { timer = setTimeout(resolve, graceMs); }),
+          ]).finally(() => clearTimeout(timer));
+        }
+        if (stopping() || !hasExited()) await stop(cancel.aborted ? "tree" : "agent").catch(() => undefined);
+      }));
+    } finally {
+      cancel.removeEventListener("abort", onCancel);
+    }
+  }
+}
+
+/** What {@link stopClaudeCodeShim} runs; replaceable in tests. */
+export type ClaudeCodeShimStopDeps = {
+  listProcesses?: () => Promise<ProcessListEntry[] | null>;
+  /** Ends the shell and the CLI only; resolves whether none of them is left. */
+  endAgent?: (pid: number, list: () => Promise<ProcessListEntry[] | null>) => Promise<boolean>;
+  /** Runs taskkill with these arguments; rejects when it fails. */
+  runTaskkill?: (args: string[]) => Promise<void>;
+};
+
+const runTaskkill = (args: string[]): Promise<void> =>
+  new Promise((resolve, reject) => {
+    execFile(join(process.env.SystemRoot ?? "C:\\Windows", "System32", "taskkill.exe"), args,
+      { windowsHide: true, timeout: 5_000 }, (error) => (error ? reject(error) : resolve()));
+  });
+
+/** Waits between attempts to read a process list that was unavailable. */
+const LIST_RETRY_DELAYS_MS = [250, 1_000];
+
+/**
+ * A fresh process list, tried again when it is unavailable: an unavailable list is not an empty one,
+ * and giving up at once could leave the CLI running. Null when every attempt failed.
+ */
+const listWithRetry = async (list: () => Promise<ProcessListEntry[] | null>): Promise<ProcessListEntry[] | null> => {
+  for (let attempt = 0; ; attempt += 1) {
+    const listed = await list().catch(() => null);
+    const delay = LIST_RETRY_DELAYS_MS[attempt];
+    if (listed || delay === undefined) return listed;
+    await new Promise((resolve) => setTimeout(resolve, delay));
+  }
+};
+
+const mayBeRunning = (pid: number): boolean => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException | null)?.code !== "ESRCH";
+  }
+};
+
+/**
+ * Ends a cmd.exe shim and the Claude CLI below it. A finished query ends only the CLI, so a dev server
+ * it started keeps running, as when the SDK kills a CLI it started itself. A cancelled one ends
+ * everything below the shell. Without a process list, or when the CLI survives, the whole tree ends.
+ * `scope` may be a function, read as the stop goes, so a cancel can widen a stop already under way.
+ */
+export const stopClaudeCodeShim = async (
+  child: ChildProcess,
+  killShell: (signal?: NodeJS.Signals) => boolean,
+  scope: AgentShutdownScope | (() => AgentShutdownScope),
+  deps: ClaudeCodeShimStopDeps = {},
+): Promise<void> => {
+  const currentScope = typeof scope === "function" ? scope : () => scope;
+  const hasExited = () => child.exitCode !== null || child.signalCode !== null;
+  if (hasExited()) return;
+  const pid = child.pid;
+  if (pid === undefined) {
+    killShell("SIGKILL");
+    return;
+  }
+  const list = deps.listProcesses ?? (() => listProcesses());
+  // Read before anything ends: once the shell has exited, a list no longer links the CLI to it.
+  const processes = await list().catch(() => null);
+  const endAgent = deps.endAgent ?? ((root, listed) => terminateAgentProcesses(root, { list: listed }));
+  if (currentScope() === "agent" && processes && await endAgent(pid, async () => processes).catch(() => false)) {
+    // A cancel that came meanwhile still ends what the CLI started, found through the list above.
+    if (currentScope() === "agent") return;
+  }
+  // Ending only the agent may have ended the shell and left the CLI running; then the CLI is the
+  // root of the tree to end. On a cancel the shell may also have exited while the list was read;
+  // then whatever ran below it and still runs is.
+  const roots = hasExited() ? await survivingProcesses(pid, processes, list, currentScope()) : [pid];
+  if (roots.length === 0) return;
+  try {
+    await (deps.runTaskkill ?? runTaskkill)(["/T", "/F", ...roots.flatMap((root) => ["/PID", String(root)])]);
+  } catch {
+    // taskkill could not run, timed out or was refused. Ending only the shell would leave the CLI
+    // running, so every process of the trees is ended by itself, the shell last.
+    const current = await listWithRetry(list);
+    const targets = new Set<number>();
+    for (const root of current ? roots : []) {
+      // What was below the root before taskkill ran and still runs as it did. taskkill may have
+      // ended the shell meanwhile, and a list read now no longer links the CLI to it.
+      for (const target of processTree(root, processes ?? [])) {
+        if (sameProcess(processes, current!, target)) targets.add(target);
+      }
+      // What is below the root now, if the root is still the same process: its PID may belong to
+      // another by now, and so would the children listed below it. The shell's cannot while it
+      // runs: Node holds its process handle, and Windows does not reuse the PID of a process with
+      // an open handle. A CLI root counts while the list shows it as before.
+      if (root === pid ? !hasExited() : sameProcess(processes, current!, root)) {
+        for (const target of processTree(root, current!)) targets.add(target);
+      }
+    }
+    targets.delete(pid);
+    for (const target of targets) {
+      try { process.kill(target, "SIGKILL"); } catch { /* Already exited. */ }
+    }
+    if (!hasExited()) {
+      try { killShell("SIGKILL"); } catch { /* Already exited. */ }
+    }
+  }
+};
+
+/**
+ * The processes below an exited shell, from a list read while it ran, that still run: the CLI's
+ * for a finished query, all of them for a cancelled one. A PID counts only while a fresh list still
+ * shows it as the same process, since an ended process's PID may already belong to another. Only
+ * the topmost are returned: taskkill /T ends the rest with them, and a PID it already ended would
+ * make it fail.
+ */
+const survivingProcesses = async (
+  shellPid: number,
+  processes: ProcessListEntry[] | null,
+  list: () => Promise<ProcessListEntry[] | null>,
+  scope: AgentShutdownScope,
+): Promise<number[]> => {
+  if (!processes) return [];
+  const below = scope === "tree" ? processTree(shellPid, processes) : agentProcessChain(shellPid, processes);
+  const candidates = below.filter((pid) => pid !== shellPid && mayBeRunning(pid));
+  if (candidates.length === 0) return [];
+  // Without a fresh list no PID can be checked, and one may belong to another process by now.
+  const current = await listWithRetry(list);
+  if (!current) return [];
+  const survivors = candidates.filter((pid) => sameProcess(processes, current, pid));
+  return survivors.filter((pid) => !survivors.some((other) => other !== pid && processTree(other, processes).includes(pid)));
+};
+
+/**
+ * Whether both lists show `pid` as the same process: with the same name and command line, and with
+ * the same creation time when both lists have one. The name and command line alone would accept
+ * another run of the same command that took over the PID.
+ */
+const sameProcess = (before: ProcessListEntry[] | null, now: ProcessListEntry[], pid: number): boolean => {
+  const earlier = before?.find((entry) => entry.pid === pid);
+  const current = now.find((entry) => entry.pid === pid);
+  if (!earlier || !current || earlier.name !== current.name || earlier.commandLine !== current.commandLine) return false;
+  return typeof earlier.createdAtMs !== "number" || typeof current.createdAtMs !== "number" || earlier.createdAtMs === current.createdAtMs;
 };
 
 type ParsedClaudeCodeVersion = {
@@ -645,6 +915,7 @@ export async function discoverClaudeCodeModels(input: {
     options: {
       persistSession: false,
       pathToClaudeCodeExecutable: binaryPath,
+      ...claudeCodeSpawnOptions(binaryPath),
       abortController,
       settingSources: ["user", "project", "local"],
       allowedTools: [],
@@ -801,20 +1072,7 @@ export async function readClaudeSubscription(input: {
       options: {
         // Run launch arguments (resume, hooks, MCP, prompts) do not belong in a limits probe.
         cwd: input.cwd, persistSession: false, pathToClaudeCodeExecutable: binaryPath, abortController,
-        ...(process.platform === "win32" && /\.(?:cmd|bat)$/i.test(binaryPath) ? {
-          spawnClaudeCodeProcess: (options: Parameters<NonNullable<ClaudeAgentOptions["spawnClaudeCodeProcess"]>>[0]) => {
-            const args = options.args[0] === binaryPath ? options.args.slice(1) : options.args;
-            const launch = resolveClaudeCodeProcessLaunch(binaryPath, args);
-            return spawn(launch.command, launch.args, {
-              cwd: options.cwd,
-              env: options.env,
-              signal: options.signal,
-              stdio: ["pipe", "pipe", "pipe"],
-              windowsHide: true,
-              ...(launch.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
-            });
-          },
-        } : {}),
+        ...claudeCodeSpawnOptions(binaryPath),
         settingSources: ["user"], settings: { disableAllHooks: true }, tools: [], allowedTools: [], mcpServers: {},
         ...(hasClaudeManagedMcpConfig() ? {} : { strictMcpConfig: true }),
         env: { ...buildClaudeProcessEnv(input.networkProxy), ENABLE_CLAUDEAI_MCP_SERVERS: "false", FORCE_CODE_TERMINAL: undefined, CLAUDE_CODE_AUTO_CONNECT_IDE: "0", CLAUDE_CODE_IDE_SKIP_AUTO_INSTALL: "1" },
@@ -849,6 +1107,7 @@ export async function listClaudeCodeSlashCommands(input: {
       ...(input.cwd ? { cwd: input.cwd } : {}),
       persistSession: false,
       pathToClaudeCodeExecutable: binaryPath,
+      ...claudeCodeSpawnOptions(binaryPath),
       abortController,
       settingSources: ["user", "project", "local"],
       allowedTools: [],
@@ -2643,6 +2902,7 @@ const buildClaudeTurnSdkOptions = (
   const sdkOptions: ClaudeAgentOptions = {
     cwd: options.cwd,
     pathToClaudeCodeExecutable: binaryPath,
+    ...claudeCodeSpawnOptions(binaryPath),
     model: normalizeClaudeCodeModelId(options.modelId || CLAUDE_DEFAULT_MODEL),
     ...(effort ? { effort: effort as ClaudeAgentOptions["effort"] } : {}),
     ...(settings ? { settings } : {}),
@@ -2749,6 +3009,7 @@ async function executeClaudeTurn(options: ClaudeTurnExecutionOptions): Promise<C
   const backgroundWork = new ClaudeBackgroundWork();
 
   const sdkOptions = buildClaudeTurnSdkOptions(options, abortController);
+  const shims = new ClaudeCodeShims();
   let claudeQuery: ReturnType<typeof query> | undefined;
   const modelUsageBreakdown = new ClaudeModelUsageBreakdown(sdkOptions.model ?? CLAUDE_DEFAULT_MODEL);
   let resumedSession = false;
@@ -2772,9 +3033,15 @@ async function executeClaudeTurn(options: ClaudeTurnExecutionOptions): Promise<C
       resume: sdkOptions.resume,
       permissionMode: sdkOptions.permissionMode,
     });
+    const logSdkStderr = (data: string) => devLogger.log("sdk.stderr", data);
     claudeQuery = query({
       prompt: buildClaudeSdkPrompt(options),
-      options: { ...sdkOptions, stderr: (data) => devLogger.log("sdk.stderr", data) },
+      options: {
+        ...sdkOptions,
+        // A Windows npm shim is started by claudeCodeSpawnOptions, which must forward stderr itself.
+        ...claudeCodeSpawnOptions(sdkOptions.pathToClaudeCodeExecutable ?? "", logSdkStderr, shims),
+        stderr: logSdkStderr,
+      },
     });
     const steering = options.steering;
     const activeQuery = claudeQuery;
@@ -3068,8 +3335,10 @@ async function executeClaudeTurn(options: ClaudeTurnExecutionOptions): Promise<C
     clearTimeout(steerDrainTimer);
     clearTimeout(backgroundWaitTimer);
     options.steering?.close();
-    options.signal.removeEventListener("abort", abort);
     claudeQuery?.close();
+    // Still listening: a cancel while the shims settle widens their stop to the whole tree.
+    await shims.settle(abortController.signal);
+    options.signal.removeEventListener("abort", abort);
   }
 
   devLogger.log("sdk.completed", { sessionId, usage });
@@ -3310,6 +3579,7 @@ export async function generateUtilityTextWithClaudeCode(
         ...launchOptions,
         extraArgs,
         pathToClaudeCodeExecutable: binaryPath,
+        ...claudeCodeSpawnOptions(binaryPath),
         cwd: input.cwd,
         model: normalizeClaudeCodeModelId(input.modelId || CLAUDE_DEFAULT_MODEL),
         env: buildClaudeProcessEnv(input.networkProxy),

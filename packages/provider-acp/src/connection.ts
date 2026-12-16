@@ -1,7 +1,7 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { createInterface } from "node:readline";
 import { markAgentProcess, parseAcpCommandLine } from "@buildwarden/shared";
-import { terminateAgentProcesses, terminatePosixProcessTree, type AgentShutdownScope } from "@buildwarden/agent-runtime";
+import { prewarmProcessList, terminateAgentProcesses, terminatePosixProcessTree, type AgentShutdownScope } from "@buildwarden/agent-runtime";
 
 type JsonRpcId = number | string;
 interface JsonRpcMessage {
@@ -104,6 +104,8 @@ export class AcpConnection {
       : spawn(this.launch.command, this.launch.args, { cwd: this.cwd, env, stdio: "pipe", windowsHide: true });
     markAgentProcess(child);
     this.child = child;
+    // The end of the turn lists processes to stop only the agent; get that ready meanwhile.
+    prewarmProcessList();
     // Writing to an agent that already exited emits EPIPE here; unhandled, it would crash the worker.
     child.stdin.on("error", (error) => {
       this.rejectAll(new Error(`The ACP agent stopped reading input (${error.message}). ${this.stderr.trim()}`.trim()));

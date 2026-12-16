@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { join } from "node:path";
 import { isLauncherProcessName, looksLikeAgentProcess } from "@buildwarden/shared";
+import { WindowsProcessListHost } from "./windows-process-list-host";
 
 /**
  * - `agent`: end only the agent CLI (and the shells that launched it). Commands it started, such as
@@ -20,7 +21,27 @@ export interface ProcessListEntry {
    * second; Node offers no stable handle (such as a pidfd) for a process it did not spawn.
    */
   startedAt?: string | null;
+  /**
+   * When the process was created (Windows only), in milliseconds since 1601. Windows keeps the
+   * parent PID a process was started with after that parent ends, and the PID may then go to a new
+   * process; a real child was created after its parent, so the time tells a stale link apart.
+   */
+  createdAtMs?: number | null;
 }
+
+/**
+ * Whether `child`, listed with `parent`'s PID as its parent, really was started by it: a process
+ * created before its listed parent only kept the PID of an ended one. A list without creation times
+ * (Linux and macOS, where an orphan goes to init and keeps no stale link) is taken as listed. In a
+ * list that has them, a link where one of the two is missing cannot be checked, so it does not count:
+ * a process that is not followed keeps running, one followed wrongly would be ended.
+ */
+const isChildOf = (child: ProcessListEntry, parent: ProcessListEntry | undefined): boolean => {
+  const childTime = typeof child.createdAtMs === "number" ? child.createdAtMs : null;
+  const parentTime = typeof parent?.createdAtMs === "number" ? parent.createdAtMs : null;
+  if (childTime === null && parentTime === null) return true;
+  return childTime !== null && parentTime !== null && childTime >= parentTime;
+};
 
 const LIST_TIMEOUT_MS = 10_000;
 const POSIX_GRACE_MS = 1_000;
@@ -28,19 +49,56 @@ const POSIX_GRACE_MS = 1_000;
 const WINDOWS_EXIT_WAIT_MS = 1_000;
 
 const WINDOWS_LIST_SCRIPT =
-  "Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,Name,CommandLine | " +
-  "ForEach-Object { [pscustomobject]@{ i = [int]$_.ProcessId; p = [int]$_.ParentProcessId; n = [string]$_.Name; c = $_.CommandLine } } | " +
+  "Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,Name,CommandLine,CreationDate | " +
+  "ForEach-Object { [pscustomobject]@{ i = [int]$_.ProcessId; p = [int]$_.ParentProcessId; n = [string]$_.Name; c = $_.CommandLine; " +
+  "s = if ($_.CreationDate) { [long]($_.CreationDate.ToFileTimeUtc() / 10000) } else { $null } } } | " +
   "ConvertTo-Json -Compress";
 
-const parseWindowsProcessList = (json: string): ProcessListEntry[] => {
+const windowsPowershellPath = (): string =>
+  join(process.env.SystemRoot ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+
+let windowsListHost: WindowsProcessListHost | null = null;
+const getWindowsListHost = (): WindowsProcessListHost => {
+  // The first run of the query in a session loads and compiles what it needs (about 60 ms more);
+  // do that while the turn runs.
+  windowsListHost ??= new WindowsProcessListHost(windowsPowershellPath(), WINDOWS_LIST_SCRIPT, LIST_TIMEOUT_MS, undefined,
+    `$null = $(${WINDOWS_LIST_SCRIPT})`);
+  return windowsListHost;
+};
+
+/**
+ * Starts the PowerShell host that lists processes on Windows, so the listing when the agent's turn
+ * ends does not wait for PowerShell to start. Call it when an agent process starts; elsewhere it
+ * does nothing.
+ */
+export const prewarmProcessList = (platform: NodeJS.Platform = process.platform): void => {
+  if (platform === "win32") getWindowsListHost().prewarm();
+};
+
+export const parseWindowsProcessList = (json: string): ProcessListEntry[] => {
   const parsed = JSON.parse(json) as unknown;
   const rows = Array.isArray(parsed) ? parsed : parsed ? [parsed] : [];
   return rows.flatMap((row): ProcessListEntry[] => {
     if (!row || typeof row !== "object") return [];
     const value = row as Record<string, unknown>;
     if (typeof value.i !== "number" || typeof value.p !== "number") return [];
-    return [{ pid: value.i, ppid: value.p, name: typeof value.n === "string" ? value.n : "", commandLine: typeof value.c === "string" ? value.c : null }];
+    return [{
+      pid: value.i,
+      ppid: value.p,
+      name: typeof value.n === "string" ? value.n : "",
+      commandLine: typeof value.c === "string" ? value.c : null,
+      createdAtMs: typeof value.s === "number" ? value.s : null,
+    }];
   });
+};
+
+const parseWindowsProcessListOrNull = (json: string): ProcessListEntry[] | null => {
+  try {
+    const entries = parseWindowsProcessList(json);
+    return entries.length > 0 ? entries : null;
+  } catch {
+    return null;
+  }
 };
 
 /** Parses `ps -A -o pid=,ppid=,lstart=,args=` run with `LC_ALL=C` (lstart: `Thu Nov  9 07:22:45 2026`). */
@@ -65,12 +123,19 @@ const run = (file: string, args: string[], env?: NodeJS.ProcessEnv): Promise<str
     });
   });
 
+/** The Windows process list from the warm PowerShell host alone; null when it gave no usable answer. */
+export const listProcessesFromWarmHost = async (): Promise<ProcessListEntry[] | null> => {
+  const warm = await getWindowsListHost().list();
+  return warm?.trim() ? parseWindowsProcessListOrNull(warm) : null;
+};
+
 /** One-shot process list; null when it could not be read. */
 export const listProcesses = async (platform: NodeJS.Platform = process.platform): Promise<ProcessListEntry[] | null> => {
   try {
     if (platform === "win32") {
-      const powershell = join(process.env.SystemRoot ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
-      const output = await run(powershell, ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", WINDOWS_LIST_SCRIPT]);
+      const fromHost = await listProcessesFromWarmHost();
+      if (fromHost) return fromHost;
+      const output = await run(windowsPowershellPath(), ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", WINDOWS_LIST_SCRIPT]);
       return output ? parseWindowsProcessList(output) : null;
     }
     // LC_ALL=C keeps lstart in the fixed English format the parser reads.
@@ -90,7 +155,7 @@ export const agentProcessChain = (rootPid: number, processes: ProcessListEntry[]
   const byPid = new Map(processes.map((entry) => [entry.pid, entry]));
   const children = new Map<number, ProcessListEntry[]>();
   for (const entry of processes) {
-    if (entry.pid === entry.ppid) continue;
+    if (entry.pid === entry.ppid || !isChildOf(entry, byPid.get(entry.ppid))) continue;
     const list = children.get(entry.ppid) ?? [];
     list.push(entry);
     children.set(entry.ppid, list);
@@ -132,11 +197,12 @@ const mayBeAlive = (pid: number): boolean => {
   }
 };
 
-/** The root and every process below it in the list. */
+/** The root and every process below it in the list, through parent links that are not stale. */
 export const processTree = (rootPid: number, processes: ProcessListEntry[]): number[] => {
+  const byPid = new Map(processes.map((entry) => [entry.pid, entry]));
   const children = new Map<number, number[]>();
   for (const entry of processes) {
-    if (entry.pid === entry.ppid) continue;
+    if (entry.pid === entry.ppid || !isChildOf(entry, byPid.get(entry.ppid))) continue;
     const list = children.get(entry.ppid) ?? [];
     list.push(entry.pid);
     children.set(entry.ppid, list);

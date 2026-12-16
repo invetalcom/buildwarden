@@ -1,3 +1,5 @@
+import { EventEmitter } from "node:events";
+import type { Worker } from "node:worker_threads";
 import { buildDependencySummaryText } from "./project-insights";
 import { PrReviewHttpError } from "./pr-review/pr-review-http-client";
 import { GitlabMrReviewProvider } from "./pr-review/gitlab-mr-review-provider";
@@ -3606,6 +3608,74 @@ describe("AppController settings and lightweight workflows", () => {
     expect(removeWorktree).toHaveBeenLastCalledWith(project.repoPath, run.worktreePath, run.branchName, undefined);
   });
 
+  it("marks a running run stopped when its deletion cleanup fails", async () => {
+    const run = {
+      id: "run-1",
+      projectId: project.id,
+      status: "running",
+      workspaceType: "worktree",
+      workspaceVcs: "git",
+      worktreePath: join("C:", "managed", "buildwarden-run-1"),
+      branchName: "buildwarden-run-1",
+    } as RunRecord;
+    let status: RunRecord["status"] = "running";
+    const updateRunStatus = vi.fn((_runId: string, next: RunRecord["status"]) => { status = next; });
+    const harness = createHarness({ getRun: vi.fn(() => ({ ...run, status })), updateRunStatus, appendRunStep: vi.fn(() => ({ id: "step-1" })) });
+    tempDirs.push(harness.logDir);
+    const controller = internalsOf(harness.controller) as unknown as {
+      gitService: Record<string, unknown>;
+      deleteRunResources: (repoPath: string, run: RunRecord, context: "run" | "project") => Promise<void>;
+    };
+    controller.gitService.removeWorktree = vi.fn().mockRejectedValue(new Error("EPERM: operation not permitted"));
+    controller.gitService.isWorktreeRegistered = vi.fn(async () => true);
+    controller.gitService.hasWorktreeGitMetadata = vi.fn(async () => true);
+    controller.gitService.hasLocalBranch = vi.fn(async () => true);
+    vi.useFakeTimers();
+    try {
+      const deletion = expect(controller.deleteRunResources(project.repoPath, run, "run")).rejects.toThrow("EPERM");
+      await vi.runAllTimersAsync();
+      await deletion;
+    } finally {
+      vi.useRealTimers();
+    }
+
+    expect(updateRunStatus).toHaveBeenCalledWith("run-1", "cancelled", expect.objectContaining({ errorMessage: expect.any(String) }));
+    expect(status).toBe("cancelled");
+  });
+
+  it("refuses a new turn while the run's deletion cleanup is under way, and allows one after it failed", async () => {
+    const run = {
+      id: "run-1",
+      projectId: project.id,
+      status: "completed",
+      workspaceType: "worktree",
+      workspaceVcs: "git",
+      worktreePath: join("C:", "managed", "buildwarden-run-1"),
+      branchName: "buildwarden-run-1",
+    } as RunRecord;
+    const harness = createHarness({ getRun: vi.fn(() => run), appendRunStep: vi.fn(() => ({ id: "step-1" })) });
+    tempDirs.push(harness.logDir);
+    const controller = internalsOf(harness.controller) as unknown as {
+      gitService: Record<string, unknown>;
+      deleteRunResources: (repoPath: string, run: RunRecord, context: "run" | "project") => Promise<void>;
+      beginRunStart: (runId: string) => Disposable;
+    };
+    let failCleanup!: (error: Error) => void;
+    controller.gitService.removeWorktree = vi.fn(() => new Promise((_resolve, reject) => { failCleanup = reject; }));
+    controller.gitService.isWorktreeRegistered = vi.fn(async () => true);
+    controller.gitService.hasWorktreeGitMetadata = vi.fn(async () => true);
+    controller.gitService.hasLocalBranch = vi.fn(async () => true);
+
+    const deletion = controller.deleteRunResources(project.repoPath, run, "project").catch((error: unknown) => error);
+    await vi.waitFor(() => expect(controller.gitService.removeWorktree).toHaveBeenCalled());
+    expect(() => controller.beginRunStart("run-1")).toThrow("The run is being deleted.");
+
+    failCleanup(new Error("invalid argument"));
+    await deletion;
+    using start = controller.beginRunStart("run-1");
+    expect(start).toBeDefined();
+  });
+
   it("keeps a user-named run branch and honors preserveBranch during run deletion", async () => {
     const run = {
       id: "run-1",
@@ -4946,6 +5016,44 @@ describe("provider CLI update checks", () => {
     internals.runWorkers.delete("run-1");
     await expect(harness.controller.compactDatabase()).resolves.toEqual(result);
     expect(compact).toHaveBeenCalledTimes(1);
+  });
+
+  it("resets the database only while no run or chat worker is active", async () => {
+    const resetAndReinit = vi.fn(async () => undefined);
+    const harness = createHarness({ resetAndReinit });
+    const internals = internalsOf(harness.controller) as unknown as {
+      runWorkers: Map<string, unknown>;
+      chatWorkers: Map<string, unknown>;
+    };
+    const active = { worker: {}, cancelled: false, providerType: "codex-cli" };
+
+    internals.runWorkers.set("run-1", active);
+    await expect(harness.controller.resetDatabase()).rejects.toThrow("Wait for active runs and chats to finish");
+    internals.runWorkers.delete("run-1");
+    internals.chatWorkers.set("chat-1", active);
+    await expect(harness.controller.resetDatabase()).rejects.toThrow("Wait for active runs and chats to finish");
+    expect(resetAndReinit).not.toHaveBeenCalled();
+
+    internals.chatWorkers.delete("chat-1");
+    await harness.controller.resetDatabase();
+    expect(resetAndReinit).toHaveBeenCalledTimes(1);
+  });
+
+  it("waits for a deleted run's worker to stop before resetting the database", async () => {
+    const resetAndReinit = vi.fn(async () => undefined);
+    const harness = createHarness({ resetAndReinit });
+    const internals = internalsOf(harness.controller) as unknown as {
+      stopDetachedWorker: (worker: Worker, requestStop: () => void) => Promise<void>;
+    };
+    // A worker that is told to stop and exits only when the test says so.
+    const worker = Object.assign(new EventEmitter(), { threadId: 1, terminate: vi.fn(async () => 0) }) as unknown as Worker;
+    const stopped = internals.stopDetachedWorker(worker, () => undefined);
+
+    await expect(harness.controller.resetDatabase()).rejects.toThrow("Wait for active runs and chats to finish");
+    (worker as unknown as EventEmitter).emit("exit", 0);
+    await stopped;
+    await harness.controller.resetDatabase();
+    expect(resetAndReinit).toHaveBeenCalledTimes(1);
   });
 
   it("routes provider notice dismissals away from run acknowledgements", async () => {

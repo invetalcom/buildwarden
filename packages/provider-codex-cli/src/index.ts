@@ -175,6 +175,8 @@ type CommandExecutionContext = {
 type FileChangeSnapshot = {
   paths: string[];
   beforeByPath: Map<string, string | null>;
+  /** Settles once every "before" read has finished, successful or not. */
+  ready: Promise<void>;
 };
 
 const DEFAULT_COLLABORATION_INSTRUCTIONS =
@@ -1209,6 +1211,8 @@ class CodexServerRequestHandler {
     private readonly onChunk: ((chunk: HarnessRunChunk) => void) | undefined,
     private readonly toolContext: HarnessToolContext | undefined,
     private readonly writeResponse: (message: unknown) => void,
+    /** Resolves once the files of a change are read, so accepting it cannot let the patch overtake the reads. */
+    private readonly beforeFileChangeAccepted: (itemId: string | undefined) => Promise<void> = async () => undefined,
   ) {}
 
   handle(request: JsonRpcRequest): void {
@@ -1222,7 +1226,10 @@ class CodexServerRequestHandler {
     }
     if (request.method === "item/fileRead/requestApproval" || request.method === "item/fileChange/requestApproval") {
       const title = request.method === "item/fileRead/requestApproval" ? "Codex file read approval" : "Codex file change approval";
-      void requestCodexApproval(this.requestUserInput, request, title).then((approved) => {
+      void requestCodexApproval(this.requestUserInput, request, title).then(async (approved) => {
+        if (approved && request.method === "item/fileChange/requestApproval") {
+          await this.beforeFileChangeAccepted(asString(asRecord(request.params)?.itemId));
+        }
         this.writeResponse({ id: request.id, result: { decision: approved ? "accept" : "decline" } });
       });
       return;
@@ -1456,6 +1463,7 @@ export class CodexAppServerSession {
       this.onChunk,
       this.toolContext,
       (message) => this.writeServerResponse(message),
+      async (itemId) => { if (itemId) await this.fileChangeSnapshots.get(itemId)?.ready; },
     );
     if (devLogger && mcpServers?.length) {
       const secrets = mcpServers.flatMap((server) => Object.values(server.headers ?? {})).filter(Boolean);
@@ -2346,8 +2354,9 @@ export class CodexAppServerSession {
     }
     if (itemId) {
       const beforeByPath = new Map<string, string | null>();
-      this.fileChangeSnapshots.set(itemId, { paths: filePaths, beforeByPath });
-      void Promise.all(filePaths.map(async (filePath) => beforeByPath.set(filePath, await readDiffableFile(this.cwd, filePath))));
+      const ready = Promise.all(filePaths.map(async (filePath) => beforeByPath.set(filePath, await readDiffableFile(this.cwd, filePath))))
+        .then(() => undefined, () => undefined);
+      this.fileChangeSnapshots.set(itemId, { paths: filePaths, beforeByPath, ready });
     }
     if (filePaths.length === 0) {
       this.emit({
@@ -2401,6 +2410,10 @@ export class CodexAppServerSession {
       this.onChunk?.({ ...chunk, metadata: { ...chunk.metadata, subagentId: input.subagentId } });
     };
     const snapshot = input.itemId ? this.fileChangeSnapshots.get(input.itemId) : undefined;
+    if (input.itemId) this.fileChangeSnapshots.delete(input.itemId);
+    // A completion can arrive while the "before" reads are still running; a diff built then would
+    // show every file as new.
+    await snapshot?.ready;
     const paths = input.filePaths.length > 0 ? input.filePaths : snapshot?.paths ?? [];
     const output = asString(input.item.aggregatedOutput)?.trim() || asString(input.item.text) || "File changes applied.";
 

@@ -1,7 +1,7 @@
 import { appendFile, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { computeWorktreeDiff, computeWorktreeDiffSummary } from "@buildwarden/git-service";
+import { computeWorktreeDiff, computeWorktreeDiffSummary, isDependencyLinkPath } from "@buildwarden/git-service";
 import { simpleGit } from "simple-git";
 import { afterEach, describe, expect, it } from "vitest";
 
@@ -77,6 +77,35 @@ describe("worktree diff summary", () => {
 
     const summary = await computeWorktreeDiffSummary(repoPath);
     expect(summary).toMatchObject({ files: [{ path: "app.ts" }], totalFiles: 1, totalAdditions: 1 });
+    const diff = await computeWorktreeDiff(repoPath);
+    expect(diff).toContain("+export const edited = true;");
+    expect(diff).not.toContain("node_modules");
+  });
+
+  it("reports no diff when a shared dependency link is the only change", async () => {
+    const { repoPath } = await createRepository();
+    const shared = await mkdtemp(join(tmpdir(), "buildwarden-shared-modules-"));
+    tempDirectories.push(shared);
+    await writeFile(join(shared, "index.js"), "module.exports = 1;\n", "utf8");
+    await symlink(shared, join(repoPath, "node_modules"), process.platform === "win32" ? "junction" : "dir");
+
+    expect(await computeWorktreeDiff(repoPath)).toBe("");
+    expect(await computeWorktreeDiffSummary(repoPath)).toMatchObject({ files: [], totalFiles: 0 });
+  });
+
+  // Windows cannot name a file with a backslash, so this is POSIX only.
+  it.skipIf(process.platform === "win32")("keeps an untracked file whose name contains a backslash next to a dependency link", async () => {
+    const { repoPath } = await createRepository();
+    const shared = await mkdtemp(join(tmpdir(), "buildwarden-shared-modules-"));
+    tempDirectories.push(shared);
+    await symlink(shared, join(repoPath, "node_modules"), "dir");
+    await writeFile(join(repoPath, "node_modules\\file.ts"), "export const kept = true;\n", "utf8");
+
+    expect(await computeWorktreeDiffSummary(repoPath)).toMatchObject({ files: [{ path: "node_modules\\file.ts", additions: 1 }], totalFiles: 1 });
+    const diff = await computeWorktreeDiff(repoPath);
+    expect(diff).toContain("diff --git a/node_modules\\file.ts b/node_modules\\file.ts");
+    expect(diff).toContain("+export const kept = true;");
+    expect(diff).not.toContain("node_modules/file.ts");
   });
 
   it("preserves previous and current paths for staged renames", async () => {
@@ -91,4 +120,13 @@ describe("worktree diff summary", () => {
       deletions: 0,
     });
   });
+});
+
+it("treats only the link and the paths under it as a dependency link, as Git writes them", () => {
+  const isLink = isDependencyLinkPath(["node_modules"]);
+  expect(isLink("node_modules")).toBe(true);
+  expect(isLink("node_modules/react/index.js")).toBe(true);
+  // On POSIX this is a file named "node_modules\\file.ts" next to the link, not inside it.
+  expect(isLink("node_modules\\file.ts")).toBe(false);
+  expect(isLink("node_modules_backup/a.ts")).toBe(false);
 });

@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, readFile, writeFile, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, writeFile, rm, utimes } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { afterEach, describe, expect, it } from "vitest";
@@ -50,6 +50,30 @@ describe("folder diff snapshots", () => {
     });
     expect(summary.summary.totalAdditions).toBe(2);
     expect(summary.summary.totalDeletions).toBe(1);
+  });
+
+  it("trusts the snapshot for files whose size and modification time are unchanged", async () => {
+    const workspacePath = await makeTempDir();
+    const snapshotsRoot = await makeTempDir();
+    const stamped = join(workspacePath, "stamped.txt");
+    const touched = join(workspacePath, "touched.txt");
+    await writeFile(stamped, "aaaa\n", "utf8");
+    await writeFile(touched, "cccc\n", "utf8");
+    await utimes(stamped, 1_700_000_000, 1_700_000_000);
+    await utimes(touched, 1_700_000_000, 1_700_000_000);
+
+    await createFolderSnapshot({ runId: "run-3", workspacePath, snapshotsRoot });
+    // Same size and the same stamp: the scan does not read the file again, like Git's stat check.
+    await writeFile(stamped, "bbbb\n", "utf8");
+    await utimes(stamped, 1_700_000_000, 1_700_000_000);
+    await writeFile(touched, "dddd\n", "utf8");
+    await utimes(touched, 1_700_000_100, 1_700_000_100);
+
+    const result = await diffFolderAgainstSnapshot({ runId: "run-3", workspacePath, snapshotsRoot });
+    expect(result.diff).not.toContain("stamped.txt");
+    expect(result.diff).toContain("+dddd");
+    const summary = await summarizeFolderAgainstSnapshot({ runId: "run-3", workspacePath, snapshotsRoot });
+    expect(summary.summary.files).toEqual([{ path: "touched.txt", additions: 1, deletions: 1 }]);
   });
 
   it("returns a missing-snapshot result after snapshot cleanup", async () => {

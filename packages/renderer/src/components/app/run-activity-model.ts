@@ -89,6 +89,75 @@ export const isRunCompletionStatus = (step: RunActivityStep) => {
 export const isRunCancellationStep = (step: Pick<RunActivityStep, "eventType" | "title">) =>
   (step.eventType === "status" || step.eventType === "error") && step.title.trim().toLowerCase() === "run cancelled";
 
+/** "1h 2m 3s", "4m 5s" or "6s" between two ISO times; null when either is missing or out of order. */
+export const formatElapsedDuration = (startedAt: string | null | undefined, finishedAt: string | null | undefined): string | null => {
+  if (!startedAt || !finishedAt) return null;
+  const startedMs = Date.parse(startedAt);
+  const finishedMs = Date.parse(finishedAt);
+  if (!Number.isFinite(startedMs) || !Number.isFinite(finishedMs) || finishedMs < startedMs) return null;
+  const totalSeconds = Math.max(0, Math.round((finishedMs - startedMs) / 1000));
+  const seconds = totalSeconds % 60;
+  const totalMinutes = Math.floor(totalSeconds / 60);
+  const minutes = totalMinutes % 60;
+  const hours = Math.floor(totalMinutes / 60);
+  if (hours > 0) return `${hours}h ${minutes}m ${seconds}s`;
+  if (minutes > 0) return `${minutes}m ${seconds}s`;
+  return `${seconds}s`;
+};
+
+/**
+ * Whether a step is the prompt that starts a turn: an initial or follow-up command from any source
+ * (the user, a council repair, an orchestration), or an older user prompt without a command type.
+ * A steer joins the running turn.
+ */
+const startsTurn = (step: RunActivityStep): boolean => {
+  if (step.eventType !== "log") return false;
+  const metadata = safeParseMetadata(step.metadataJson);
+  if (metadata.commandType === "steer") return false;
+  if (metadata.commandType === "initial" || metadata.commandType === "follow-up") return true;
+  return metadata.source === "user";
+};
+
+/**
+ * How long each turn took, keyed by the id of the step that ended it. A turn starts at its prompt;
+ * the first one starts when the run did (`runStartedAt`), unless older history is not loaded, in
+ * which case the first loaded prompt is a follow-up like any other.
+ */
+export const buildTurnDurationLabels = (
+  steps: readonly RunActivityStep[],
+  runStartedAt: string | null | undefined,
+  hasEarlierSteps = false,
+): Map<string, string> => {
+  const labels = new Map<string, string>();
+  let turnStartedAt: string | null = hasEarlierSteps ? null : runStartedAt ?? null;
+  // Only the run's first prompt keeps `runStartedAt`. It ends with its prompt, so a first turn that
+  // failed (no completion or cancellation step) does not hand the run's start to the next prompt.
+  let firstTurn = !hasEarlierSteps;
+  // The timeline shows one divider per cancelled turn, the request; it takes the time the turn stopped.
+  let cancellationStepId: string | null = null;
+  for (const step of steps) {
+    if (startsTurn(step)) {
+      if (!firstTurn || !turnStartedAt) turnStartedAt = step.createdAt;
+      firstTurn = false;
+      cancellationStepId = null;
+      continue;
+    }
+    if (isRunCancellationStep(step)) {
+      cancellationStepId ??= step.id;
+      const label = formatElapsedDuration(turnStartedAt, step.createdAt);
+      if (label) labels.set(cancellationStepId, label);
+      firstTurn = false;
+      continue;
+    }
+    if (isRunCompletionStatus(step)) {
+      const label = formatElapsedDuration(turnStartedAt, step.createdAt);
+      if (label) labels.set(step.id, label);
+      firstTurn = false;
+    }
+  }
+  return labels;
+};
+
 const ORCHESTRATION_WAKE_MODES = new Set<string>(["all-terminal", "any-terminal", "attention", "adoption-decided"]);
 
 export const resolveRunStatusStepPresentation = (
@@ -546,7 +615,7 @@ const createActivityEntries = (
     // placeholders. They contain no image path; the answer's image links hydrate
     // on read. Keep real image output and any descriptive/error status visible.
     if (step.eventType === "status" && metadata.itemType === "imageView" && step.content.trim() === "Image View") continue;
-    if (metadata.source === "user") turnCancelled = false;
+    if (startsTurn(step)) turnCancelled = false;
     if (isRunCancellationStep(step)) {
       // Show one cancellation divider per turn, not the request and the stop error both.
       if (turnCancelled) continue;

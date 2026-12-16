@@ -339,12 +339,29 @@ const extractProviderErrorTextInner = (error: unknown, seen: Set<unknown>): stri
 export const extractProviderErrorText = (error: unknown): string =>
   extractProviderErrorTextInner(error, new Set());
 
-const shouldRetryProviderRequest = (error: unknown): boolean => {
-  const status =
-    typeof error === "object" && error && "status" in error
-      ? Number((error as { status?: unknown }).status ?? 0)
-      : 0;
-  if (status === 429 || status === 408 || status >= 500) {
+/**
+ * What an error says about retrying. AI SDK errors (`APICallError`) carry `statusCode` and
+ * `isRetryable`; other clients use `status`. A wrapper (`RetryError`, or an error with a cause)
+ * holds the original in `lastError` or `cause`.
+ */
+const providerErrorRetryHints = (error: unknown): { status: number; retryable: boolean } => {
+  const seen = new Set<unknown>();
+  let current: unknown = error;
+  while (typeof current === "object" && current !== null && !seen.has(current)) {
+    seen.add(current);
+    const record = current as { statusCode?: unknown; status?: unknown; isRetryable?: unknown; lastError?: unknown; cause?: unknown };
+    const status = Number(record.statusCode ?? record.status ?? 0);
+    if (record.isRetryable === true || (Number.isFinite(status) && status > 0)) {
+      return { status: Number.isFinite(status) ? status : 0, retryable: record.isRetryable === true };
+    }
+    current = record.lastError ?? record.cause;
+  }
+  return { status: 0, retryable: false };
+};
+
+export const shouldRetryProviderRequest = (error: unknown): boolean => {
+  const { status, retryable } = providerErrorRetryHints(error);
+  if (retryable || status === 429 || status === 408 || status >= 500) {
     return true;
   }
   const text = extractProviderErrorText(error).toLowerCase();
@@ -2167,7 +2184,8 @@ export class AiSdkHarnessAdapter implements HarnessAdapter {
           messages: attemptMessages as never,
           ...(Object.keys(tools).length > 0 ? { tools } : {}),
           ...(providerOptions ? { providerOptions: providerOptions as never } : {}),
-          maxRetries: 2,
+          // withProviderRetry retries this request; retries inside the SDK as well would multiply the attempts.
+          maxRetries: 0,
           stopWhen: stepCountIs(remainingSteps),
           abortSignal: signal,
           prepareStep: ({ messages: stepMessages }) => {
@@ -2210,10 +2228,15 @@ export class AiSdkHarnessAdapter implements HarnessAdapter {
               onChunk(buildExecutedModelChunk(servedModel));
             }
 
-            if (!isChat && stepResult.toolCalls.length > 0) {
+            if (stepResult.toolCalls.length > 0) {
+              // A finished tool round is kept: a transient error in a later step retries from here,
+              // without repeating the round's output or its tool calls. Chats need this as much as
+              // runs, because the SDK itself does not retry (maxRetries: 0).
               completedToolRounds += 1;
               attemptOutputRevision = streamState.outputRevision;
               attemptSideEffectSnapshot = mutationState.sideEffectCalls;
+            }
+            if (!isChat && stepResult.toolCalls.length > 0) {
               onChunk({
                 type: "status",
                 title: "Checkpoint updated",

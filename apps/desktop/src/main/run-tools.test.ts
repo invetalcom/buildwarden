@@ -722,6 +722,23 @@ describe("run tool context", () => {
     }
   });
 
+  it("does not allow arbitrary pnpm commands or git diff --output by default", () => {
+    const allowedCommands = compileShellAllowlistRegExes(undefined);
+    const blocked = [
+      "pnpm dlx some-package",
+      "pnpm exec node -e 1",
+      "pnpm publish",
+      "pnpm exec rm -rf .",
+      "git diff --output out.txt",
+      "git diff HEAD --output ../outside.txt",
+    ];
+    for (const command of blocked) {
+      expect(allowedCommands.some((pattern) => pattern.test(command)), command).toBe(false);
+    }
+    expect(allowedCommands.some((pattern) => pattern.test("git diff --stat HEAD~1"))).toBe(true);
+    expect(allowedCommands.some((pattern) => pattern.test("pnpm run test:unit"))).toBe(true);
+  });
+
   it("does not allow Maven deploy commands by default", async () => {
     const allowedCommands = compileShellAllowlistRegExes(undefined);
 

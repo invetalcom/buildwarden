@@ -24,6 +24,28 @@ export class ActiveWorkers extends AppService<
   private readonly runStarts = new Map<string, RunStartAttempt>();
   /** Workers that were told to stop and are ended when they do not. */
   private readonly stoppingRunWorkers = new WeakSet<Worker>();
+  /** Stops of workers that were already taken out of their map, until each settles. */
+  private readonly detachedWorkerStops = new Set<Promise<void>>();
+  /** Runs whose resources are being removed, with the number of removals that hold each. */
+  private readonly runsBeingRemoved = new Map<string, number>();
+
+  /**
+   * Keeps new turns of the run from starting until the returned handle is disposed. A deletion holds
+   * it for its whole lifetime, so a follow-up cannot start between stopping the worker and the cleanup.
+   */
+  holdRunRemoval(runId: string): Disposable {
+    this.runsBeingRemoved.set(runId, (this.runsBeingRemoved.get(runId) ?? 0) + 1);
+    let released = false;
+    return {
+      [Symbol.dispose]: () => {
+        if (released) return;
+        released = true;
+        const holds = (this.runsBeingRemoved.get(runId) ?? 1) - 1;
+        if (holds > 0) this.runsBeingRemoved.set(runId, holds);
+        else this.runsBeingRemoved.delete(runId);
+      },
+    };
+  }
 
   handleActiveWorkersChanged(): void {
     this.services.providerRuntime.providerCliUpdateServiceInstance?.refreshUsage();
@@ -75,6 +97,7 @@ export class ActiveWorkers extends AppService<
    * may be replaced by a new start, but it stays cancelled and never launches its worker.
    */
   beginRunStart(runId: string): RunStartAttempt {
+    if (this.runsBeingRemoved.has(runId)) throw new Error("The run is being deleted.");
     const pending = this.runStarts.get(runId);
     if (pending && !pending.cancelled) throw new Error("This run is already starting.");
     const attempt: RunStartAttempt = {
@@ -151,6 +174,22 @@ export class ActiveWorkers extends AppService<
     const endAgent = () => this.services.processes.endAgentProcesses({ kind: "run", id: runId }, active.worker);
     void stopWorkerAfterCleanup(active.worker, () => undefined, endAgent).catch((error) =>
       this.logControllerError("Could not stop a run worker cleanly.", error, { runId }));
+  }
+
+  /**
+   * Stops a worker that its caller takes out of the run or chat map. The worker no longer counts as
+   * active, but it may still be cleaning up; `hasStoppingWorkers` stays true until it has stopped.
+   */
+  stopDetachedWorker(worker: Worker, requestStop: () => void): Promise<void> {
+    const stopped = stopWorkerAfterCleanup(worker, requestStop);
+    this.detachedWorkerStops.add(stopped);
+    void stopped.then(() => this.detachedWorkerStops.delete(stopped), () => this.detachedWorkerStops.delete(stopped));
+    return stopped;
+  }
+
+  /** Whether a detached worker has not finished stopping yet. */
+  hasStoppingWorkers(): boolean {
+    return this.detachedWorkerStops.size > 0;
   }
 
   requestRunWorkerStop(active: ActiveWorker): void {

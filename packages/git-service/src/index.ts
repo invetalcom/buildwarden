@@ -116,7 +116,8 @@ const createReadOnlyGit = (baseDir: string, inactivityTimeoutMs = LOCAL_GIT_INAC
 
 const runNetworkGit = async (repoPath: string, args: string[], inactivityTimeoutMs = NETWORK_COMMAND_INACTIVITY_TIMEOUT_MS): Promise<string> => {
   try {
-    return await runGitRaw(createNetworkGit(repoPath, inactivityTimeoutMs), args);
+    // Not runGitRaw: it would turn the timeout into its generic local message before this check.
+    return await createNetworkGit(repoPath, inactivityTimeoutMs).raw(args);
   } catch (error) {
     if (error instanceof GitPluginError && error.plugin === "timeout") {
       const duration =
@@ -731,8 +732,9 @@ const countBufferLines = (bytes: Buffer): number => {
   return bytes[bytes.byteLength - 1] === 0x0a ? lines : lines + 1;
 };
 
+/** Git status already reports these paths with "/"; a backslash is part of a POSIX file name. */
 const summarizeUntrackedFile = async (worktreePath: string, filePath: string): Promise<RunWorktreeDiffFileStat | null> => {
-  const posixPath = filePath.replace(/\\/g, "/");
+  const posixPath = filePath;
   const absPath = resolve(worktreePath, filePath);
   try {
     const info = await lstat(absPath);
@@ -758,7 +760,8 @@ const summarizeUntrackedFile = async (worktreePath: string, filePath: string): P
 
 const renderUntrackedDiffSections = async (worktreePath: string, filePaths: readonly string[]): Promise<string[]> => {
   const sections = await mapWithConcurrency(filePaths, 16, async (filePath) => {
-    const posixPath = filePath.replace(/\\/g, "/");
+    // A Git path, already with "/"; see summarizeUntrackedFile.
+    const posixPath = filePath;
     const absPath = resolve(worktreePath, filePath);
     try {
       const info = await lstat(absPath);
@@ -878,6 +881,13 @@ const mergeNumstatFiles = (groups: readonly RunWorktreeDiffFileStat[][]): RunWor
 };
 
 /**
+ * Like a commit, which never takes the shared dependency links, diffs leave them out. Git reports
+ * paths with "/" on every platform; a backslash is part of a file name on POSIX, so it is kept.
+ */
+export const isDependencyLinkPath = (dependencyLinks: readonly string[]) => (path: string): boolean =>
+  dependencyLinks.some((link) => path === link || path.startsWith(`${link}/`));
+
+/**
  * Changed-file statistics without constructing a complete unified patch. They compare the files with the
  * last commit, as a commit of everything would: an edit that was staged and then taken back is no change.
  */
@@ -890,8 +900,7 @@ export async function computeWorktreeDiffSummary(worktreePath: string): Promise<
   ]);
   const untracked = (await mapWithConcurrency(status.not_added, 16, (filePath) => summarizeUntrackedFile(worktreePath, filePath)))
     .filter((stat): stat is RunWorktreeDiffFileStat => stat !== null);
-  // Like a commit, which never takes the shared dependency links.
-  const isDependencyLink = (path: string) => dependencyLinks.some((link) => path === link || path.startsWith(`${link}/`));
+  const isDependencyLink = isDependencyLinkPath(dependencyLinks);
   return mergeNumstatFiles([parseNumstat(trackedOutput), untracked].map((files) => files.filter((file) => !isDependencyLink(file.path))));
 }
 
@@ -902,11 +911,14 @@ export async function computeWorktreeDiffSummary(worktreePath: string): Promise<
 export async function computeWorktreeDiff(worktreePath: string): Promise<string> {
   const git = createWorktreeDiffGit(worktreePath);
   const sections: string[] = [];
+  // An agent's `git add -A` stages the links as well, so tracked diffs leave them out too.
+  const dependencyLinks = await listWorktreeDependencyLinks(worktreePath);
+  const withoutLinks = dependencyLinks.length > 0 ? [".", ...dependencyLinks.map((link) => `:(exclude)${link}`)] : [];
 
   const [status, unstagedOutput, stagedOutput] = await Promise.all([
     git.status(),
-    runGitRaw(git, unstagedDiffArgs("-p")),
-    stagedDiffArgs(git, "-p").then((args) => runGitRaw(git, args)),
+    runGitRaw(git, withoutLinks.length > 0 ? [...unstagedDiffArgs("-p"), "--", ...withoutLinks] : unstagedDiffArgs("-p")),
+    stagedDiffArgs(git, "-p").then((args) => runGitRaw(git, [...args, ...withoutLinks])),
   ]);
   const unstaged = unstagedOutput.trim();
   if (unstaged) {
@@ -918,9 +930,11 @@ export async function computeWorktreeDiff(worktreePath: string): Promise<string>
     sections.push(staged);
   }
 
-  sections.push(...await renderUntrackedDiffSections(worktreePath, status.not_added));
+  const isDependencyLink = isDependencyLinkPath(dependencyLinks);
+  sections.push(...await renderUntrackedDiffSections(worktreePath, status.not_added.filter((path) => !isDependencyLink(path))));
 
-  if (sections.length === 0 && !status.isClean()) {
+  // A worktree whose only change is a dependency link has no diff, so no status summary either.
+  if (sections.length === 0 && status.files.some((file) => !isDependencyLink(file.path))) {
     sections.push(await formatGitStatusSummary(worktreePath));
   }
 
@@ -1499,7 +1513,7 @@ export class GitService {
     const subject = branchLabel(label);
     const branchName = subject
       ? `${subject}-${sanitizeSegment(runId).slice(0, 8).replace(/-$/, "")}`
-      : `${sanitizeSegment(projectName)}-${sanitizeSegment(runId)}`;
+      : `${sanitizeSegment(projectName) || "run"}-${sanitizeSegment(runId)}`;
     return { branchName, worktreePath: join(this.getWorktreeRoot(repoPath, configuredWorktreeRoot), branchName) };
   }
 
@@ -2218,17 +2232,27 @@ export class GitService {
       throw new Error(`Could not find a merge base between HEAD and "${trimmedTargetBranch}".`);
     }
 
-    const [status, trackedDiff, commitLog] = await Promise.all([
+    // An agent's `git add -A` may stage the shared dependency links; the PR leaves them out like a commit does.
+    // A link that a branch commit already holds goes out with the push, so its committed change stays.
+    const dependencyLinks = await listWorktreeDependencyLinks(worktreePath);
+    const isDependencyLink = isDependencyLinkPath(dependencyLinks);
+    const withoutLinks = dependencyLinks.length > 0 ? [".", ...dependencyLinks.map((link) => `:(exclude)${link}`)] : [];
+    const [status, trackedDiff, committedLinkDiff, commitLog] = await Promise.all([
       git.status(),
-      runGitRaw(git, ["diff", "--find-renames", mergeBase, "--"]),
+      runGitRaw(git, ["diff", "--find-renames", mergeBase, "--", ...withoutLinks]),
+      dependencyLinks.length > 0
+        ? runGitRaw(git, ["diff", "--find-renames", mergeBase, "HEAD", "--", ...dependencyLinks])
+        : Promise.resolve(""),
       runGitRaw(git, ["log", "--format=%H%x09%s", `${mergeBase}..HEAD`]),
     ]);
     const sections: string[] = [];
-    const normalizedTrackedDiff = trackedDiff.trim();
-    if (normalizedTrackedDiff) {
-      sections.push(normalizedTrackedDiff);
+    for (const diff of [trackedDiff, committedLinkDiff]) {
+      const normalizedDiff = diff.trim();
+      if (normalizedDiff) {
+        sections.push(normalizedDiff);
+      }
     }
-    sections.push(...await renderUntrackedDiffSections(worktreePath, status.not_added));
+    sections.push(...await renderUntrackedDiffSections(worktreePath, status.not_added.filter((path) => !isDependencyLink(path))));
 
     const commits = commitLog
       .split(/\r?\n/)
@@ -2245,7 +2269,7 @@ export class GitService {
       targetRef,
       mergeBase,
       commits,
-      hasOpenChanges: !status.isClean(),
+      hasOpenChanges: status.files.some((file) => !isDependencyLink(file.path)),
       diff: sections.join("\n\n"),
     };
   }

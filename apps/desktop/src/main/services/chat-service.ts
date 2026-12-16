@@ -19,7 +19,6 @@ import {
 import { removeChatWorkspace } from "../chat-workspace";
 import { providerUsesNativeSession, selectHandoffAttachments } from "../provider-context-handoff";
 import { buildRunChatContext, buildRunChatFirstTurnPrompt, buildRunChatUpdateTurnPrompt, providerReplaysChatHistory } from "../run-chat-context";
-import { stopWorkerAfterCleanup } from "../worker-shutdown";
 import { AppService } from "./app-service";
 import { SELECTED_CHAT_KEY } from "./app-service-constants";
 import { assertModelBelongsToProvider, providerAllowsMissingApiKey } from "./provider-model-support";
@@ -243,7 +242,7 @@ export class ChatService extends AppService<
   }
 
   private findRunContextStep(chatId: string): ChatStepRecord | undefined {
-    return this.db.getChatSteps(chatId).find((step) => parseMetadataRecord(step.metadataJson).source === RUN_CHAT_CONTEXT_SOURCE);
+    return this.db.getStoredChatSteps(chatId).find((step) => parseMetadataRecord(step.metadataJson).source === RUN_CHAT_CONTEXT_SOURCE);
   }
 
   /** Called for a finished turn that carried the context, which proves that the provider session holds it. */
@@ -398,7 +397,8 @@ export class ChatService extends AppService<
 
     const logContent = userText || "(no text)";
 
-    const chatHistory = this.db.getChatSteps(chat.id);
+    // Only metadata is read here (sessions, attachments, turn settings), so response images stay unread.
+    const chatHistory = this.db.getStoredChatSteps(chat.id);
     const freshNativeSession = providerUsesNativeSession(provider.providerType) &&
       !this.services.turnState.resolveChatNativeSession(chat, provider, chatHistory).session;
     // A fresh native session gets the prior conversation in its prompt (chat worker); send the
@@ -458,7 +458,7 @@ export class ChatService extends AppService<
     const active = this.services.activeWorkers.chatWorkers.get(chatId);
     if (active) {
       active.cancelled = true;
-      const stopped = stopWorkerAfterCleanup(active.worker, () => active.worker.postMessage({ type: "cancel" }));
+      const stopped = this.services.activeWorkers.stopDetachedWorker(active.worker, () => active.worker.postMessage({ type: "cancel" }));
       this.services.activeWorkers.chatWorkers.delete(chatId);
       this.services.chatWorkerHost.chatUserInputRequests.delete(chatId);
       this.db.closeChatUserInputRequests(chatId);
@@ -507,7 +507,7 @@ export class ChatService extends AppService<
 
   private async stopChatWorker(chatId: string, active: ActiveWorker): Promise<void> {
     active.cancelled = true;
-    const stopped = stopWorkerAfterCleanup(active.worker, () => active.worker.postMessage({ type: "cancel" }));
+    const stopped = this.services.activeWorkers.stopDetachedWorker(active.worker, () => active.worker.postMessage({ type: "cancel" }));
     // A worker that stays registered blocks the chat, so it is released even when one of these steps fails.
     const results = await Promise.allSettled([
       this.recordChatCancelled(chatId),

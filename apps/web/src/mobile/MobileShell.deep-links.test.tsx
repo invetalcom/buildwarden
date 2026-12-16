@@ -21,7 +21,8 @@ vi.mock("./nav/mobile-router", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./nav/mobile-router")>()),
   useMobileRouter: () => ({ route, activeTab: "runs", back: vi.fn(), selectTab: vi.fn(), replace, push }),
 }));
-vi.mock("@buildwarden/renderer/design-scheme", () => ({ applyDesignSchemeToDocument: vi.fn() }));
+const { applyDesignSchemeToDocument } = vi.hoisted(() => ({ applyDesignSchemeToDocument: vi.fn() }));
+vi.mock("@buildwarden/renderer/design-scheme", () => ({ applyDesignSchemeToDocument, readCachedBrowserDesignScheme: () => ({ mode: "dark" }) }));
 vi.mock("./screens/RunDetailScreen", () => ({ RunDetailScreen: ({ runId }: { runId: string }) => <p data-run={runId}>run screen</p> }));
 vi.mock("./screens/ChatDetailScreen", () => ({ ChatDetailScreen: () => null }));
 
@@ -38,7 +39,7 @@ const projectSnapshot = {
 let root: Root;
 let container: HTMLDivElement;
 beforeAll(() => { (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true; });
-afterEach(async () => { await act(async () => root?.unmount()); container?.remove(); replace.mockClear(); push.mockClear(); });
+afterEach(async () => { await act(async () => root?.unmount()); container?.remove(); replace.mockClear(); push.mockClear(); applyDesignSchemeToDocument.mockClear(); });
 
 const mount = async (
   next: MobileRoute,
@@ -61,6 +62,17 @@ const mount = async (
   await render();
   return { rerender: async (nextSnapshot: typeof snapshotState) => { snapshotState = nextSnapshot; await render(); } };
 };
+
+describe("mobile theme", () => {
+  it("applies the host's theme only once the first snapshot has loaded", async () => {
+    const { rerender } = await mount({ name: "runs" } as MobileRoute, vi.fn(), { snapshot, loaded: false, error: null });
+    expect(applyDesignSchemeToDocument).not.toHaveBeenCalled();
+    await rerender({ snapshot, loaded: true, error: "Could not reach the BuildWarden host." });
+    expect(applyDesignSchemeToDocument).not.toHaveBeenCalled();
+    await rerender({ snapshot, loaded: true, error: null });
+    expect(applyDesignSchemeToDocument).toHaveBeenCalledTimes(1);
+  });
+});
 
 describe("mobile deep links", () => {
   it("swaps a shared link's host-local ID for the owning instance's scoped ID", async () => {

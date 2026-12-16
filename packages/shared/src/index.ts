@@ -5,6 +5,7 @@ export * from "./design-theme";
 export * from "./design-scheme";
 export * from "./home-layout";
 export * from "./visual-reply";
+export * from "./dev-log";
 import { VISUAL_REPLY_TOOL_NAME, type VisualReplyFrame } from "./visual-reply";
 import type { DesignBackgroundImageMimeType } from "./design-theme";
 import type { SessionTitleFields } from "./session-titles";
@@ -8020,7 +8021,8 @@ export const DEFAULT_SHELL_ALLOWLIST_PATTERN_SOURCES: readonly string[] = [
   "^Select-String(?:\\s+.+)+$",
   "^dir$",
   "^git status(?:\\s+--short|\\s+--porcelain|\\s+-sb)?$",
-  "^git diff(?:\\s+[-\\w./:@~^]+)*$",
+  // `--output <file>` writes the diff to a file, so it is not a read-only command.
+  "^git diff(?:\\s+(?!--output(?![\\w-]))[-\\w./:@~^]+)*$",
   "^git branch(?:\\s+--show-current|\\s+--all)?$",
   "^git ls-files$",
   "^git log\\s+-1(?:\\s+--oneline|\\s+--stat)?$",
@@ -8028,7 +8030,8 @@ export const DEFAULT_SHELL_ALLOWLIST_PATTERN_SOURCES: readonly string[] = [
   "^rg(?!.*[\\s\"'\\\\]--pre(?:-glob)?(?:[\\s=\"'\\\\]|$))\\s+[^\\n]+$",
   "^(?:\\.\\/gradlew|\\.\\\\gradlew(?:\\.bat)?)(?:\\s+(?:test|build|check)(?:\\s+.+)?)$",
   "^pnpm(?:\\s+(?:install|i|ci|add|remove|rm|update|up|dedupe|prune|rebuild|audit|outdated|list|ls|why|test|lint|typecheck|check|build|format|format:check|format:write|eslint|exec\\s+eslint|dlx\\s+eslint)(?:\\s+[^\\n]+)?)?$",
-  "^pnpm\\s+(?:run\\s+)?[\\w:.-]+(?:\\s+[^\\n]+)?$",
+  // Scripts need an explicit `run`: a bare name could be any pnpm command (`dlx`, `exec`, `publish`).
+  "^pnpm\\s+run\\s+[\\w:.-]+(?:\\s+[^\\n]+)?$",
   "^bun(?:\\s+(?:install|i|ci|add|remove|rm|update|outdated|pm\\s+(?:ls|why|cache)|test|lint|typecheck|check|build|run|x\\s+eslint|eslint)(?:\\s+[^\\n]+)?)?$",
   "^bun\\s+run\\s+[\\w:.-]+(?:\\s+[^\\n]+)?$",
   "^bunx\\s+eslint(?:\\s+[^\\n]+)?$",

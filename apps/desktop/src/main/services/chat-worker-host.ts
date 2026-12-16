@@ -68,9 +68,8 @@ export class ChatWorkerHost extends AppService<
     }
   }
 
-  private buildPriorChatMessages(chatId: string): Array<Record<string, unknown>> {
-    const messages = this.db
-      .getChatSteps(chatId)
+  private buildPriorChatMessages(chatSteps: readonly ChatStepRecord[]): Array<Record<string, unknown>> {
+    const messages = chatSteps
       .flatMap((step) => {
         let metadata: Record<string, unknown> = {};
         try {
@@ -206,6 +205,7 @@ export class ChatWorkerHost extends AppService<
     const pendingInputs = new Set<string>();
     this.chatUserInputRequests.set(chat.id, pendingInputs);
     const streamingStepIds = new Map<string, string>();
+    // Read once for the whole turn start: each read loads and encodes every response image.
     const chatSteps = this.db.getChatSteps(chat.id);
     // The worker starts after the current user turn was persisted; judge the session on the history before it.
     const nativeSession = this.services.turnState.resolveChatNativeSession(chat, provider, stepsBeforeLatestTurn(chatSteps));
@@ -241,7 +241,7 @@ export class ChatWorkerHost extends AppService<
           themeToolsEnabled: Boolean(this.lifecycle.executeThemeTool),
           ...(nativeCommand ? { nativeCommand: true } : {}),
           attachments: attachments ?? [],
-          priorMessages: this.buildPriorChatMessages(chat.id),
+          priorMessages: this.buildPriorChatMessages(chatSteps),
           priorChatMessages: buildPriorChatCompletionMessagesFromSteps(chatSteps),
           ...(devModeEnabled ? { devLogging: { logDirPath: this.logDirPath } } : {}),
         },

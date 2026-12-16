@@ -48,8 +48,21 @@ export class SystemService extends AppService<"activeWorkers"> {
     return Promise.resolve();
   }
 
+  /**
+   * Workers keep writing events and checkpoints while they run, and those would land in the fresh
+   * database (or fail against it). Only reset while no agent is working.
+   */
   async resetDatabase(): Promise<void> {
+    if (this.hasActiveWorkers()) {
+      throw new Error("Wait for active runs and chats to finish, or stop them, before resetting the database.");
+    }
     await this.db.resetAndReinit();
+  }
+
+  private hasActiveWorkers(): boolean {
+    const workers = this.services.activeWorkers;
+    // A deleted run or chat takes its worker out of the map before the worker has stopped.
+    return workers.runWorkers.size > 0 || workers.chatWorkers.size > 0 || workers.hasStoppingWorkers();
   }
 
   getDatabaseStorageInfo(): Promise<DatabaseStorageInfo> {
@@ -61,7 +74,7 @@ export class SystemService extends AppService<"activeWorkers"> {
    * (or hit the busy timeout from another connection). Only compact while no agent is working.
    */
   compactDatabase(): Promise<DatabaseCompactResult> {
-    if (this.services.activeWorkers.runWorkers.size > 0 || this.services.activeWorkers.chatWorkers.size > 0) {
+    if (this.hasActiveWorkers()) {
       return Promise.reject(new Error("Wait for active runs and chats to finish before reclaiming database space."));
     }
     return Promise.resolve(this.db.compact());

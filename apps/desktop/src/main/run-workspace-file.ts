@@ -74,17 +74,28 @@ export const readRunWorkspaceFileForPreview = async ({
 
   const byteLength = Math.min(stat.size, MAX_RUN_WORKSPACE_FILE_PREVIEW_BYTES);
   const buffer = Buffer.alloc(byteLength);
+  let bytesRead = 0;
   if (byteLength > 0) {
     const handle = await open(targetReal, "r");
     try {
-      await handle.read(buffer, 0, byteLength, 0);
+      // A read may return fewer bytes than asked before the end (a network drive, for one), so read
+      // on until the buffer is full or a read returns nothing: the end of a file that shrank.
+      while (bytesRead < byteLength) {
+        const read = (await handle.read(buffer, bytesRead, byteLength - bytesRead, bytesRead)).bytesRead;
+        if (read === 0) break;
+        bytesRead += read;
+      }
     } finally {
       await handle.close();
     }
   }
+  const content = buffer.subarray(0, bytesRead);
+  // The buffer could not be filled, so the file shrank after the stat and all of it was read.
+  const shrank = bytesRead < byteLength;
+  const sizeBytes = shrank ? bytesRead : stat.size;
 
-  const sniffLength = Math.min(buffer.length, 8_000);
-  if (buffer.subarray(0, sniffLength).includes(0)) {
+  const sniffLength = Math.min(content.length, 8_000);
+  if (content.subarray(0, sniffLength).includes(0)) {
     return unavailable(relativePath, "binary", "Binary files are not shown in the inline viewer.");
   }
 
@@ -92,9 +103,9 @@ export const readRunWorkspaceFileForPreview = async ({
     path: relativePath,
     requestedPath,
     workspacePath,
-    content: buffer.toString("utf8"),
-    sizeBytes: stat.size,
-    truncated: stat.size > byteLength,
+    content: content.toString("utf8"),
+    sizeBytes,
+    truncated: sizeBytes > bytesRead,
     line: parsed.line,
     column: parsed.column,
   };

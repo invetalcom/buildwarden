@@ -15,9 +15,8 @@ import { buildDataRetentionCleanupPlan, type DataRetentionCleanupPlan, retention
 import { deleteFolderSnapshot } from "../folder-diff";
 import { removeFolderWorkspaceCopy } from "../folder-workspace";
 import { logWarn } from "../logger";
-import { stopWorkerAfterCleanup } from "../worker-shutdown";
 import { AppService } from "./app-service";
-import { SELECTED_PROJECT_KEY, SELECTED_RUN_KEY } from "./app-service-constants";
+import { ACTIVE_RUN_STATUSES, SELECTED_PROJECT_KEY, SELECTED_RUN_KEY } from "./app-service-constants";
 
 const TRANSIENT_WORKTREE_CLEANUP_ERROR = /\b(?:EBUSY|EPERM|ENOTEMPTY)\b/i;
 const WORKTREE_CLEANUP_RETRY_DELAYS_MS = [100, 250, 500, 1_000] as const;
@@ -376,6 +375,7 @@ export class RunDeletionService extends AppService<
   async deleteRun(runId: string, options: { preserveBranch?: boolean } = {}): Promise<void> {
     if (this.deletingRuns.has(runId)) throw new Error("The run is already being deleted.");
     this.deletingRuns.add(runId);
+    using _removal = this.services.activeWorkers.holdRunRemoval(runId);
     try {
       await this.deleteRunInternal(runId, options);
     } finally {
@@ -403,7 +403,7 @@ export class RunDeletionService extends AppService<
       const activeChat = this.services.activeWorkers.chatWorkers.get(runChat.id);
       if (activeChat) {
         activeChat.cancelled = true;
-        const stopped = stopWorkerAfterCleanup(activeChat.worker, () => activeChat.worker.postMessage({ type: "cancel" }));
+        const stopped = this.services.activeWorkers.stopDetachedWorker(activeChat.worker, () => activeChat.worker.postMessage({ type: "cancel" }));
         this.services.activeWorkers.chatWorkers.delete(runChat.id);
         this.services.chatWorkerHost.chatUserInputRequests.delete(runChat.id);
         this.db.closeChatUserInputRequests(runChat.id);
@@ -494,12 +494,25 @@ export class RunDeletionService extends AppService<
     }
   }
 
+  private markRunStoppedForDeletion(runId: string): RunRecord | null {
+    try {
+      if (!ACTIVE_RUN_STATUSES.has(this.db.getRun(runId).status)) return null;
+      this.db.updateRunStatus(runId, "cancelled", { errorMessage: "Stopped for deletion, but its workspace could not be removed." });
+      return this.db.getRun(runId);
+    } catch (error) {
+      this.logControllerWarn("Could not mark a run stopped after its deletion cleanup failed.", { runId, error });
+      return null;
+    }
+  }
+
   async deleteRunResources(
     repoPath: string,
     run: RunRecord,
     context: "run" | "project",
     options: { preserveBranch?: boolean } = {},
   ): Promise<void> {
+    // Project and orchestration deletions call this directly; no turn may start until it is done.
+    using _removal = this.services.activeWorkers.holdRunRemoval(run.id);
     this.services.activeWorkers.cancelRunStart(run.id);
     const active = this.services.activeWorkers.runWorkers.get(run.id);
     const cleanupErrors: string[] = [];
@@ -508,7 +521,7 @@ export class RunDeletionService extends AppService<
       // Detach before requesting shutdown: final messages must not mutate a deleting run.
       this.services.activeWorkers.runWorkers.delete(run.id);
       try {
-        await stopWorkerAfterCleanup(active.worker, () => this.services.activeWorkers.requestRunWorkerStop(active));
+        await this.services.activeWorkers.stopDetachedWorker(active.worker, () => this.services.activeWorkers.requestRunWorkerStop(active));
       } catch (error) {
         cleanupErrors.push(`worker termination failed: ${error instanceof Error ? error.message : String(error)}`);
       }
@@ -575,6 +588,9 @@ export class RunDeletionService extends AppService<
         ...cleanupErrors,
       ].join("\n");
 
+      // The worker is gone and the row stays, so it must not keep reading as active until the next
+      // startup's orphan check.
+      const stoppedRun = this.markRunStoppedForDeletion(run.id);
       await this.services.runEvents.appendRunEvent(run.id, "error", "Deletion cleanup failed", message);
       this.services.runEvents.emitEvent({
         runId: run.id,
@@ -582,6 +598,7 @@ export class RunDeletionService extends AppService<
         title: "Deletion cleanup failed",
         content: message,
         createdAt: new Date().toISOString(),
+        ...(stoppedRun ? { run: stoppedRun } : {}),
       });
 
       throw new Error(message);

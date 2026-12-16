@@ -33,7 +33,7 @@ export interface DesktopPlatformServices {
   openPathInFileManager(dirPath: string): Promise<OpenPathInFileManagerResult>;
   openExternalUrl(url: string): Promise<ExternalUrlOpenResult>;
   launchIdeWithFolder(executablePath: string, folderPath: string): Promise<void>;
-  openSystemTerminalAtPath(dirPath: string): ExternalUrlOpenResult;
+  openSystemTerminalAtPath(dirPath: string): Promise<ExternalUrlOpenResult>;
   installApplicationMenu(options: DesktopMenuOptions): void;
   popupApplicationMenu(options: DesktopMenuOptions, section: AppMenuSection, x: number, y: number): void;
   showShellApprovalNotification(event: RunEvent): void;
