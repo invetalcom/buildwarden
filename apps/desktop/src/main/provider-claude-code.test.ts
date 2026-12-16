@@ -333,12 +333,30 @@ describe("ClaudeCodeProviderAdapter", () => {
       const started = startStandIns();
       try {
         await stopClaudeCodeShim(started.shell, started.shell.kill.bind(started.shell), "tree", {
-          listProcesses: listFailingOn(started.processes, [1]),
+          // The list read before taskkill, then the fallback's first one.
+          listProcesses: listFailingOn(started.processes, [1, 2]),
           runTaskkill: async () => {
             throw new Error("taskkill could not start.");
           },
         });
         await waitFor(() => !isAlive(started.cli) && !isAlive(started.shell.pid!));
+      } finally {
+        await cleanUp({ dir: started.dir, pids: [started.cli, started.shell.pid!] });
+      }
+    }, 60_000);
+
+    it("ends the CLI on a cancel when taskkill ended only the shell and then failed", async () => {
+      const started = startStandIns();
+      try {
+        await stopClaudeCodeShim(started.shell, started.shell.kill.bind(started.shell), "tree", {
+          listProcesses: async () => started.processes,
+          runTaskkill: async () => {
+            started.shell.kill();
+            await started.shellExited;
+            throw new Error("taskkill ended the shell, then failed.");
+          },
+        });
+        await waitFor(() => !isAlive(started.cli));
       } finally {
         await cleanUp({ dir: started.dir, pids: [started.cli, started.shell.pid!] });
       }

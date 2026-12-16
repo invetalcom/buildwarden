@@ -610,9 +610,9 @@ export const stopClaudeCodeShim = async (
   }
   const list = deps.listProcesses ?? (() => listProcesses());
   // Read before anything ends: once the shell has exited, a list no longer links the CLI to it.
-  const processes = scope === "agent" ? await list().catch(() => null) : null;
+  const processes = await list().catch(() => null);
   const endAgent = deps.endAgent ?? ((root, listed) => terminateAgentProcesses(root, { list: listed }));
-  if (processes && await endAgent(pid, async () => processes).catch(() => false)) return;
+  if (scope === "agent" && processes && await endAgent(pid, async () => processes).catch(() => false)) return;
   // Ending only the agent may have ended the shell and left the CLI running; then the CLI is the
   // root of the tree to end.
   const roots = hasExited() ? await survivingAgentProcesses(pid, processes, list) : [pid];
@@ -623,14 +623,23 @@ export const stopClaudeCodeShim = async (
     // taskkill could not run, timed out or was refused. Ending only the shell would leave the CLI
     // running, so every process of the trees is ended by itself, the shell last.
     const current = await listWithRetry(list);
-    // A root's PID may belong to another process by now, and so would the children listed below it.
-    // The shell's cannot while it runs: Node holds its process handle, and Windows does not reuse
-    // the PID of a process with an open handle. A CLI root counts while the list shows it as before.
-    const ownRoots = current
-      ? roots.filter((root) => (root === pid ? !hasExited() : sameProcess(processes, current, root)))
-      : [];
-    for (const target of current ? ownRoots.flatMap((root) => processTree(root, current)) : []) {
-      if (target === pid) continue;
+    const targets = new Set<number>();
+    for (const root of current ? roots : []) {
+      // What was below the root before taskkill ran and still runs as it did. taskkill may have
+      // ended the shell meanwhile, and a list read now no longer links the CLI to it.
+      for (const target of processTree(root, processes ?? [])) {
+        if (sameProcess(processes, current!, target)) targets.add(target);
+      }
+      // What is below the root now, if the root is still the same process: its PID may belong to
+      // another by now, and so would the children listed below it. The shell's cannot while it
+      // runs: Node holds its process handle, and Windows does not reuse the PID of a process with
+      // an open handle. A CLI root counts while the list shows it as before.
+      if (root === pid ? !hasExited() : sameProcess(processes, current!, root)) {
+        for (const target of processTree(root, current!)) targets.add(target);
+      }
+    }
+    targets.delete(pid);
+    for (const target of targets) {
       try { process.kill(target, "SIGKILL"); } catch { /* Already exited. */ }
     }
     if (!hasExited()) {
