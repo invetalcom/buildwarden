@@ -7,6 +7,7 @@ import {
   agentProcessChain,
   listProcesses,
   prewarmProcessList,
+  processTree,
   terminateAgentProcesses,
   type AgentShutdownScope,
   type ProcessListEntry,
@@ -603,6 +604,13 @@ export const stopClaudeCodeShim = async (
   try {
     await (deps.runTaskkill ?? runTaskkill)(["/T", "/F", ...roots.flatMap((root) => ["/PID", String(root)])]);
   } catch {
+    // taskkill could not run, timed out or was refused. Ending only the shell would leave the CLI
+    // running, so every process of the trees is ended by itself, the shell last.
+    const current = await list().catch(() => null);
+    for (const target of current ? roots.flatMap((root) => processTree(root, current)) : []) {
+      if (target === pid) continue;
+      try { process.kill(target, "SIGKILL"); } catch { /* Already exited. */ }
+    }
     if (!hasExited()) {
       try { killShell("SIGKILL"); } catch { /* Already exited. */ }
     }

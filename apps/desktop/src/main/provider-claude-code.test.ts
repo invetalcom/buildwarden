@@ -291,6 +291,21 @@ describe("ClaudeCodeProviderAdapter", () => {
       }
     }, 60_000);
 
+    it("ends the CLI, not only its shell, when taskkill fails on a cancelled query", async () => {
+      const started = startStandIns();
+      try {
+        await stopClaudeCodeShim(started.shell, started.shell.kill.bind(started.shell), "tree", {
+          listProcesses: async () => started.processes,
+          runTaskkill: async () => {
+            throw new Error("taskkill could not start.");
+          },
+        });
+        await waitFor(() => !isAlive(started.cli) && !isAlive(started.shell.pid!));
+      } finally {
+        await cleanUp({ dir: started.dir, pids: [started.cli, started.shell.pid!] });
+      }
+    }, 60_000);
+
     it("ends the CLI and everything it started when the query is cancelled", async () => {
       const started = await startShimCli();
       try {
