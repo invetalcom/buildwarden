@@ -96,9 +96,21 @@ describe("stale parent links on Windows", () => {
     expect(agentProcessChain(100, processes)).toEqual([100, 101]);
   });
 
-  it("follows a parent link as listed when a creation time is missing", () => {
-    const processes = [win(100, 1, "cmd.exe", 5_000), { pid: 101, ppid: 100, name: "node.exe", commandLine: "node.exe" }];
+  it("follows parent links as listed in a list without creation times", () => {
+    const processes = [entry(100, 1, "cmd.exe"), entry(101, 100, "node.exe")];
     expect(processTree(100, processes)).toEqual([100, 101]);
+  });
+
+  it("does not follow a parent link it cannot check because one creation time is missing", () => {
+    const processes = [
+      win(100, 1, "cmd.exe", 5_000),
+      win(101, 100, "node.exe", 5_100),
+      { pid: 200, ppid: 100, name: "node.exe", commandLine: "node.exe", createdAtMs: null },
+      win(300, 101, "esbuild.exe", 5_200),
+      { pid: 301, ppid: 300, name: "server.exe", commandLine: "server.exe", createdAtMs: null },
+    ];
+    expect(processTree(100, processes)).toEqual([100, 101, 300]);
+    expect(agentProcessChain(100, processes)).toEqual([100, 101]);
   });
 });
 

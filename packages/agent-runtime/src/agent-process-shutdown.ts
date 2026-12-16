@@ -31,11 +31,17 @@ export interface ProcessListEntry {
 
 /**
  * Whether `child`, listed with `parent`'s PID as its parent, really was started by it: a process
- * created before its listed parent only kept the PID of an ended one. Without both creation times
- * the link is taken as listed.
+ * created before its listed parent only kept the PID of an ended one. A list without creation times
+ * (Linux and macOS, where an orphan goes to init and keeps no stale link) is taken as listed. In a
+ * list that has them, a link where one of the two is missing cannot be checked, so it does not count:
+ * a process that is not followed keeps running, one followed wrongly would be ended.
  */
-const isChildOf = (child: ProcessListEntry, parent: ProcessListEntry | undefined): boolean =>
-  typeof child.createdAtMs !== "number" || typeof parent?.createdAtMs !== "number" || child.createdAtMs >= parent.createdAtMs;
+const isChildOf = (child: ProcessListEntry, parent: ProcessListEntry | undefined): boolean => {
+  const childTime = typeof child.createdAtMs === "number" ? child.createdAtMs : null;
+  const parentTime = typeof parent?.createdAtMs === "number" ? parent.createdAtMs : null;
+  if (childTime === null && parentTime === null) return true;
+  return childTime !== null && parentTime !== null && childTime >= parentTime;
+};
 
 const LIST_TIMEOUT_MS = 10_000;
 const POSIX_GRACE_MS = 1_000;
