@@ -623,7 +623,13 @@ export const stopClaudeCodeShim = async (
     // taskkill could not run, timed out or was refused. Ending only the shell would leave the CLI
     // running, so every process of the trees is ended by itself, the shell last.
     const current = await listWithRetry(list);
-    for (const target of current ? roots.flatMap((root) => processTree(root, current)) : []) {
+    // A root's PID may belong to another process by now, and so would the children listed below it.
+    // The shell's cannot while it runs: Node holds its process handle, and Windows does not reuse
+    // the PID of a process with an open handle. A CLI root counts while the list shows it as before.
+    const ownRoots = current
+      ? roots.filter((root) => (root === pid ? !hasExited() : sameProcess(processes, current, root)))
+      : [];
+    for (const target of current ? ownRoots.flatMap((root) => processTree(root, current)) : []) {
       if (target === pid) continue;
       try { process.kill(target, "SIGKILL"); } catch { /* Already exited. */ }
     }
@@ -648,12 +654,14 @@ const survivingAgentProcesses = async (
   // Without a fresh list no PID can be checked, and one may belong to another process by now.
   const current = await listWithRetry(list);
   if (!current) return [];
-  const entry = (entries: ProcessListEntry[], pid: number) => entries.find((item) => item.pid === pid);
-  return candidates.filter((pid) => {
-    const before = entry(processes!, pid);
-    const now = entry(current, pid);
-    return Boolean(before && now && before.name === now.name && before.commandLine === now.commandLine);
-  });
+  return candidates.filter((pid) => sameProcess(processes, current, pid));
+};
+
+/** Whether both lists show `pid` with the same name and command line. */
+const sameProcess = (before: ProcessListEntry[] | null, now: ProcessListEntry[], pid: number): boolean => {
+  const earlier = before?.find((entry) => entry.pid === pid);
+  const current = now.find((entry) => entry.pid === pid);
+  return Boolean(earlier && current && earlier.name === current.name && earlier.commandLine === current.commandLine);
 };
 
 type ParsedClaudeCodeVersion = {
