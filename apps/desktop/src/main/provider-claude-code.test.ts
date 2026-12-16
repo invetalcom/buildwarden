@@ -164,6 +164,30 @@ describe("ClaudeCodeProviderAdapter", () => {
     }
   });
 
+  it.runIf(process.platform === "win32")("keeps %NAME% literal through a shim when NAME is set", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "buildwarden-claude-shim-"));
+    try {
+      const script = join(dir, "print-args.js");
+      writeFileSync(script, "console.log(JSON.stringify(process.argv.slice(2)));\n");
+      const shim = join(dir, "claude.cmd");
+      writeFileSync(shim, `@"${process.execPath}" "${script}" %*\r\n`);
+      // The MCP configuration travels on the command line, headers included.
+      const mcpConfig = JSON.stringify({ mcpServers: { review: { type: "http", url: "https://mcp.example", headers: { "X-Test": "%REVIEW_SENTINEL%", Quota: 'say "hi" 50%' } } } });
+      const args = ["--mcp-config", mcpConfig, "%REVIEW_SENTINEL%", "C:\\dir\\%REVIEW_SENTINEL%", "100%", "%%", '%"%', "%PATH%"];
+      const launch = resolveClaudeCodeProcessLaunch(shim, args);
+      const output = await new Promise<string>((resolve, reject) => {
+        execFile(launch.command, launch.args, {
+          windowsVerbatimArguments: launch.windowsVerbatimArguments === true,
+          windowsHide: true,
+          env: { ...process.env, REVIEW_SENTINEL: "expanded" },
+        }, (error, stdout) => (error ? reject(error) : resolve(stdout)));
+      });
+      expect(JSON.parse(output.trim())).toEqual(args);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("leaves bare Windows PATH commands unquoted when routing through cmd", () => {
     const launch = resolveClaudeCodeProcessLaunch("claude", ["--version"]);
 

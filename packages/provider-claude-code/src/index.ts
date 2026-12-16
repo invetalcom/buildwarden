@@ -381,9 +381,14 @@ export const splitLaunchArgs = (value: string): string[] => {
  * Microsoft C runtime rules: quotes are doubled, and backslashes are doubled where they come before a
  * quote, the closing one included. Otherwise `C:\work dir\` would escape its closing quote and take
  * the next argument with it.
+ *
+ * cmd.exe replaces `%NAME%` with a set variable even inside quotes, and only a caret outside them
+ * stops it, so each `%` is written as `"^%"`: the quote closes, `^%` gives a literal `%`, and the
+ * quote opens again. The program still reads one argument. A shim's `%*` does not expand its
+ * arguments a second time.
  */
 const quoteWindowsShellArg = (value: string): string =>
-  `"${value.replace(/(\\*)"/g, '$1$1""').replace(/(\\+)$/, "$1$1")}"`;
+  `"${value.replace(/(\\*)"/g, '$1$1""').replace(/(\\*)%/g, '$1$1"^%"').replace(/(\\+)$/, "$1$1")}"`;
 
 export const normalizeClaudeCodeModelId = (modelId: string): string => {
   const trimmed = modelId.trim();
