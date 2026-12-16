@@ -265,7 +265,7 @@ describe("ClaudeCodeProviderAdapter", () => {
       try {
         // What closing the query does; the SDK's own kill would come seconds later, if at all.
         started.child.stdin.end();
-        await shims.settle("agent", 200);
+        await shims.settle(new AbortController().signal, 200);
         await waitFor(() => !isAlive(started.cli), 5_000);
         expect(isAlive(started.server)).toBe(true);
       } finally {
@@ -278,7 +278,7 @@ describe("ClaudeCodeProviderAdapter", () => {
       const started = await startShimCli(shims);
       try {
         started.child.stdin.end();
-        await shims.settle("tree", 200);
+        await shims.settle(AbortSignal.abort(), 200);
         await waitFor(() => !isAlive(started.cli) && !isAlive(started.server), 5_000);
       } finally {
         await cleanUp({ dir: started.dir, pids: [started.server, started.cli] });
@@ -290,10 +290,42 @@ describe("ClaudeCodeProviderAdapter", () => {
       const started = await startShimCli(shims);
       try {
         started.child.kill("SIGKILL");
-        await shims.settle("tree", 0);
+        await shims.settle(new AbortController().signal, 0);
         // The stop that ran was the SDK's, which ends only the CLI.
         await waitFor(() => !isAlive(started.cli), 5_000);
         expect(isAlive(started.server)).toBe(true);
+      } finally {
+        await cleanUp({ dir: started.dir, pids: [started.server, started.cli] });
+      }
+    }, 60_000);
+
+    it("ends everything the CLI started when the turn is cancelled while its shim settles", async () => {
+      const shims = new ClaudeCodeShims();
+      const started = await startShimCli(shims);
+      const cancel = new AbortController();
+      try {
+        started.child.stdin.end();
+        const settled = shims.settle(cancel.signal, 10_000);
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        cancel.abort();
+        await settled;
+        await waitFor(() => !isAlive(started.cli) && !isAlive(started.server), 5_000);
+      } finally {
+        await cleanUp({ dir: started.dir, pids: [started.server, started.cli] });
+      }
+    }, 60_000);
+
+    it("widens a stop under way for a finished query when the turn is cancelled", async () => {
+      const shims = new ClaudeCodeShims();
+      const started = await startShimCli(shims);
+      const cancel = new AbortController();
+      try {
+        // The SDK's stop for a finished query, which would end only the CLI.
+        started.child.kill("SIGKILL");
+        const settled = shims.settle(cancel.signal, 0);
+        cancel.abort();
+        await settled;
+        await waitFor(() => !isAlive(started.cli) && !isAlive(started.server), 5_000);
       } finally {
         await cleanUp({ dir: started.dir, pids: [started.server, started.cli] });
       }

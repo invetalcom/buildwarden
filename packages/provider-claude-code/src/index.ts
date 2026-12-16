@@ -533,7 +533,12 @@ export const claudeCodeSpawnOptions = (
       child.stderr.on("error", () => undefined);
       const killShell = child.kill.bind(child);
       let stopping: Promise<void> | null = null;
-      const stop = (scope: AgentShutdownScope): Promise<void> => (stopping ??= stopClaudeCodeShim(child, killShell, scope));
+      // A cancel widens a stop that already runs for a finished query, so the scope is read as it goes.
+      let tree = false;
+      const stop = (scope: AgentShutdownScope): Promise<void> => {
+        if (scope === "tree") tree = true;
+        return (stopping ??= stopClaudeCodeShim(child, killShell, () => (tree ? "tree" : "agent")));
+      };
       const onAbort = () => void stop("tree");
       options.signal.addEventListener("abort", onAbort, { once: true });
       child.once("exit", () => options.signal.removeEventListener("abort", onAbort));
@@ -574,22 +579,32 @@ export class ClaudeCodeShims {
 
   /**
    * Waits for each shim: for its stop, if one has started, and otherwise up to `graceMs` for it to
-   * exit. One that still runs then is stopped in `scope` (`tree` for a cancelled turn), and the
-   * stop is waited for. Call it after the query was closed, which closes the CLI's input.
+   * exit. One that still runs then is stopped, and the stop is waited for. It ends only the CLI,
+   * unless the turn was cancelled (`cancel` aborted), also while this runs: then it ends everything
+   * below the shell, a stop already under way included. Call it after the query was closed, which
+   * closes the CLI's input.
    */
-  async settle(scope: AgentShutdownScope, graceMs = SHIM_EXIT_GRACE_MS): Promise<void> {
+  async settle(cancel: AbortSignal, graceMs = SHIM_EXIT_GRACE_MS): Promise<void> {
     const shims = this.#shims.splice(0);
-    await Promise.all(shims.map(async ({ child, stop, stopping }) => {
-      const hasExited = () => child.exitCode !== null || child.signalCode !== null;
-      if (!stopping() && !hasExited()) {
-        let timer: ReturnType<typeof setTimeout> | undefined;
-        await Promise.race([
-          new Promise<void>((resolve) => child.once("exit", () => resolve())),
-          new Promise<void>((resolve) => { timer = setTimeout(resolve, graceMs); }),
-        ]).finally(() => clearTimeout(timer));
-      }
-      if (stopping() || !hasExited()) await stop(scope).catch(() => undefined);
-    }));
+    const onCancel = () => {
+      for (const { stop } of shims) void stop("tree").catch(() => undefined);
+    };
+    cancel.addEventListener("abort", onCancel, { once: true });
+    try {
+      await Promise.all(shims.map(async ({ child, stop, stopping }) => {
+        const hasExited = () => child.exitCode !== null || child.signalCode !== null;
+        if (!stopping() && !hasExited()) {
+          let timer: ReturnType<typeof setTimeout> | undefined;
+          await Promise.race([
+            new Promise<void>((resolve) => child.once("exit", () => resolve())),
+            new Promise<void>((resolve) => { timer = setTimeout(resolve, graceMs); }),
+          ]).finally(() => clearTimeout(timer));
+        }
+        if (stopping() || !hasExited()) await stop(cancel.aborted ? "tree" : "agent").catch(() => undefined);
+      }));
+    } finally {
+      cancel.removeEventListener("abort", onCancel);
+    }
   }
 }
 
@@ -637,13 +652,15 @@ const mayBeRunning = (pid: number): boolean => {
  * Ends a cmd.exe shim and the Claude CLI below it. A finished query ends only the CLI, so a dev server
  * it started keeps running, as when the SDK kills a CLI it started itself. A cancelled one ends
  * everything below the shell. Without a process list, or when the CLI survives, the whole tree ends.
+ * `scope` may be a function, read as the stop goes, so a cancel can widen a stop already under way.
  */
 export const stopClaudeCodeShim = async (
   child: ChildProcess,
   killShell: (signal?: NodeJS.Signals) => boolean,
-  scope: AgentShutdownScope,
+  scope: AgentShutdownScope | (() => AgentShutdownScope),
   deps: ClaudeCodeShimStopDeps = {},
 ): Promise<void> => {
+  const currentScope = typeof scope === "function" ? scope : () => scope;
   const hasExited = () => child.exitCode !== null || child.signalCode !== null;
   if (hasExited()) return;
   const pid = child.pid;
@@ -655,11 +672,14 @@ export const stopClaudeCodeShim = async (
   // Read before anything ends: once the shell has exited, a list no longer links the CLI to it.
   const processes = await list().catch(() => null);
   const endAgent = deps.endAgent ?? ((root, listed) => terminateAgentProcesses(root, { list: listed }));
-  if (scope === "agent" && processes && await endAgent(pid, async () => processes).catch(() => false)) return;
+  if (currentScope() === "agent" && processes && await endAgent(pid, async () => processes).catch(() => false)) {
+    // A cancel that came meanwhile still ends what the CLI started, found through the list above.
+    if (currentScope() === "agent") return;
+  }
   // Ending only the agent may have ended the shell and left the CLI running; then the CLI is the
   // root of the tree to end. On a cancel the shell may also have exited while the list was read;
   // then whatever ran below it and still runs is.
-  const roots = hasExited() ? await survivingProcesses(pid, processes, list, scope) : [pid];
+  const roots = hasExited() ? await survivingProcesses(pid, processes, list, currentScope()) : [pid];
   if (roots.length === 0) return;
   try {
     await (deps.runTaskkill ?? runTaskkill)(["/T", "/F", ...roots.flatMap((root) => ["/PID", String(root)])]);
@@ -3315,11 +3335,10 @@ async function executeClaudeTurn(options: ClaudeTurnExecutionOptions): Promise<C
     clearTimeout(steerDrainTimer);
     clearTimeout(backgroundWaitTimer);
     options.steering?.close();
-    options.signal.removeEventListener("abort", abort);
-    // Read before close(), which may abort it too.
-    const cancelled = abortController.signal.aborted;
     claudeQuery?.close();
-    await shims.settle(cancelled ? "tree" : "agent");
+    // Still listening: a cancel while the shims settle widens their stop to the whole tree.
+    await shims.settle(abortController.signal);
+    options.signal.removeEventListener("abort", abort);
   }
 
   devLogger.log("sdk.completed", { sessionId, usage });
