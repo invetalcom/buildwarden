@@ -306,6 +306,44 @@ describe("ClaudeCodeProviderAdapter", () => {
       }
     }, 60_000);
 
+    /** A list that is unavailable on the given calls, counted from 1, and otherwise the stand-ins'. */
+    const listFailingOn = (processes: Array<{ pid: number; ppid: number; name: string; commandLine: string }>, failing: number[]) => {
+      let calls = 0;
+      return async () => (failing.includes(++calls) ? null : processes);
+    };
+
+    it("tries the process list again before it gives up on a CLI below an exited shell", async () => {
+      const started = startStandIns();
+      try {
+        await stopClaudeCodeShim(started.shell, started.shell.kill.bind(started.shell), "agent", {
+          listProcesses: listFailingOn(started.processes, [2]),
+          endAgent: async () => {
+            started.shell.kill();
+            await started.shellExited;
+            return false;
+          },
+        });
+        await waitFor(() => !isAlive(started.cli));
+      } finally {
+        await cleanUp({ dir: started.dir, pids: [started.cli, started.shell.pid!] });
+      }
+    }, 60_000);
+
+    it("tries the process list again when taskkill fails and the first list is unavailable", async () => {
+      const started = startStandIns();
+      try {
+        await stopClaudeCodeShim(started.shell, started.shell.kill.bind(started.shell), "tree", {
+          listProcesses: listFailingOn(started.processes, [1]),
+          runTaskkill: async () => {
+            throw new Error("taskkill could not start.");
+          },
+        });
+        await waitFor(() => !isAlive(started.cli) && !isAlive(started.shell.pid!));
+      } finally {
+        await cleanUp({ dir: started.dir, pids: [started.cli, started.shell.pid!] });
+      }
+    }, 60_000);
+
     it("ends the CLI and everything it started when the query is cancelled", async () => {
       const started = await startShimCli();
       try {

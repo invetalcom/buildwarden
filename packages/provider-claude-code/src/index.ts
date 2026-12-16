@@ -565,6 +565,22 @@ const runTaskkill = (args: string[]): Promise<void> =>
       { windowsHide: true, timeout: 5_000 }, (error) => (error ? reject(error) : resolve()));
   });
 
+/** Waits between attempts to read a process list that was unavailable. */
+const LIST_RETRY_DELAYS_MS = [250, 1_000];
+
+/**
+ * A fresh process list, tried again when it is unavailable: an unavailable list is not an empty one,
+ * and giving up at once could leave the CLI running. Null when every attempt failed.
+ */
+const listWithRetry = async (list: () => Promise<ProcessListEntry[] | null>): Promise<ProcessListEntry[] | null> => {
+  for (let attempt = 0; ; attempt += 1) {
+    const listed = await list().catch(() => null);
+    const delay = LIST_RETRY_DELAYS_MS[attempt];
+    if (listed || delay === undefined) return listed;
+    await new Promise((resolve) => setTimeout(resolve, delay));
+  }
+};
+
 const mayBeRunning = (pid: number): boolean => {
   try {
     process.kill(pid, 0);
@@ -606,7 +622,7 @@ export const stopClaudeCodeShim = async (
   } catch {
     // taskkill could not run, timed out or was refused. Ending only the shell would leave the CLI
     // running, so every process of the trees is ended by itself, the shell last.
-    const current = await list().catch(() => null);
+    const current = await listWithRetry(list);
     for (const target of current ? roots.flatMap((root) => processTree(root, current)) : []) {
       if (target === pid) continue;
       try { process.kill(target, "SIGKILL"); } catch { /* Already exited. */ }
@@ -629,7 +645,8 @@ const survivingAgentProcesses = async (
 ): Promise<number[]> => {
   const candidates = processes ? agentProcessChain(shellPid, processes).filter((pid) => pid !== shellPid && mayBeRunning(pid)) : [];
   if (candidates.length === 0) return [];
-  const current = await list().catch(() => null);
+  // Without a fresh list no PID can be checked, and one may belong to another process by now.
+  const current = await listWithRetry(list);
   if (!current) return [];
   const entry = (entries: ProcessListEntry[], pid: number) => entries.find((item) => item.pid === pid);
   return candidates.filter((pid) => {
