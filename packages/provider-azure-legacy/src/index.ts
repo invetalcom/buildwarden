@@ -285,13 +285,43 @@ const trackRepoSearch = (state: AzureLegacyCompletionState): void => {
   if (state.filesChanged.size > 0) state.latestRoundHadFollowupInspection = true;
 };
 
+/**
+ * A command with runs of spacing between its arguments collapsed, so `pnpm  test` and `pnpm test`
+ * count as one command. Spacing inside quotes, or escaped with \, ` or ^ (the escape characters of
+ * bash, PowerShell and cmd.exe), is part of an argument's value and stays as it is.
+ */
+const normalizeShellCommand = (command: string): string => {
+  let normalized = "";
+  let quote: string | null = null;
+  let spaced = false;
+  for (let index = 0; index < command.length; index += 1) {
+    const char = command[index]!;
+    if (quote === null && /\s/.test(char)) {
+      spaced = true;
+      continue;
+    }
+    if (spaced && normalized) normalized += " ";
+    spaced = false;
+    normalized += char;
+    if (quote === null && (char === "'" || char === '"')) {
+      quote = char;
+    } else if (char === quote) {
+      quote = null;
+    } else if (quote !== "'" && (char === "\\" || char === "`" || (quote === null && char === "^")) && index + 1 < command.length) {
+      index += 1;
+      normalized += command[index];
+    }
+  }
+  return normalized;
+};
+
 const trackShellValidation = (state: AzureLegacyCompletionState, toolResult: { ok: boolean; metadata?: Record<string, unknown> }): void => {
   const command = typeof toolResult.metadata?.command === "string" ? toolResult.metadata.command : "";
   if (!isLikelyValidationCommand(command)) return;
   state.shellValidationsAttempted.push(command);
   // Only a passing run of the same command clears its failure: a passing lint says nothing about a
   // test that failed.
-  const normalized = command.trim().replace(/\s+/g, " ");
+  const normalized = normalizeShellCommand(command);
   if (toolResult.ok) {
     state.shellValidationSucceeded = true;
     state.failedValidationCommands.delete(normalized);

@@ -109,6 +109,24 @@ describe("Azure Legacy harness completion gate", () => {
     expect(shouldForceContinuation("code", state)).toBe(false);
   });
 
+  it("tells validations apart that differ only in spacing inside an argument", () => {
+    const state = createCompletionState();
+    updateCompletionStateFromToolResult(state, "write_file", { ok: true, metadata: { path: "src/example.ts" } });
+    updateCompletionStateFromToolResult(state, "run_shell", { ok: false, metadata: { command: "pnpm test --testNamePattern='a  b'" } });
+    updateCompletionStateFromToolResult(state, "run_shell", { ok: false, metadata: { command: 'pnpm test -t "c  d"' } });
+    updateCompletionStateFromToolResult(state, "run_shell", { ok: false, metadata: { command: "pnpm test e\\  f" } });
+    beginToolRound(state);
+    updateCompletionStateFromToolResult(state, "run_shell", { ok: true, metadata: { command: "pnpm test --testNamePattern='a b'" } });
+    updateCompletionStateFromToolResult(state, "run_shell", { ok: true, metadata: { command: 'pnpm test -t "c d"' } });
+    updateCompletionStateFromToolResult(state, "run_shell", { ok: true, metadata: { command: "pnpm test e\\ f" } });
+    expect(shouldForceContinuation("code", state)).toBe(true);
+
+    updateCompletionStateFromToolResult(state, "run_shell", { ok: true, metadata: { command: "pnpm  test   --testNamePattern='a  b'" } });
+    updateCompletionStateFromToolResult(state, "run_shell", { ok: true, metadata: { command: 'pnpm test  -t "c  d" ' } });
+    updateCompletionStateFromToolResult(state, "run_shell", { ok: true, metadata: { command: "pnpm  test e\\  f" } });
+    expect(shouldForceContinuation("code", state)).toBe(false);
+  });
+
   it("keeps the task text in a checkpoint and restores it on resume", () => {
     const input = { mode: "code", prompt: "Rename the helper", repoContext: "repo summary", isChat: false } as RunExecutionRequest;
     const { messages } = buildAzureAgentSetup(input, { tools: [], executeTool: async () => ({ ok: true, content: "" }) } as never);
