@@ -23,15 +23,15 @@ const ASSET_ID = "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0";
 const ATTACHMENT_URL = `https://github.com/user-attachments/assets/${ASSET_ID}`;
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
 
-type Call = { url: string; headers: Headers };
+type Call = { url: string; headers: Headers; signal?: AbortSignal | null };
 type Reply = { status?: number; body?: Uint8Array<ArrayBuffer> | string; headers?: Record<string, string> };
 
-const stubFetch = (route: (call: Call) => Reply): Call[] => {
+const stubFetch = (route: (call: Call) => Reply | Promise<Reply>): Call[] => {
   const calls: Call[] = [];
   vi.stubGlobal("fetch", async (input: string | URL, init: RequestInit = {}) => {
-    const call: Call = { url: String(input), headers: new Headers(init.headers) };
+    const call: Call = { url: String(input), headers: new Headers(init.headers), signal: init.signal };
     calls.push(call);
-    const { status = 200, body = "", headers = {} } = route(call);
+    const { status = 200, body = "", headers = {} } = await route(call);
     return new Response(status >= 300 && status < 400 ? null : body, { status, headers });
   });
   return calls;
@@ -39,6 +39,7 @@ const stubFetch = (route: (call: Call) => Reply): Call[] => {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
 describe("issue image helpers", () => {
@@ -109,7 +110,7 @@ describe("loadForgeIssueImage", () => {
     const dataUrl = await loadForgeIssueImage({ context: githubContext, token: "secret", url: ATTACHMENT_URL, resolveSignedUrl });
 
     expect(dataUrl.startsWith("data:image/png;base64,")).toBe(true);
-    expect(resolveSignedUrl).toHaveBeenCalledWith(ASSET_ID);
+    expect(resolveSignedUrl).toHaveBeenCalledWith(ASSET_ID, expect.any(AbortSignal));
     expect(calls.map((call) => call.url)).toEqual([ATTACHMENT_URL, ATTACHMENT_URL, signed]);
     expect(calls[2]?.headers.get("authorization")).toBeNull();
   });
@@ -206,6 +207,52 @@ describe("loadForgeIssueImage", () => {
     expect(reviewCalls).toHaveLength(3);
     expect(reviewCalls.every((call) => call.headers.get("accept") === "application/vnd.github-commitcomment.html+json")).toBe(true);
     expect(calls.filter((call) => call.url.includes("githubusercontent.com")).every((call) => !call.headers.has("authorization"))).toBe(true);
+  });
+
+  it.each(["issues/7", "pulls/7/comments"])("uses a match in %s immediately and aborts a stalled review lookup", async (source) => {
+    const signed = `https://private-user-images.githubusercontent.com/1/2-${ASSET_ID}.png?jwt=abc`;
+    const calls = stubFetch(({ url, signal }) => {
+      const path = new URL(url).pathname;
+      if (path.endsWith("/pulls/7/reviews")) return new Promise<Reply>(() => {});
+      if (path.endsWith(source)) {
+        const entry = { body_html: `<img src="${signed}">` };
+        return { body: JSON.stringify(source === "issues/7" ? entry : [entry]) };
+      }
+      if (url === signed && !signal?.aborted) return { body: PNG };
+      return { status: 404 };
+    });
+    const service = new ForgeIssueService({ resolveContext: async () => githubContext, readToken: async () => "secret", getRepoPath: () => "/nonexistent-repo", listLinks: () => [] });
+    const result = await service.getIssueImage("project-1", { url: ATTACHMENT_URL, issueNumber: 7, includeReviews: true });
+    expect(result.dataUrl).toMatch(/^data:image\/png;base64,/);
+    expect(calls.find((call) => call.url.includes("/pulls/7/reviews"))?.signal?.aborted).toBe(true);
+  });
+
+  it("bounds shared discovery by each image's remaining deadline and retains partial results", async () => {
+    vi.useFakeTimers();
+    const otherId = "11111111-2222-3333-4444-555555555555";
+    const signed = `https://private-user-images.githubusercontent.com/1/2-${otherId}.png?jwt=abc`;
+    const calls = stubFetch(async ({ url }) => {
+      if (url === signed) return { body: PNG };
+      if (url.includes("/pulls/7/reviews")) return new Promise<Reply>(() => {});
+      if (url.endsWith("/issues/7")) return { body: JSON.stringify({ body_html: `<img src="${signed}">` }) };
+      if (url === ATTACHMENT_URL) await new Promise((resolve) => setTimeout(resolve, 1000));
+      return { status: 404 };
+    });
+    const service = new ForgeIssueService({ resolveContext: async () => githubContext, readToken: async () => "secret", getRepoPath: () => "/nonexistent-repo", listLinks: () => [] });
+    const load = (url: string) => service.getIssueImage("project-1", { url, issueNumber: 7, includeReviews: true });
+    const first = load(ATTACHMENT_URL);
+    await vi.advanceTimersByTimeAsync(3000);
+    const second = load(ATTACHMENT_URL);
+    await vi.advanceTimersByTimeAsync(17000);
+    expect((await first).dataUrl).toBeNull();
+    const stalled = calls.filter((call) => call.url.includes("/pulls/7/reviews"));
+    expect(stalled).toHaveLength(1);
+    expect(stalled[0].signal?.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(3000);
+    expect((await second).dataUrl).toBeNull();
+    expect(stalled[0].signal?.aborted).toBe(true);
+    expect((await load(`https://github.com/user-attachments/assets/${otherId}`)).dataUrl).toMatch(/^data:image\/png;base64,/);
+    expect(calls.filter((call) => call.url.endsWith("/issues/7"))).toHaveLength(1);
   });
 
   it("finds the signed address of an attachment in a later comment", async () => {

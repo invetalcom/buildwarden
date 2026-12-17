@@ -134,7 +134,7 @@ export interface LoadForgeIssueImageInput {
   token: string | null;
   url: string;
   /** Looks up a signed download address for a GitHub attachment that could not be read directly. */
-  resolveSignedUrl?: (assetId: string) => Promise<string | null>;
+  resolveSignedUrl?: (assetId: string, signal: AbortSignal) => Promise<string | null>;
 }
 
 /** Downloads an issue image as a data URL. Throws when the image is not on the Git host or cannot be read. */
@@ -154,7 +154,7 @@ export const loadForgeIssueImage = async (input: LoadForgeIssueImageInput): Prom
       status = response.status;
     }
     const assetId = context.provider === "github" ? githubAssetId(url) : null;
-    const signedUrl = assetId && input.resolveSignedUrl ? await input.resolveSignedUrl(assetId) : null;
+    const signedUrl = assetId && input.resolveSignedUrl ? await input.resolveSignedUrl(assetId, controller.signal) : null;
     if (signedUrl) {
       const response = await fetchFollowingRedirects({ url: signedUrl, headers: {}, authHost: null }, controller.signal);
       if (response.ok) return await readImage(response);

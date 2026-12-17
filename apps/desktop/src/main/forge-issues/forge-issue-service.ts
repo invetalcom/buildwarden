@@ -22,6 +22,7 @@ import type {
 import { PrReviewHttpClient, PrReviewHttpError } from "../pr-review/pr-review-http-client";
 import type { ProjectPrReviewRemoteContext } from "../pr-review/pr-review-types";
 import { ForgeImageAccessError, loadForgeIssueImage } from "./forge-issue-images";
+import { SignedImageLookup } from "./signed-image-lookup";
 import { readForgeIssueTemplates } from "./forge-issue-templates";
 import type { ForgeIssueListQuery, ForgeIssueProvider, ForgeIssueThread, ForgeIssueTokenAccess } from "./forge-issue-types";
 import { GithubIssueProvider, isGithubIssueContext } from "./github-issue-provider";
@@ -74,7 +75,7 @@ type ProjectSession = {
   issues: Map<number, Cached<ProjectForgeIssueDetails>>;
   metadata: Cached<ProjectForgeIssueMetadataResult> | null;
   labelColors: Map<string, string>;
-  signedImages: Map<string, Cached<Promise<Map<string, string>>>>;
+  signedImages: Map<string, Cached<SignedImageLookup>>;
   /** Counts finished writes, so a read that a write overtook can tell that its snapshot is outdated. */
   writeCount: number;
   /** Per label: a pass over the labelled issues that the next check continues. */
@@ -377,7 +378,8 @@ export class ForgeIssueService {
         context: session.context,
         token: session.token,
         url,
-        resolveSignedUrl: issueNumber === null ? undefined : (assetId) => this.signedImageUrl(session, issueNumber, assetId, input.includeReviews === true),
+        resolveSignedUrl: issueNumber === null ? undefined : (assetId, signal) =>
+          this.signedImageUrl(session, issueNumber, assetId, input.includeReviews === true, signal),
       });
       return { dataUrl };
     } catch (error) {
@@ -558,20 +560,18 @@ export class ForgeIssueService {
    * One lookup serves every image of an issue that asks while the signed addresses are still valid.
    * An attachment missing from a lookup that is not brand new may sit in a newer comment, so that is looked up again.
    */
-  private async signedImageUrl(session: ProjectSession, issueNumber: number, assetId: string, includeReviews: boolean): Promise<string | null> {
+  private async signedImageUrl(session: ProjectSession, issueNumber: number, assetId: string, includeReviews: boolean, signal: AbortSignal): Promise<string | null> {
+    const discover = session.provider.discoverSignedImages?.bind(session.provider);
+    if (!discover || signal.aborted) return null;
     const key = `${includeReviews ? "pull" : "issue"}:${String(issueNumber)}`;
     const cached = session.signedImages.get(key);
-    if (cached && this.now() - cached.fetchedAt < SIGNED_IMAGE_CACHE_MS) {
-      const known = (await cached.value).get(assetId);
-      if (known || this.now() - cached.fetchedAt < SIGNED_IMAGE_RETRY_MS) return known ?? null;
-      const newer = session.signedImages.get(key);
-      if (newer && newer !== cached) return (await newer.value).get(assetId) ?? null;
+    const age = cached ? this.now() - cached.fetchedAt : Infinity;
+    if (cached && age < SIGNED_IMAGE_CACHE_MS && cached.value.canAnswer(assetId, age < SIGNED_IMAGE_RETRY_MS)) {
+      return cached.value.waitFor(assetId, signal);
     }
-    const lookup = session.provider.getSignedImageUrls
-      ? session.provider.getSignedImageUrls(issueNumber, includeReviews).catch(() => new Map<string, string>())
-      : Promise.resolve(new Map<string, string>());
+    const lookup = new SignedImageLookup((scanSignal, found) => discover(issueNumber, includeReviews, scanSignal, found));
     session.signedImages.set(key, { value: lookup, fetchedAt: this.now() });
-    return (await lookup).get(assetId) ?? null;
+    return lookup.waitFor(assetId, signal);
   }
 
   private async requireWriteSession(projectId: string): Promise<ProjectSession> {
