@@ -1,4 +1,4 @@
-import { createContext, memo, useContext, useMemo, useState, type ComponentProps } from "react";
+import { Children, createContext, isValidElement, memo, useContext, useMemo, useState, type ComponentProps, type ReactNode } from "react";
 import { safeResponseImageUrl } from "./response-markdown";
 import { ImageLightbox } from "./image-lightbox";
 
@@ -10,15 +10,21 @@ export interface MarkdownImage {
   height?: number | string;
 }
 
-const InsideLink = createContext(false);
+type LinkProps = ComponentProps<"a">;
+const ImageLink = createContext<LinkProps | null>(null);
+const isMarkdownImage = (child: ReactNode) =>
+  isValidElement<{ node?: { tagName?: string } }>(child) && child.props.node?.tagName === "img";
 
-/** A linked PR badge should follow its link without a nested zoom button. */
-export const MarkdownAnchor = ({ children, ...props }: ComponentProps<"a">) => (
-  <a {...props}><InsideLink value>{children}</InsideLink></a>
-);
+/** Let each badge apply the link only after approval. Keep adjacent link text clickable. */
+export const MarkdownAnchor = ({ children, ...props }: LinkProps) => {
+  if (!Children.toArray(children).some(isMarkdownImage)) return <a {...props}>{children}</a>;
+  return Children.map(children, (child) => isMarkdownImage(child)
+    ? <ImageLink value={props}>{child}</ImageLink>
+    : <a {...props}>{child}</a>);
+};
 
 export const ResponseImage = memo(function ResponseImage({ src, alt = "", title, width, height, forgeRequest = false }: MarkdownImage & { forgeRequest?: boolean }) {
-  const linked = useContext(InsideLink);
+  const link = useContext(ImageLink);
   const [failedSource, setFailedSource] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
   const [approvedSource, setApprovedSource] = useState<string | null>(null);
@@ -39,7 +45,7 @@ export const ResponseImage = memo(function ResponseImage({ src, alt = "", title,
       width={forgeRequest ? width : undefined} height={forgeRequest ? height : undefined} style={badgeHeight ? { height: badgeHeight } : undefined}
       loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={() => setFailedSource(url)} />
   );
-  if (forgeRequest && linked) return image;
+  if (link) return <a {...link}>{image}</a>;
   return <>
     <button type="button" className={forgeRequest ? "forge-request-zoom" : "response-image-button"} onClick={() => setOpen(true)} aria-label={`Enlarge ${alt || "image"}`}>
       {image}

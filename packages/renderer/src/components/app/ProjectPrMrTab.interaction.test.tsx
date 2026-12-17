@@ -173,6 +173,21 @@ describe("ProjectPrMrTab request actions", () => {
     expect(document.body.textContent).not.toContain("Load image from");
   });
 
+  it("approves an HTTP badge separately from following its link", async () => {
+    const details = requestDetails();
+    details.request.description = "[![Badge](http://example.org/badge.png)](https://example.org/build)";
+    const openExternalUrl = vi.fn(async () => ({ ok: true }));
+    await renderProjectRequest(createApi(readyStatus(), { getProjectForgeRequestDetails: async () => details, openExternalUrl }));
+    const approve = document.querySelector<HTMLButtonElement>('[aria-label="Load external image from example.org"]')!;
+    expect(approve.closest("a")).toBeNull();
+    expect(document.querySelector('img[alt="Badge"]')).toBeNull();
+    await act(() => approve.click());
+    expect(openExternalUrl).not.toHaveBeenCalled();
+    const badge = document.querySelector<HTMLImageElement>('a[href="https://example.org/build"] > img[alt="Badge"]')!;
+    expect(badge.getAttribute("src")).toBe("http://example.org/badge.png");
+    expect(badge.closest("button")).toBeNull();
+  });
+
   it("falls back to the original HTTPS source when the host cannot read an attachment", async () => {
     const details = requestDetails();
     const url = "https://raw.githubusercontent.com/acme/widgets/main/image.svg";
