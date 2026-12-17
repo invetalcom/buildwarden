@@ -1,5 +1,5 @@
-/** Resolves an image of an issue to a data URL the page may show. */
-export type IssueImageLoader = (url: string, issueNumber: number) => Promise<string>;
+/** Null permits a direct retry. A rejection still requires user approval. */
+export type IssueImageLoader = (url: string, issueNumber: number) => Promise<string | null>;
 
 /**
  * Loads issue images through the host, a few at a time, and remembers the most recent ones
@@ -9,7 +9,7 @@ export const createIssueImageLoader = (
   fetchImage: IssueImageLoader,
   limits: { parallel: number; remembered: number } = { parallel: 4, remembered: 48 },
 ): IssueImageLoader => {
-  const remembered = new Map<string, Promise<string>>();
+  const remembered = new Map<string, Promise<string | null>>();
   const waiting: Array<() => void> = [];
   let active = 0;
 
@@ -37,9 +37,10 @@ export const createIssueImageLoader = (
     const pending = acquire().then(() => fetchImage(url, issueNumber).finally(release));
     remembered.set(url, pending);
     // A failed download is not remembered, so reloading the issue tries again.
-    pending.catch(() => {
+    const forget = () => {
       if (remembered.get(url) === pending) remembered.delete(url);
-    });
+    };
+    void pending.then((result) => { if (result === null) forget(); }, forget);
     while (remembered.size > limits.remembered) {
       const oldest = remembered.keys().next().value;
       if (oldest === undefined) break;

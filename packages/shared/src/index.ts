@@ -3824,10 +3824,10 @@ export interface GetProjectForgeIssueImageInput {
   issueNumber?: number;
 }
 
-export interface ProjectForgeIssueImageResult {
-  /** `data:image/...;base64,...` of a PNG, JPEG, GIF, or WebP image. */
-  dataUrl: string;
-}
+export type ProjectForgeIssueImageResult =
+  | { dataUrl: string }
+  /** Only access or transport failures permit an automatic direct retry. */
+  | { dataUrl: null; fallback: "direct" };
 
 /** Whether an image URL is served by the project's Git host, so it may be loaded with the project's access. */
 export const isForgeHostedImageUrl = (provider: ProjectForgeProvider, webBaseUrl: string, url: string): boolean => {

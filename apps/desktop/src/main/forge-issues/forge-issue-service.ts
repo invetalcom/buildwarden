@@ -21,7 +21,7 @@ import type {
 } from "@buildwarden/shared";
 import { PrReviewHttpClient, PrReviewHttpError } from "../pr-review/pr-review-http-client";
 import type { ProjectPrReviewRemoteContext } from "../pr-review/pr-review-types";
-import { loadForgeIssueImage } from "./forge-issue-images";
+import { ForgeImageAccessError, loadForgeIssueImage } from "./forge-issue-images";
 import { readForgeIssueTemplates } from "./forge-issue-templates";
 import type { ForgeIssueListQuery, ForgeIssueProvider, ForgeIssueThread, ForgeIssueTokenAccess } from "./forge-issue-types";
 import { GithubIssueProvider, isGithubIssueContext } from "./github-issue-provider";
@@ -365,20 +365,25 @@ export class ForgeIssueService {
 
   /**
    * Downloads an image shown in an issue or comment with the project's access, so private attachments load too.
-   * Only images on the project's Git host are fetched; anything else is left to the renderer's click-to-load prompt.
+   * Only a recoverable failure allows the renderer to retry automatically with its own browser session.
    */
   async getIssueImage(projectId: string, input: GetProjectForgeIssueImageInput): Promise<ProjectForgeIssueImageResult> {
     const url = typeof input.url === "string" ? input.url.trim() : "";
     if (!url || url.length > IMAGE_URL_MAX_LENGTH) throw new Error("The image address is not valid.");
     const session = await this.getSession(projectId);
     const issueNumber = typeof input.issueNumber === "number" && Number.isInteger(input.issueNumber) && input.issueNumber > 0 ? input.issueNumber : null;
-    const dataUrl = await loadForgeIssueImage({
-      context: session.context,
-      token: session.token,
-      url,
-      resolveSignedUrl: issueNumber === null ? undefined : (assetId) => this.signedImageUrl(session, issueNumber, assetId),
-    });
-    return { dataUrl };
+    try {
+      const dataUrl = await loadForgeIssueImage({
+        context: session.context,
+        token: session.token,
+        url,
+        resolveSignedUrl: issueNumber === null ? undefined : (assetId) => this.signedImageUrl(session, issueNumber, assetId),
+      });
+      return { dataUrl };
+    } catch (error) {
+      if (error instanceof ForgeImageAccessError) return { dataUrl: null, fallback: "direct" };
+      throw error;
+    }
   }
 
   /** The issue with its conversation, for building model prompts and run context. */

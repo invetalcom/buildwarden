@@ -194,7 +194,7 @@ describe("ProjectPrMrTab request actions", () => {
     details.request.description = `![Diagram](${url})\n\n![Insecure](http://example.org/image)\n\n![Blocked](file:///private.png)`;
     await renderProjectRequest(createApi(readyStatus(), {
       getProjectForgeRequestDetails: async () => details,
-      getProjectForgeIssueImage: async () => { throw new Error("Unsupported format"); },
+      getProjectForgeIssueImage: async () => ({ dataUrl: null, fallback: "direct" }),
     }));
     const diagram = await waitForValue(() => document.querySelector('img[alt="Diagram"]') ?? undefined);
     expect(diagram.getAttribute("src")).toBe(url);
@@ -202,6 +202,21 @@ describe("ProjectPrMrTab request actions", () => {
     expect(document.body.textContent).toContain("Load image from example.org");
     await act(() => { diagram.dispatchEvent(new Event("error")); });
     expect(document.body.textContent).toContain("Diagram — image unavailable");
+  });
+
+  it("requires approval before retrying an attachment rejected by the host", async () => {
+    const details = requestDetails();
+    const url = "https://github.com/user-attachments/assets/large";
+    details.request.description = `[![Large](${url})](https://example.org/build)`;
+    await renderProjectRequest(createApi(readyStatus(), {
+      getProjectForgeRequestDetails: async () => details,
+      getProjectForgeIssueImage: async () => { throw new Error("The image is too large."); },
+    }));
+    const approve = await waitForValue(() => document.querySelector<HTMLButtonElement>('[aria-label="Load external image from github.com"]') ?? undefined);
+    expect(document.querySelector('img[alt="Large"]')).toBeNull();
+    expect(approve.closest("a")).toBeNull();
+    await act(() => approve.click());
+    expect(document.querySelector('a > img[alt="Large"]')?.getAttribute("src")).toBe(url);
   });
 
   it("lists the open requests by itself and keeps the request it was opened for", async () => {

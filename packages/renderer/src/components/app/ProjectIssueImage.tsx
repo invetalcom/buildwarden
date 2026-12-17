@@ -6,8 +6,8 @@ import { ResponseImage, type MarkdownImage } from "../ui/response-image";
 export interface IssueImageHost {
   provider: ProjectForgeProvider;
   webBaseUrl: string;
-  /** Downloads an image of the open issue as a data URL. */
-  load: (url: string) => Promise<string>;
+  /** A null result explicitly allows a direct retry. */
+  load: (url: string) => Promise<string | null>;
 }
 
 /**
@@ -18,17 +18,17 @@ export const ProjectIssueImage = ({ host, ...image }: MarkdownImage & { host: Is
   const { src, alt } = image;
   const { provider, webBaseUrl, load } = host;
   const hostedSrc = src !== undefined && isForgeHostedImageUrl(provider, webBaseUrl, src) ? src : null;
-  const [loaded, setLoaded] = useState<{ src: string; dataUrl: string | null } | null>(null);
+  const [loaded, setLoaded] = useState<{ src: string; dataUrl: string | null; rejected: boolean } | null>(null);
 
   useEffect(() => {
     if (hostedSrc === null) return;
     let cancelled = false;
     load(hostedSrc).then(
       (dataUrl) => {
-        if (!cancelled) setLoaded({ src: hostedSrc, dataUrl });
+        if (!cancelled) setLoaded({ src: hostedSrc, dataUrl, rejected: false });
       },
       () => {
-        if (!cancelled) setLoaded({ src: hostedSrc, dataUrl: null });
+        if (!cancelled) setLoaded({ src: hostedSrc, dataUrl: null, rejected: true });
       },
     );
     return () => {
@@ -48,5 +48,5 @@ export const ProjectIssueImage = ({ host, ...image }: MarkdownImage & { host: Is
       </span>
     );
   }
-  return <ResponseImage {...image} src={current.dataUrl ?? hostedSrc} />;
+  return <ResponseImage {...image} src={current.dataUrl ?? hostedSrc} requireApproval={current.rejected} />;
 };

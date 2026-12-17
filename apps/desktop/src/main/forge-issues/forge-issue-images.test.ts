@@ -136,6 +136,21 @@ describe("loadForgeIssueImage", () => {
     await expect(loadForgeIssueImage({ context: githubContext, token: null, url: ATTACHMENT_URL })).rejects.toThrow("not a PNG");
   });
 
+  it("allows browser retries for access and network failures but not policy rejections", async () => {
+    const service = new ForgeIssueService({ resolveContext: async () => githubContext, readToken: async () => "secret", getRepoPath: () => "/nonexistent-repo", listLinks: () => [] });
+    const load = () => service.getIssueImage("project-1", { url: ATTACHMENT_URL });
+    stubFetch(() => ({ status: 404 }));
+    await expect(load()).resolves.toEqual({ dataUrl: null, fallback: "direct" });
+    stubFetch(() => { throw new TypeError("offline"); });
+    await expect(load()).resolves.toEqual({ dataUrl: null, fallback: "direct" });
+    stubFetch(() => ({ body: PNG, headers: { "content-length": String(6 * 1024 * 1024) } }));
+    await expect(load()).rejects.toThrow("too large");
+    stubFetch(() => ({ body: "<svg/>" }));
+    await expect(load()).rejects.toThrow("not a PNG");
+    stubFetch(() => ({ status: 302, headers: { location: "http://example.com/shot.png" } }));
+    await expect(load()).rejects.toThrow("not secure");
+  });
+
   it("looks up signed addresses once per issue for attachments of a private repository", async () => {
     const otherId = "11111111-2222-3333-4444-555555555555";
     const signed = (id: string) => `https://private-user-images.githubusercontent.com/1/2-${id}.png?jwt=abc`;
@@ -155,7 +170,7 @@ describe("loadForgeIssueImage", () => {
     const first = await service.getIssueImage("project-1", { url: ATTACHMENT_URL, issueNumber: 7 });
     const second = await service.getIssueImage("project-1", { url: `https://github.com/user-attachments/assets/${otherId}`, issueNumber: 7 });
 
-    expect(first.dataUrl.startsWith("data:image/png;base64,")).toBe(true);
+    expect(first.dataUrl).toMatch(/^data:image\/png;base64,/);
     expect(second.dataUrl).toBe(first.dataUrl);
     const apiCalls = calls.filter((call) => call.url.startsWith("https://api.github.com/"));
     expect(apiCalls.map((call) => call.headers.get("accept"))).toEqual(["application/vnd.github.full+json", "application/vnd.github.full+json"]);
@@ -180,7 +195,7 @@ describe("loadForgeIssueImage", () => {
 
     const image = await service.getIssueImage("project-1", { url: ATTACHMENT_URL, issueNumber: 7 });
 
-    expect(image.dataUrl.startsWith("data:image/png;base64,")).toBe(true);
+    expect(image.dataUrl).toMatch(/^data:image\/png;base64,/);
     expect(calls.filter((call) => call.url.includes("/issues/7/comments")).map((call) => new URL(call.url).searchParams.get("page"))).toEqual(["1", "2"]);
   });
 

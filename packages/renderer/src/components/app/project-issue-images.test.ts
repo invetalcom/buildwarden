@@ -63,6 +63,13 @@ describe("createIssueImageLoader", () => {
     expect(fetchImage).toHaveBeenCalledTimes(2);
   });
 
+  it("does not cache a temporary browser fallback", async () => {
+    const fetchImage = vi.fn(async () => "data:ok" as string | null).mockResolvedValueOnce(null);
+    const load = createIssueImageLoader(fetchImage);
+    expect(await load("a", 1)).toBeNull();
+    expect(await load("a", 1)).toBe("data:ok");
+  });
+
   it("forgets the images used longest ago", async () => {
     const fetchImage = vi.fn(async (url: string) => `data:${url}`);
     const load = createIssueImageLoader(fetchImage, { parallel: 4, remembered: 2 });

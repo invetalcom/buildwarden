@@ -23,7 +23,9 @@ export const MarkdownAnchor = ({ children, ...props }: LinkProps) => {
     : <a {...props}>{child}</a>);
 };
 
-export const ResponseImage = memo(function ResponseImage({ src, alt = "", title, width, height, forgeRequest = false }: MarkdownImage & { forgeRequest?: boolean }) {
+export const ResponseImage = memo(function ResponseImage({
+  src, alt = "", title, width, height, forgeRequest = false, requireApproval = false,
+}: MarkdownImage & { forgeRequest?: boolean; requireApproval?: boolean }) {
   const link = useContext(ImageLink);
   const [failedSource, setFailedSource] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
@@ -32,7 +34,7 @@ export const ResponseImage = memo(function ResponseImage({ src, alt = "", title,
   if (!url || failedSource === url) return <span className={url && !forgeRequest ? "response-image-button response-image-unavailable" : "response-image-unavailable"} role="img" aria-label={alt || "Image unavailable"}>{alt ? `${alt} — image unavailable` : "Image unavailable"}</span>;
   // Only PR/MR content opts into direct HTTPS previews. Model output still needs
   // approval for each exact external URL, including after streamed edits.
-  const automatic = forgeRequest && /^https:/i.test(url);
+  const automatic = forgeRequest && !requireApproval && /^https:/i.test(url);
   if (!automatic && /^https?:/i.test(url) && approvedSource !== url) return (
     <button type="button" className="response-image-button response-image-unavailable" onClick={() => setApprovedSource(url)} aria-label={`Load external image from ${new URL(url).host}`}>
       <span>{alt || title || "External image"}<br />Load image from {new URL(url).host}</span>
