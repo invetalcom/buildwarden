@@ -21,7 +21,7 @@ export const useForgeRequestMarkdown = (
       })).dataUrl,
     );
     const host: IssueImageHost | null = provider && webBaseUrl && number && client.capabilities.gitMutations
-      ? { provider, webBaseUrl, load: (url) => load(url, number) }
+      ? { provider, webBaseUrl, load: (url, signal) => load(url, number, signal) }
       : null;
     return {
       markdown: (body: string) => provider && webBaseUrl ? absolutizeForgeIssueUploads(body, provider, webBaseUrl) : body,

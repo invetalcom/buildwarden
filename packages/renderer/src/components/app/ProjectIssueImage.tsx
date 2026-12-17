@@ -7,7 +7,7 @@ export interface IssueImageHost {
   provider: ProjectForgeProvider;
   webBaseUrl: string;
   /** A null result explicitly allows a direct retry. */
-  load: (url: string) => Promise<string | null>;
+  load: (url: string, signal: AbortSignal) => Promise<string | null>;
 }
 
 /**
@@ -22,18 +22,16 @@ export const ProjectIssueImage = ({ host, ...image }: MarkdownImage & { host: Is
 
   useEffect(() => {
     if (hostedSrc === null) return;
-    let cancelled = false;
-    load(hostedSrc).then(
+    const controller = new AbortController();
+    load(hostedSrc, controller.signal).then(
       (dataUrl) => {
-        if (!cancelled) setLoaded({ src: hostedSrc, dataUrl, rejected: false });
+        if (!controller.signal.aborted) setLoaded({ src: hostedSrc, dataUrl, rejected: false });
       },
       () => {
-        if (!cancelled) setLoaded({ src: hostedSrc, dataUrl: null, rejected: true });
+        if (!controller.signal.aborted) setLoaded({ src: hostedSrc, dataUrl: null, rejected: true });
       },
     );
-    return () => {
-      cancelled = true;
-    };
+    return () => controller.abort();
   }, [hostedSrc, load]);
 
   if (hostedSrc === null) return <ResponseImage {...image} />;
