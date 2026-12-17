@@ -12,7 +12,7 @@ import type {
 } from "@buildwarden/shared";
 import { PrReviewHttpError, type PrReviewHttpClient } from "../pr-review/pr-review-http-client";
 import type { ProjectPrReviewRemoteContext } from "../pr-review/pr-review-types";
-import { isRecord, recordBoolean, recordNumber, recordObject, recordString } from "../pr-review/pr-review-utils";
+import { githubNextPageFromLinkHeader, isRecord, recordBoolean, recordNumber, recordObject, recordString } from "../pr-review/pr-review-utils";
 import { extractSignedGithubImageUrls } from "./forge-issue-images";
 import {
   FORGE_ISSUE_PAGE_SIZE,
@@ -391,13 +391,7 @@ export class GithubIssueProvider implements ForgeIssueProvider {
     const rendered = { signal, headers: { Accept: "application/vnd.github.full+json" } };
     const issuePath = `${this.repoPath}/issues/${String(issueNumber)}`;
     /** Adds the addresses found in a response and returns how many entries it held. */
-    const collect = (text: string): number => {
-      let payload: unknown;
-      try {
-        payload = JSON.parse(text);
-      } catch {
-        return 0;
-      }
+    const collect = (payload: unknown): number => {
       const records = Array.isArray(payload) ? onlyRecords(payload) : isRecord(payload) ? [payload] : [];
       for (const record of records) {
         const html = recordString(record, "body_html");
@@ -407,9 +401,19 @@ export class GithubIssueProvider implements ForgeIssueProvider {
       return records.length;
     };
     const collectPages = async (path: string, options: RequestInit) => {
-      for (let page = 1; page <= FORGE_ISSUE_TIMELINE_MAX_PAGES; page += 1) {
-        const text = await this.http.text(`${path}?per_page=${String(COMMENTS_PER_PAGE)}&page=${String(page)}`, options);
-        if (collect(text) < COMMENTS_PER_PAGE || signal.aborted) break;
+      let page = 1;
+      while (!signal.aborted) {
+        const { payload, headers } = await this.http.jsonWithHeaders(`${path}?per_page=${String(COMMENTS_PER_PAGE)}&page=${String(page)}`, options);
+        const count = collect(payload);
+        // PR details follow GitHub's next links. Ordinary issue timelines stop after three pages.
+        if (includeReviews) {
+          const next = githubNextPageFromLinkHeader(headers.get("link"));
+          if (!next || next <= page) break;
+          page = next;
+        } else {
+          if (page >= FORGE_ISSUE_TIMELINE_MAX_PAGES || count < COMMENTS_PER_PAGE) break;
+          page += 1;
+        }
       }
     };
     const collections = [collectPages(`${issuePath}/comments`, rendered)];
@@ -419,7 +423,7 @@ export class GithubIssueProvider implements ForgeIssueProvider {
       collections.push(collectPages(`${pullPath}/reviews`, reviewHtml), collectPages(`${pullPath}/comments`, reviewHtml));
     }
     // One inaccessible collection must not discard signed URLs from the others or from earlier pages.
-    await Promise.allSettled([this.http.text(issuePath, rendered).then(collect), ...collections]);
+    await Promise.allSettled([this.http.json(issuePath, rendered).then(collect), ...collections]);
   }
 
   private requireIssue(payload: unknown): ProjectForgeIssueDetails {

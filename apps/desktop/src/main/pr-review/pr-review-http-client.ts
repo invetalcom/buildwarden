@@ -156,7 +156,7 @@ export class PrReviewHttpClient {
   async jsonWithHeaders(path: string, init: RequestInit = {}): Promise<{ payload: unknown; headers: Headers; notModified?: boolean }> {
     const headers = new Headers(init.headers);
     if (this.context.provider === "github") {
-      headers.set("Accept", "application/vnd.github+json");
+      if (!headers.has("Accept")) headers.set("Accept", "application/vnd.github+json");
       if (this.token !== null) headers.set("Authorization", `Bearer ${this.token}`);
       headers.set("X-GitHub-Api-Version", "2022-11-28");
     } else {

@@ -189,7 +189,9 @@ describe("loadForgeIssueImage", () => {
       if (url.pathname.endsWith("/issues/7/comments")) return { status: 403 };
       if (url.pathname.endsWith("/pulls/7/reviews")) return { body: JSON.stringify([html(ASSET_ID)]) };
       if (url.pathname.endsWith("/pulls/7/comments")) {
-        return { body: JSON.stringify(url.searchParams.get("page") === "1" ? Array.from({ length: 100 }, () => ({})) : [html(inlineId)]) };
+        return url.searchParams.get("page") === "1"
+          ? { body: "[]", headers: { link: `<${call.url.replace("&page=1", "&page=2")}>; rel="next"` } }
+          : { body: JSON.stringify([html(inlineId)]) };
       }
       return { status: 404 };
     });
@@ -207,6 +209,27 @@ describe("loadForgeIssueImage", () => {
     expect(reviewCalls).toHaveLength(3);
     expect(reviewCalls.every((call) => call.headers.get("accept") === "application/vnd.github-commitcomment.html+json")).toBe(true);
     expect(calls.filter((call) => call.url.includes("githubusercontent.com")).every((call) => !call.headers.has("authorization"))).toBe(true);
+  });
+
+  it.each(["issues/7/comments", "pulls/7/reviews", "pulls/7/comments"])("finds a page-four PR image in %s using next links", async (source) => {
+    const signed = `https://private-user-images.githubusercontent.com/1/2-${ASSET_ID}.png?jwt=abc`;
+    const pages: number[] = [];
+    stubFetch(({ url }) => {
+      if (url === signed) return { body: PNG };
+      const target = new URL(url);
+      if (!target.pathname.endsWith(source)) return { status: 404 };
+      const page = Number(target.searchParams.get("page"));
+      pages.push(page);
+      if (page > 4) return { body: "[]" };
+      target.searchParams.set("page", String(page + 1));
+      const headers = { link: `<${target.href}>; rel="next"` };
+      const body = page === 4 ? JSON.stringify([{ body_html: `<img src="${signed}">` }]) : "[]";
+      return { body, headers };
+    });
+    const service = new ForgeIssueService({ resolveContext: async () => githubContext, readToken: async () => "secret", getRepoPath: () => "/nonexistent-repo", listLinks: () => [] });
+    const image = await service.getIssueImage("project-1", { url: ATTACHMENT_URL, issueNumber: 7, includeReviews: true });
+    expect(image.dataUrl).toMatch(/^data:image\/png;base64,/);
+    expect(pages).toEqual([1, 2, 3, 4]);
   });
 
   it.each(["issues/7", "pulls/7/comments"])("uses a match in %s immediately and aborts a stalled review lookup", async (source) => {
