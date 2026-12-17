@@ -1,4 +1,4 @@
-import { Children, createContext, isValidElement, memo, useContext, useMemo, useState, type ComponentProps, type ReactNode } from "react";
+import { Children, cloneElement, createContext, isValidElement, memo, useContext, useMemo, useState, type ComponentProps, type ReactNode } from "react";
 import { safeResponseImageUrl } from "./response-markdown";
 import { ImageLightbox } from "./image-lightbox";
 
@@ -12,15 +12,30 @@ export interface MarkdownImage {
 
 type LinkProps = ComponentProps<"a">;
 const ImageLink = createContext<LinkProps | null>(null);
-const isMarkdownImage = (child: ReactNode) =>
-  isValidElement<{ node?: { tagName?: string } }>(child) && child.props.node?.tagName === "img";
+
+/** Return null for an ordinary link so its entire label stays in a single anchor. */
+const splitImageLink = (children: ReactNode, props: LinkProps): ReactNode => {
+  let hasImage = false;
+  const parts = Children.map(children, (child) => {
+    if (isValidElement<{ node?: { tagName?: string }; children?: ReactNode }>(child)) {
+      if (child.props.node?.tagName === "img") {
+        hasImage = true;
+        return <ImageLink value={props}>{child}</ImageLink>;
+      }
+      const nested = splitImageLink(child.props.children, props);
+      if (nested) {
+        hasImage = true;
+        return cloneElement(child, undefined, nested);
+      }
+    }
+    return <a {...props}>{child}</a>;
+  });
+  return hasImage ? parts : null;
+};
 
 /** Let each badge apply the link only after approval. Keep adjacent link text clickable. */
 export const MarkdownAnchor = ({ children, ...props }: LinkProps) => {
-  if (!Children.toArray(children).some(isMarkdownImage)) return <a {...props}>{children}</a>;
-  return Children.map(children, (child) => isMarkdownImage(child)
-    ? <ImageLink value={props}>{child}</ImageLink>
-    : <a {...props}>{child}</a>);
+  return splitImageLink(children, props) ?? <a {...props}>{children}</a>;
 };
 
 export const ResponseImage = memo(function ResponseImage({

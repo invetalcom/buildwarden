@@ -173,9 +173,13 @@ describe("ProjectPrMrTab request actions", () => {
     expect(document.body.textContent).not.toContain("Load image from");
   });
 
-  it("approves an HTTP badge separately from following its link", async () => {
+  it.each([
+    ["![Badge](http://example.org/badge.png)", "a"],
+    ["**![Badge](http://example.org/badge.png)**", "strong > a"],
+    ["**Build *![Badge](http://example.org/badge.png)***", "strong > em > a"],
+  ])("approves an HTTP badge separately from its link in %s", async (label, selector) => {
     const details = requestDetails();
-    details.request.description = "[![Badge](http://example.org/badge.png)](https://example.org/build)";
+    details.request.description = `[${label}](https://example.org/build)`;
     const openExternalUrl = vi.fn(async () => ({ ok: true }));
     await renderProjectRequest(createApi(readyStatus(), { getProjectForgeRequestDetails: async () => details, openExternalUrl }));
     const approve = document.querySelector<HTMLButtonElement>('[aria-label="Load external image from example.org"]')!;
@@ -183,9 +187,10 @@ describe("ProjectPrMrTab request actions", () => {
     expect(document.querySelector('img[alt="Badge"]')).toBeNull();
     await act(() => approve.click());
     expect(openExternalUrl).not.toHaveBeenCalled();
-    const badge = document.querySelector<HTMLImageElement>('a[href="https://example.org/build"] > img[alt="Badge"]')!;
+    const badge = document.querySelector<HTMLImageElement>(`${selector}[href="https://example.org/build"] > img[alt="Badge"]`)!;
     expect(badge.getAttribute("src")).toBe("http://example.org/badge.png");
     expect(badge.closest("button")).toBeNull();
+    if (label.includes("Build")) expect(document.querySelector('strong > a[href="https://example.org/build"]')?.textContent).toBe("Build ");
   });
 
   it("falls back to the original HTTPS source when the host cannot read an attachment", async () => {
