@@ -28,7 +28,11 @@ it("renders images in mobile request descriptions, reviews and conversation comm
     getProjectForgeIssueImage,
     getRunForgeRequestDetails: async () => ({
       summary, request: { ...summary, description: "![Upload](/uploads/abc/file.png)" },
-      activity: [{ id: "comment", kind: "comment", title: "Bot", body: `![Explain Change](${badge})` }],
+      activity: [
+        { id: "comment", kind: "comment", title: "commented", body: `![Explain Change](${badge})` },
+        { id: "approval", kind: "review", author: { username: "Sam" }, title: "reviewed: approved", body: "Looks good" },
+        { id: "request", kind: "review", title: "reviewed: changes requested", body: null },
+      ],
       reviewThreads: [{ id: "thread", path: "file.ts", comments: [{ id: "review", body: `![Review](${review})` }] }],
       commits: [], files: [], checks: [],
     }),
@@ -53,6 +57,9 @@ it("renders images in mobile request descriptions, reviews and conversation comm
     });
     expect(container.querySelector('img[alt="Review"]')?.getAttribute("src")).toBe(review);
     expect(container.querySelector('img[alt="Explain Change"]')?.getAttribute("src")).toBe(badge);
+    expect(feedback.textContent).toContain("Sam reviewed: approved");
+    expect(feedback.textContent).toContain("Looks good");
+    expect(feedback.textContent?.match(/reviewed: changes requested/g)).toHaveLength(1);
     expect(container.textContent).not.toContain("Load image from");
   } finally {
     await act(() => root.unmount());

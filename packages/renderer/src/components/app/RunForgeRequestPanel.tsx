@@ -307,7 +307,10 @@ export const RunForgeRequestPanel = ({ run, initialSummary, onSummaryChange, onA
             ))}
             {details.reviewThreads.length === 0 ? <p className="px-3 py-8 text-center text-xs text-[var(--ec-faint)]">No review threads.</p> : null}
             {details.activity.filter((item) => item.kind === "comment" || item.kind === "review").map((item) => (
-              <div key={item.id} className="px-3 py-3"><p className="text-[10px] text-[var(--ec-muted)]">{item.author?.username ?? item.title} · {formatTimestamp(item.createdAt)}</p><ActivityRichText compact className="mt-1" content={markdown(item.body ?? item.title)} renderImage={renderImage} /></div>
+              <div key={item.id} className="px-3 py-3">
+                <p className="text-[10px] text-[var(--ec-muted)]">{item.author?.username} {item.title} · {formatTimestamp(item.createdAt)}</p>
+                {item.body ? <ActivityRichText compact className="mt-1" content={markdown(item.body)} renderImage={renderImage} /> : null}
+              </div>
             ))}
           </div>
         ) : null}

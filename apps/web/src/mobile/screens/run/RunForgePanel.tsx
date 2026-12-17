@@ -337,8 +337,8 @@ export const RunForgePanel = ({ run, initialSummary, onChanged }: {
               {details.reviewThreads.length === 0 && comments.length === 0 ? <p className="px-4 py-6 text-center text-xs text-[var(--ec-muted)]">No feedback yet.</p> : null}
               {comments.map((item) => (
                 <div key={item.id} className="px-4 py-3">
-                  <p className="text-xs text-[var(--ec-faint)]">{item.author?.username ?? item.title} · {formatDate(item.createdAt)}</p>
-                  <RichText className="mt-1" renderImage={renderImage}>{markdown(item.body ?? item.title)}</RichText>
+                  <p className="text-xs text-[var(--ec-faint)]">{item.author?.username} {item.title} · {formatDate(item.createdAt)}</p>
+                  {item.body ? <RichText className="mt-1" renderImage={renderImage}>{markdown(item.body)}</RichText> : null}
                 </div>
               ))}
             </div> : null}
