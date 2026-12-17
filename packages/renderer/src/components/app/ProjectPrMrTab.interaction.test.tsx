@@ -147,6 +147,48 @@ afterEach(async () => {
 });
 
 describe("ProjectPrMrTab request actions", () => {
+  it("shows linked and HTML images in the conversation and only requests Git attachments through the project", async () => {
+    const details = requestDetails();
+    const attachment = "https://github.com/user-attachments/assets/1234";
+    const dataUrl = "data:image/png;base64,AAAA";
+    const badge = "https://storage.googleapis.com/review/explain.svg";
+    const external = "https://storage.googleapis.com/review/config.png";
+    details.request.description = `![Screenshot](${attachment})`;
+    details.activity.push({
+      id: "comment", provider: "github", kind: "comment", title: "commented", author: null,
+      createdAt: null, updatedAt: null, path: null, line: null, state: null, url: null,
+      body: `[![Explain Change](${badge})](https://example.com/explain)\n\n<img src="${external}" width="120" alt="Configuration">`,
+    });
+    const getProjectForgeIssueImage = vi.fn(async () => ({ dataUrl }));
+    const projectId = await renderProjectRequest(createApi(readyStatus(), {
+      getProjectForgeRequestDetails: async () => details, getProjectForgeIssueImage,
+    }));
+    const config = await waitForValue(() => document.querySelector('img[alt="Configuration"]') ?? undefined);
+    expect(config.getAttribute("src")).toBe(external);
+    expect(config.getAttribute("width")).toBe("120");
+    expect(config.getAttribute("referrerpolicy")).toBe("no-referrer");
+    expect(document.querySelector('a[href="https://example.com/explain"] > img[alt="Explain Change"]')?.getAttribute("src")).toBe(badge);
+    expect(document.querySelector('img[alt="Screenshot"]')?.getAttribute("src")).toBe(dataUrl);
+    expect(getProjectForgeIssueImage).toHaveBeenCalledExactlyOnceWith(projectId, { url: attachment, issueNumber: 17 });
+    expect(document.body.textContent).not.toContain("Load image from");
+  });
+
+  it("falls back to the original HTTPS source when the host cannot read an attachment", async () => {
+    const details = requestDetails();
+    const url = "https://raw.githubusercontent.com/acme/widgets/main/image.svg";
+    details.request.description = `![Diagram](${url})\n\n![Insecure](http://example.org/image)\n\n![Blocked](file:///private.png)`;
+    await renderProjectRequest(createApi(readyStatus(), {
+      getProjectForgeRequestDetails: async () => details,
+      getProjectForgeIssueImage: async () => { throw new Error("Unsupported format"); },
+    }));
+    const diagram = await waitForValue(() => document.querySelector('img[alt="Diagram"]') ?? undefined);
+    expect(diagram.getAttribute("src")).toBe(url);
+    expect(document.querySelector('img[alt="Insecure"], img[alt="Blocked"]')).toBeNull();
+    expect(document.body.textContent).toContain("Load image from example.org");
+    await act(() => { diagram.dispatchEvent(new Event("error")); });
+    expect(document.body.textContent).toContain("Diagram — image unavailable");
+  });
+
   it("lists the open requests by itself and keeps the request it was opened for", async () => {
     const listProjectForgeRequests = vi.fn(async () => ({
       provider: "github" as const, webBaseUrl: "https://github.com", repoLabel: "acme/widgets",

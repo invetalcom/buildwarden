@@ -18,6 +18,8 @@ import {
   X,
 } from "lucide-react";
 import { Spinner } from "../ui/motion";
+import { ActivityRichText } from "../ui/activity-rich-text";
+import { useForgeRequestMarkdown } from "./use-forge-request-markdown";
 import { useBuildWardenClient } from "../../lib/buildwarden-client";
 import { Button } from "../ui/button";
 import { TabList, TabPanel } from "../ui/tabs";
@@ -50,6 +52,7 @@ export interface RunForgeRequestPanelProps {
 export const RunForgeRequestPanel = ({ run, initialSummary, onSummaryChange, onAgentPrompt }: RunForgeRequestPanelProps) => {
   const buildwarden = useBuildWardenClient();
   const [details, setDetails] = useState<RunForgeRequestDetailsResult | null>(null);
+  const { markdown, renderImage } = useForgeRequestMarkdown(buildwarden, run.projectId, details?.request);
   const [summary, setSummary] = useState(initialSummary);
   const [tab, setTab] = useState<PanelTab>("summary");
   const tabsId = useId();
@@ -259,7 +262,7 @@ export const RunForgeRequestPanel = ({ run, initialSummary, onSummaryChange, onA
         {details && tab === "summary" ? (
           <div className="divide-y divide-[var(--ec-border)]">
             <div className="px-3 py-3">
-              <p className="whitespace-pre-wrap text-xs leading-5 text-[var(--ec-text)]">{details.request.description || "No description."}</p>
+              <ActivityRichText compact content={markdown(details.request.description || "No description.")} renderImage={renderImage} />
               <div className="mt-3 flex flex-wrap gap-1.5">
                 {details.request.labels.map((label) => <span key={label} className="rounded-full border border-[var(--ec-border)] px-2 py-0.5 text-[10px] text-[var(--ec-muted)]">{label}</span>)}
               </div>
@@ -298,13 +301,13 @@ export const RunForgeRequestPanel = ({ run, initialSummary, onSummaryChange, onA
             {[...details.reviewThreads].sort((a, b) => Number(a.resolved === true) - Number(b.resolved === true)).map((thread) => (
               <div key={thread.id} className="px-3 py-3">
                 <div className="flex items-center gap-2"><span className="min-w-0 flex-1 truncate font-mono text-[10px] text-[var(--ec-muted)]">{thread.path}{thread.newLineNumber ?? thread.oldLineNumber ? `:${String(thread.newLineNumber ?? thread.oldLineNumber)}` : ""}</span><span className="text-[10px] text-[var(--ec-faint)]">{thread.resolved ? "Resolved" : "Unresolved"}</span></div>
-                <div className="mt-2 space-y-2">{thread.comments.map((comment) => <div key={comment.id}><p className="text-[10px] text-[var(--ec-muted)]">{comment.author?.username ?? "Reviewer"} · {formatTimestamp(comment.createdAt)}</p><p className="mt-0.5 whitespace-pre-wrap text-xs leading-5 text-[var(--ec-text)]">{comment.body}</p></div>)}</div>
+                <div className="mt-2 space-y-2">{thread.comments.map((comment) => <div key={comment.id}><p className="text-[10px] text-[var(--ec-muted)]">{comment.author?.username ?? "Reviewer"} · {formatTimestamp(comment.createdAt)}</p><ActivityRichText compact className="mt-0.5" content={markdown(comment.body)} renderImage={renderImage} /></div>)}</div>
                 {canWriteForge && thread.resolved != null ? <Button variant="ghost" size="sm" className="mt-2 h-7 px-0 text-[11px] text-[var(--ec-muted)]" disabled={pending} onClick={() => void resolveThread(thread.providerThreadId, !thread.resolved)}>{thread.resolved ? "Reopen thread" : "Resolve thread"}</Button> : null}
               </div>
             ))}
             {details.reviewThreads.length === 0 ? <p className="px-3 py-8 text-center text-xs text-[var(--ec-faint)]">No review threads.</p> : null}
             {details.activity.filter((item) => item.kind === "comment" || item.kind === "review").map((item) => (
-              <div key={item.id} className="px-3 py-3"><p className="text-[10px] text-[var(--ec-muted)]">{item.author?.username ?? item.title} · {formatTimestamp(item.createdAt)}</p><p className="mt-1 whitespace-pre-wrap text-xs leading-5 text-[var(--ec-text)]">{item.body ?? item.title}</p></div>
+              <div key={item.id} className="px-3 py-3"><p className="text-[10px] text-[var(--ec-muted)]">{item.author?.username ?? item.title} · {formatTimestamp(item.createdAt)}</p><ActivityRichText compact className="mt-1" content={markdown(item.body ?? item.title)} renderImage={renderImage} /></div>
             ))}
           </div>
         ) : null}

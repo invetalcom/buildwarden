@@ -1,5 +1,6 @@
 import { APP_LOCALE } from "@buildwarden/shared";
 import { useLatestRef } from "@buildwarden/renderer/logic";
+import { useForgeRequestMarkdown } from "@buildwarden/renderer/response-content";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type {
   RunForgeMergeMethod,
@@ -63,6 +64,8 @@ export const RunForgePanel = ({ run, initialSummary, onChanged }: {
   const { client, snapshotStore } = useMobileApp();
   const [summary, setSummary] = useState(initialSummary);
   const [details, setDetails] = useState<RunForgeRequestDetailsResult | null>(null);
+  const { markdown, renderImage } = useForgeRequestMarkdown(client, run.projectId, details?.request);
+  const [feedbackOpen, setFeedbackOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [actionsOpen, setActionsOpen] = useState(false);
@@ -144,6 +147,7 @@ export const RunForgePanel = ({ run, initialSummary, onChanged }: {
   useEffect(() => {
     setSummary(initialSummary);
     setDetails(null);
+    setFeedbackOpen(false);
     setHostedDiff(null);
     setActionsOpen(false);
     setConfirmation(null);
@@ -167,6 +171,7 @@ export const RunForgePanel = ({ run, initialSummary, onChanged }: {
   }, [client, run.id]);
 
   const unresolved = useMemo(() => details?.reviewThreads.filter((thread) => thread.resolved !== true) ?? [], [details]);
+  const comments = useMemo(() => details?.activity.filter((item) => item.kind === "comment" || item.kind === "review") ?? [], [details]);
   const failed = useMemo(() => details?.checks.filter((check) => check.status === "failure" || check.status === "cancelled") ?? [], [details]);
   const progress = summary.checks.total > 0 ? summary.checks.completed / summary.checks.total : summary.readiness === "ready" ? 1 : 0;
 
@@ -299,7 +304,7 @@ export const RunForgePanel = ({ run, initialSummary, onChanged }: {
       {details ? (
         <>
           <Disclosure title="Summary" open>
-            <div className="px-4 py-3"><RichText>{details.request.description || "No description."}</RichText></div>
+            <div className="px-4 py-3"><RichText renderImage={renderImage}>{markdown(details.request.description || "No description.")}</RichText></div>
             <dl className="grid grid-cols-[7rem_minmax(0,1fr)] gap-x-3 gap-y-3 border-t border-[var(--ec-border)] px-4 py-3 text-xs">
               <dt className="text-[var(--ec-faint)]">Author</dt><dd>{summary.author ?? "Unknown"}</dd>
               <dt className="text-[var(--ec-faint)]">Mergeability</dt><dd className="capitalize">{summary.mergeability}</dd>
@@ -326,11 +331,17 @@ export const RunForgePanel = ({ run, initialSummary, onChanged }: {
             </div>
           </Disclosure>
 
-          <Disclosure title="Feedback" badge={summary.unresolvedThreadCount}>
-            <div className="divide-y divide-[var(--ec-border)]">
-              {[...details.reviewThreads].sort((a, b) => Number(a.resolved === true) - Number(b.resolved === true)).map((thread) => <div key={thread.id} className="px-4 py-3"><div className="flex items-center gap-2"><span className="m-mono min-w-0 flex-1 truncate text-[11px] text-[var(--ec-faint)]">{thread.path}{thread.newLineNumber ?? thread.oldLineNumber ? `:${String(thread.newLineNumber ?? thread.oldLineNumber)}` : ""}</span><span className="text-[11px] text-[var(--ec-muted)]">{thread.resolved ? "Resolved" : "Unresolved"}</span></div>{thread.comments.map((comment) => <div key={comment.id} className="mt-2"><p className="text-xs text-[var(--ec-faint)]">{comment.author?.username ?? "Reviewer"}</p><div className="mt-1"><RichText>{comment.body}</RichText></div></div>)}{canWrite && thread.resolved != null ? <Button tone="ghost" size="sm" className="mt-2 px-0" onClick={() => void resolveThread(thread.providerThreadId, !thread.resolved)}>{thread.resolved ? "Reopen thread" : "Resolve thread"}</Button> : null}</div>)}
-              {details.reviewThreads.length === 0 ? <p className="px-4 py-6 text-center text-xs text-[var(--ec-muted)]">No review threads.</p> : null}
-            </div>
+          <Disclosure title="Feedback" badge={summary.unresolvedThreadCount} open={feedbackOpen} onToggle={setFeedbackOpen}>
+            {feedbackOpen ? <div className="divide-y divide-[var(--ec-border)]">
+              {[...details.reviewThreads].sort((a, b) => Number(a.resolved === true) - Number(b.resolved === true)).map((thread) => <div key={thread.id} className="px-4 py-3"><div className="flex items-center gap-2"><span className="m-mono min-w-0 flex-1 truncate text-[11px] text-[var(--ec-faint)]">{thread.path}{thread.newLineNumber ?? thread.oldLineNumber ? `:${String(thread.newLineNumber ?? thread.oldLineNumber)}` : ""}</span><span className="text-[11px] text-[var(--ec-muted)]">{thread.resolved ? "Resolved" : "Unresolved"}</span></div>{thread.comments.map((comment) => <div key={comment.id} className="mt-2"><p className="text-xs text-[var(--ec-faint)]">{comment.author?.username ?? "Reviewer"}</p><div className="mt-1"><RichText renderImage={renderImage}>{markdown(comment.body)}</RichText></div></div>)}{canWrite && thread.resolved != null ? <Button tone="ghost" size="sm" className="mt-2 px-0" onClick={() => void resolveThread(thread.providerThreadId, !thread.resolved)}>{thread.resolved ? "Reopen thread" : "Resolve thread"}</Button> : null}</div>)}
+              {details.reviewThreads.length === 0 && comments.length === 0 ? <p className="px-4 py-6 text-center text-xs text-[var(--ec-muted)]">No feedback yet.</p> : null}
+              {comments.map((item) => (
+                <div key={item.id} className="px-4 py-3">
+                  <p className="text-xs text-[var(--ec-faint)]">{item.author?.username ?? item.title} · {formatDate(item.createdAt)}</p>
+                  <RichText className="mt-1" renderImage={renderImage}>{markdown(item.body ?? item.title)}</RichText>
+                </div>
+              ))}
+            </div> : null}
           </Disclosure>
 
           <Disclosure title="Changes" badge={details.files.length} onToggle={(open) => {
