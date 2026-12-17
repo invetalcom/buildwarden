@@ -69,6 +69,9 @@ export const planForgeIssueImageAttempts = (context: ProjectPrReviewRemoteContex
   return attempts;
 };
 
+/** Separate transport/access errors from validation failures before crossing IPC. */
+export class ForgeImageAccessError extends Error {}
+
 const fetchFollowingRedirects = async (attempt: ImageAttempt, signal: AbortSignal): Promise<Response> => {
   let current = attempt.url;
   for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
@@ -78,7 +81,7 @@ const fetchFollowingRedirects = async (attempt: ImageAttempt, signal: AbortSigna
       headers: { Accept: "image/*", ...(attempt.authHost === target.host ? attempt.headers : {}) },
       redirect: "manual",
       signal,
-    });
+    }).catch(() => { throw new ForgeImageAccessError("The image request failed."); });
     const location = response.status >= 300 && response.status < 400 ? response.headers.get("location") : null;
     if (!location) return response;
     void response.body?.cancel().catch(() => {});
@@ -101,7 +104,7 @@ const readLimitedBody = async (response: Response): Promise<Uint8Array> => {
   const chunks: Uint8Array[] = [];
   let total = 0;
   for (;;) {
-    const { done, value } = await reader.read();
+    const { done, value } = await reader.read().catch(() => { throw new ForgeImageAccessError("The image download failed."); });
     if (done) break;
     total += value.byteLength;
     if (total > FORGE_ISSUE_IMAGE_MAX_BYTES) {
@@ -131,7 +134,7 @@ export interface LoadForgeIssueImageInput {
   token: string | null;
   url: string;
   /** Looks up a signed download address for a GitHub attachment that could not be read directly. */
-  resolveSignedUrl?: (assetId: string) => Promise<string | null>;
+  resolveSignedUrl?: (assetId: string, signal: AbortSignal) => Promise<string | null>;
 }
 
 /** Downloads an issue image as a data URL. Throws when the image is not on the Git host or cannot be read. */
@@ -143,21 +146,23 @@ export const loadForgeIssueImage = async (input: LoadForgeIssueImageInput): Prom
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(new Error("Loading the image timed out.")), IMAGE_REQUEST_TIMEOUT_MS);
   try {
-    let failure = "The image could not be loaded.";
+    let status = 0;
     for (const attempt of planForgeIssueImageAttempts(context, token, url)) {
       const response = await fetchFollowingRedirects(attempt, controller.signal);
       if (response.ok) return await readImage(response);
       void response.body?.cancel().catch(() => {});
-      failure = `The Git host answered ${String(response.status)} for this image.`;
+      status = response.status;
     }
     const assetId = context.provider === "github" ? githubAssetId(url) : null;
-    const signedUrl = assetId && input.resolveSignedUrl ? await input.resolveSignedUrl(assetId) : null;
+    const signedUrl = assetId && input.resolveSignedUrl ? await input.resolveSignedUrl(assetId, controller.signal) : null;
     if (signedUrl) {
       const response = await fetchFollowingRedirects({ url: signedUrl, headers: {}, authHost: null }, controller.signal);
       if (response.ok) return await readImage(response);
       void response.body?.cancel().catch(() => {});
-      failure = `The Git host answered ${String(response.status)} for this image.`;
+      status = response.status;
     }
+    const failure = `The Git host answered ${String(status)} for this image.`;
+    if ([401, 403, 404, 408].includes(status) || status >= 500) throw new ForgeImageAccessError(failure);
     throw new Error(failure);
   } finally {
     clearTimeout(timer);

@@ -147,6 +147,83 @@ afterEach(async () => {
 });
 
 describe("ProjectPrMrTab request actions", () => {
+  it("shows linked and HTML images in the conversation and only requests Git attachments through the project", async () => {
+    const details = requestDetails();
+    const attachment = "https://github.com/user-attachments/assets/1234";
+    const dataUrl = "data:image/png;base64,AAAA";
+    const badge = "https://storage.googleapis.com/review/explain.svg";
+    const external = "https://storage.googleapis.com/review/config.png";
+    details.request.description = `![Screenshot](${attachment})`;
+    details.activity.push({
+      id: "comment", provider: "github", kind: "comment", title: "commented", author: null,
+      createdAt: null, updatedAt: null, path: null, line: null, state: null, url: null,
+      body: `[![Explain Change](${badge})](https://example.com/explain)\n\n<img src="${external}" width="120" alt="Configuration">`,
+    });
+    const getProjectForgeIssueImage = vi.fn(async () => ({ dataUrl }));
+    const projectId = await renderProjectRequest(createApi(readyStatus(), {
+      getProjectForgeRequestDetails: async () => details, getProjectForgeIssueImage,
+    }));
+    const config = await waitForValue(() => document.querySelector('img[alt="Configuration"]') ?? undefined);
+    expect(config.getAttribute("src")).toBe(external);
+    expect(config.getAttribute("width")).toBe("120");
+    expect(config.getAttribute("referrerpolicy")).toBe("no-referrer");
+    expect(document.querySelector('a[href="https://example.com/explain"] > img[alt="Explain Change"]')?.getAttribute("src")).toBe(badge);
+    expect(document.querySelector('img[alt="Screenshot"]')?.getAttribute("src")).toBe(dataUrl);
+    expect(getProjectForgeIssueImage).toHaveBeenCalledExactlyOnceWith(projectId, { url: attachment, issueNumber: 17, includeReviews: true });
+    expect(document.body.textContent).not.toContain("Load image from");
+  });
+
+  it.each([
+    ["![Badge](http://example.org/badge.png)", "a"],
+    ["**![Badge](http://example.org/badge.png)**", "strong > a"],
+    ["**Build *![Badge](http://example.org/badge.png)***", "strong > em > a"],
+  ])("approves an HTTP badge separately from its link in %s", async (label, selector) => {
+    const details = requestDetails();
+    details.request.description = `[${label}](https://example.org/build)`;
+    const openExternalUrl = vi.fn(async () => ({ ok: true }));
+    await renderProjectRequest(createApi(readyStatus(), { getProjectForgeRequestDetails: async () => details, openExternalUrl }));
+    const approve = document.querySelector<HTMLButtonElement>('[aria-label="Load external image from example.org"]')!;
+    expect(approve.closest("a")).toBeNull();
+    expect(document.querySelector('img[alt="Badge"]')).toBeNull();
+    await act(() => approve.click());
+    expect(openExternalUrl).not.toHaveBeenCalled();
+    const badge = document.querySelector<HTMLImageElement>(`${selector}[href="https://example.org/build"] > img[alt="Badge"]`)!;
+    expect(badge.getAttribute("src")).toBe("http://example.org/badge.png");
+    expect(badge.closest("button")).toBeNull();
+    if (label.includes("Build")) expect(document.querySelector('strong > a[href="https://example.org/build"]')?.textContent).toBe("Build ");
+  });
+
+  it("falls back to the original HTTPS source when the host cannot read an attachment", async () => {
+    const details = requestDetails();
+    const url = "https://raw.githubusercontent.com/acme/widgets/main/image.svg";
+    details.request.description = `![Diagram](${url})\n\n![Insecure](http://example.org/image)\n\n![Blocked](file:///private.png)`;
+    await renderProjectRequest(createApi(readyStatus(), {
+      getProjectForgeRequestDetails: async () => details,
+      getProjectForgeIssueImage: async () => ({ dataUrl: null, fallback: "direct" }),
+    }));
+    const diagram = await waitForValue(() => document.querySelector('img[alt="Diagram"]') ?? undefined);
+    expect(diagram.getAttribute("src")).toBe(url);
+    expect(document.querySelector('img[alt="Insecure"], img[alt="Blocked"]')).toBeNull();
+    expect(document.body.textContent).toContain("Load image from example.org");
+    await act(() => { diagram.dispatchEvent(new Event("error")); });
+    expect(document.body.textContent).toContain("Diagram — image unavailable");
+  });
+
+  it("requires approval before retrying an attachment rejected by the host", async () => {
+    const details = requestDetails();
+    const url = "https://github.com/user-attachments/assets/large";
+    details.request.description = `[![Large](${url})](https://example.org/build)`;
+    await renderProjectRequest(createApi(readyStatus(), {
+      getProjectForgeRequestDetails: async () => details,
+      getProjectForgeIssueImage: async () => { throw new Error("The image is too large."); },
+    }));
+    const approve = await waitForValue(() => document.querySelector<HTMLButtonElement>('[aria-label="Load external image from github.com"]') ?? undefined);
+    expect(document.querySelector('img[alt="Large"]')).toBeNull();
+    expect(approve.closest("a")).toBeNull();
+    await act(() => approve.click());
+    expect(document.querySelector('a > img[alt="Large"]')?.getAttribute("src")).toBe(url);
+  });
+
   it("lists the open requests by itself and keeps the request it was opened for", async () => {
     const listProjectForgeRequests = vi.fn(async () => ({
       provider: "github" as const, webBaseUrl: "https://github.com", repoLabel: "acme/widgets",

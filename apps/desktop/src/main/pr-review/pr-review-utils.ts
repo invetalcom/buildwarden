@@ -2,6 +2,29 @@ import { parsePrMrBrowserUrl } from "@buildwarden/git-service";
 import type { ProjectPrMrDiffComment } from "@buildwarden/shared";
 import type { ProjectPrReviewRemoteContext } from "./pr-review-types";
 
+export const githubNextPageFromLinkHeader = (linkHeader: string | null): number | null => {
+  if (!linkHeader) {
+    return null;
+  }
+  for (const part of linkHeader.split(",")) {
+    if (!/\brel="next"/.test(part)) {
+      continue;
+    }
+    const urlStart = part.indexOf("<");
+    const urlEnd = part.indexOf(">", urlStart + 1);
+    if (urlStart < 0 || urlEnd < 0) {
+      continue;
+    }
+    try {
+      const page = Number(new URL(part.slice(urlStart + 1, urlEnd)).searchParams.get("page"));
+      return Number.isInteger(page) && page > 0 ? page : null;
+    } catch {
+      return null;
+    }
+  }
+  return null;
+};
+
 export const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 

@@ -1,7 +1,7 @@
 import { ResponseMarkdownBody } from "./response-markdown-body";
 import { responseCitationStepId } from "../../lib/response-citation";
 import { ResponseCitationLink } from "./response-citation-link";
-import { ResponseImage } from "./response-image";
+import { MarkdownAnchor, ResponseImage, type MarkdownImage } from "./response-image";
 import "./response-content.css";
 import { memo, useMemo, type MouseEvent, type ReactNode } from "react";
 import type { Components } from "react-markdown";
@@ -47,7 +47,7 @@ const markdownTableComponents = (compact: boolean): Components => ({
 });
 
 
-export type ActivityRichTextImage = { src?: string; alt?: string; title?: string };
+export type ActivityRichTextImage = MarkdownImage;
 
 const mdComponents = (
   buildwarden: BuildWardenClient,
@@ -127,7 +127,7 @@ const mdComponents = (
       void buildwarden.openExternalUrl(externalHref);
     };
     return (
-      <a
+      <MarkdownAnchor
         href={href}
         className={MARKDOWN_LINK_CLASS_NAME}
         target="_blank"
@@ -136,7 +136,7 @@ const mdComponents = (
         onClick={handleClick}
       >
         {children}
-      </a>
+      </MarkdownAnchor>
     );
   },
   h1: ({ children, ...props }) => (
@@ -201,8 +201,8 @@ const mdComponents = (
   ),
   br: (props) => <br {...props} />,
   hr: (props) => <hr className="my-3 border-[color:var(--ec-border)]" {...props} />,
-  img: ({ src, alt, title }) => {
-    const image = { src: typeof src === "string" ? src : undefined, alt, title };
+  img: ({ src, alt, title, width, height }) => {
+    const image = { src: typeof src === "string" ? src : undefined, alt, title, width, height };
     return renderImage ? renderImage(image) : <ResponseImage {...image} />;
   },
   input: ({ type, checked, ...props }) => {

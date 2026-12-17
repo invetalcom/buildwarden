@@ -63,6 +63,49 @@ describe("createIssueImageLoader", () => {
     expect(fetchImage).toHaveBeenCalledTimes(2);
   });
 
+  it("drops unmounted jobs and shares the four active slots across request views", async () => {
+    const gate = deferred();
+    const previous = vi.fn(async () => gate.promise);
+    const next = vi.fn(async () => "new");
+    const oldView = createIssueImageLoader(previous);
+    const newView = createIssueImageLoader(next);
+    const controller = new AbortController();
+    const results = Promise.allSettled(Array.from({ length: 6 }, (_, i) => oldView(String(i), 1, controller.signal)));
+    await settle();
+    expect(previous).toHaveBeenCalledTimes(4);
+    controller.abort();
+    const current = newView("current", 2);
+    await settle();
+    expect(next).not.toHaveBeenCalled();
+    gate.resolve("old");
+    expect(await current).toBe("new");
+    expect(previous).toHaveBeenCalledTimes(4);
+    expect((await results).slice(4)).toMatchObject([
+      { status: "rejected", reason: { name: "AbortError" } },
+      { status: "rejected", reason: { name: "AbortError" } },
+    ]);
+    expect(await oldView("5", 1)).toBe("old");
+    expect(previous).toHaveBeenCalledTimes(5);
+  });
+
+  it("keeps a queued image while another consumer still needs it", async () => {
+    const fetchImage = vi.fn(async () => "data:ok");
+    const load = createIssueImageLoader(fetchImage);
+    const first = new AbortController();
+    const second = new AbortController();
+    const requests = [load("shared", 1, first.signal), load("shared", 1, second.signal)];
+    first.abort();
+    expect(await Promise.all(requests)).toEqual(["data:ok", "data:ok"]);
+    expect(fetchImage).toHaveBeenCalledOnce();
+  });
+
+  it("does not cache a temporary browser fallback", async () => {
+    const fetchImage = vi.fn(async () => "data:ok" as string | null).mockResolvedValueOnce(null);
+    const load = createIssueImageLoader(fetchImage);
+    expect(await load("a", 1)).toBeNull();
+    expect(await load("a", 1)).toBe("data:ok");
+  });
+
   it("forgets the images used longest ago", async () => {
     const fetchImage = vi.fn(async (url: string) => `data:${url}`);
     const load = createIssueImageLoader(fetchImage, { parallel: 4, remembered: 2 });

@@ -252,7 +252,7 @@ export const ProjectIssueDetail = ({
   const imageBaseUrl = details?.webBaseUrl ?? null;
   const issueNumber = current.number;
   const imageHost = useMemo<IssueImageHost | null>(
-    () => (imageProvider && imageBaseUrl ? { provider: imageProvider, webBaseUrl: imageBaseUrl, load: (url) => loadImage(url, issueNumber) } : null),
+    () => (imageProvider && imageBaseUrl ? { provider: imageProvider, webBaseUrl: imageBaseUrl, load: (url, signal) => loadImage(url, issueNumber, signal) } : null),
     [imageBaseUrl, imageProvider, issueNumber, loadImage],
   );
   const renderImage = useMemo<RenderImage | undefined>(

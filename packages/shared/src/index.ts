@@ -3822,12 +3822,14 @@ export interface GetProjectForgeIssueImageInput {
   url: string;
   /** Issue the image appears in; lets the host look up a signed address for private attachments. */
   issueNumber?: number;
+  /** For a GitHub PR, also search submitted reviews and inline review comments. */
+  includeReviews?: boolean;
 }
 
-export interface ProjectForgeIssueImageResult {
-  /** `data:image/...;base64,...` of a PNG, JPEG, GIF, or WebP image. */
-  dataUrl: string;
-}
+export type ProjectForgeIssueImageResult =
+  | { dataUrl: string }
+  /** Only access or transport failures permit an automatic direct retry. */
+  | { dataUrl: null; fallback: "direct" };
 
 /** Whether an image URL is served by the project's Git host, so it may be loaded with the project's access. */
 export const isForgeHostedImageUrl = (provider: ProjectForgeProvider, webBaseUrl: string, url: string): boolean => {
@@ -3850,6 +3852,8 @@ export const absolutizeForgeIssueUploads = (markdown: string, provider: ProjectF
   const base = webBaseUrl.replace(/\/+$/, "");
   return markdown
     .replace(/(\]\()(\/uploads\/[^)\s]+)/g, (_match, open: string, path: string) => `${open}${base}${path}`)
+    // Reference definitions can put the destination on the next line or enclose it in angle brackets.
+    .replace(/(\]:[ \t]*(?:\r?\n[ \t]*)?<?)(?=\/uploads\/)/g, (_match, open: string) => `${open}${base}`)
     .replace(/(\bsrc=["'])(\/uploads\/[^"']+)/g, (_match, open: string, path: string) => `${open}${base}${path}`);
 };
 

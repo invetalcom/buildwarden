@@ -1,9 +1,9 @@
-import { ResponseImage, ResponseMarkdownBody } from "@buildwarden/renderer/response-content";
+import { MarkdownAnchor, ResponseImage, ResponseMarkdownBody, type MarkdownImage } from "@buildwarden/renderer/response-content";
 import { responseCitationStepId, ResponseCitationLink, DeepLinkAnchor, deepLinkTargetFromHref } from "@buildwarden/renderer/response-content";
 import { isResponseAnchorHref, ResponseAnchorLink } from "@buildwarden/renderer/response-content";
 import { codeBlockFromPre, ResponseCodeBlock } from "@buildwarden/renderer/response-content";
 import "@buildwarden/renderer/response-content.css";
-import { memo, type AnchorHTMLAttributes } from "react";
+import { memo, useMemo, type AnchorHTMLAttributes, type ReactNode } from "react";
 import type { Components } from "react-markdown";
 import { isExternalRunWorkspaceHref } from "@buildwarden/shared";
 import { cn } from "../lib/cn";
@@ -44,7 +44,7 @@ const MobileLink = ({ href, children, ...props }: AnchorHTMLAttributes<HTMLAncho
     return <span className="m-wrap-anywhere text-[var(--ec-muted)]">{children}</span>;
   }
   return (
-    <a
+    <MarkdownAnchor
       href={href}
       target="_blank"
       rel="noopener noreferrer"
@@ -52,7 +52,7 @@ const MobileLink = ({ href, children, ...props }: AnchorHTMLAttributes<HTMLAncho
       {...props}
     >
       {children}
-    </a>
+    </MarkdownAnchor>
   );
 };
 
@@ -136,13 +136,21 @@ const components: Components = {
   sub: ({ children }) => <sub className="text-[0.82em] text-[var(--ec-muted)]">{children}</sub>,
 };
 
-export const RichText = memo(function RichText({ children, className }: { children: string; className?: string }) {
+export const RichText = memo(function RichText({ children, className, renderImage }: {
+  children: string;
+  className?: string;
+  renderImage?: (image: MarkdownImage) => ReactNode;
+}) {
+  const renderers = useMemo<Components>(() => renderImage ? {
+    ...components,
+    img: ({ src, alt, title, width, height }) => renderImage({ src: typeof src === "string" ? src : undefined, alt, title, width, height }),
+  } : components, [renderImage]);
   if (!children.trim()) return null;
 
   return (
     // min-w-0 lets the scrollable code/table boxes shrink inside a flex parent (e.g. chat bubbles).
     <div className={cn("response-markdown m-wrap-anywhere min-w-0 text-[13.5px]", className)}>
-      <ResponseMarkdownBody content={children} components={components} />
+      <ResponseMarkdownBody content={children} components={renderers} />
     </div>
   );
 });

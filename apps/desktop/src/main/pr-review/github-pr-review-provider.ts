@@ -36,6 +36,7 @@ import type {
 } from "./pr-review-types";
 import {
   assertDraftCommentsAreSubmittable,
+  githubNextPageFromLinkHeader,
   isRecord,
   normalizeDraftComments,
   parseAndValidatePrMrUrl,
@@ -84,29 +85,6 @@ const githubRequestState = (state: ProjectForgeRequestState | undefined): "open"
     return "all";
   }
   return "open";
-};
-
-const githubNextPageFromLinkHeader = (linkHeader: string | null): number | null => {
-  if (!linkHeader) {
-    return null;
-  }
-  for (const part of linkHeader.split(",")) {
-    if (!/\brel="next"/.test(part)) {
-      continue;
-    }
-    const urlStart = part.indexOf("<");
-    const urlEnd = part.indexOf(">", urlStart + 1);
-    if (urlStart < 0 || urlEnd < 0) {
-      continue;
-    }
-    try {
-      const page = Number(new URL(part.slice(urlStart + 1, urlEnd)).searchParams.get("page"));
-      return Number.isInteger(page) && page > 0 ? page : null;
-    } catch {
-      return null;
-    }
-  }
-  return null;
 };
 
 const loadGithubDetailCollection = async <T>(

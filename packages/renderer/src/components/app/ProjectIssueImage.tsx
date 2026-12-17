@@ -1,42 +1,40 @@
 import { isForgeHostedImageUrl, type ProjectForgeProvider } from "@buildwarden/shared";
 import { Spinner } from "../ui/motion";
 import { useEffect, useState } from "react";
-import { ResponseImage } from "../ui/response-image";
+import { ResponseImage, type MarkdownImage } from "../ui/response-image";
 
 export interface IssueImageHost {
   provider: ProjectForgeProvider;
   webBaseUrl: string;
-  /** Downloads an image of the open issue as a data URL. */
-  load: (url: string) => Promise<string>;
+  /** A null result explicitly allows a direct retry. */
+  load: (url: string, signal: AbortSignal) => Promise<string | null>;
 }
 
 /**
- * An image in an issue or comment. Images on the project's Git host load on their own, through the host
- * and with the saved token, so attachments of private repositories show too. Images from anywhere else
- * keep the usual "load this image?" prompt.
+ * Issues and requests share authenticated Git host downloads. Only requests opt
+ * into automatic direct previews for external HTTPS images and host fallbacks.
  */
-export const ProjectIssueImage = ({ src, alt, title, host }: Readonly<{ src?: string; alt?: string; title?: string; host: IssueImageHost }>) => {
+export const ProjectIssueImage = ({ host, ...image }: MarkdownImage & { host: IssueImageHost; forgeRequest?: boolean }) => {
+  const { src, alt } = image;
   const { provider, webBaseUrl, load } = host;
   const hostedSrc = src !== undefined && isForgeHostedImageUrl(provider, webBaseUrl, src) ? src : null;
-  const [loaded, setLoaded] = useState<{ src: string; dataUrl: string | null } | null>(null);
+  const [loaded, setLoaded] = useState<{ src: string; dataUrl: string | null; rejected: boolean } | null>(null);
 
   useEffect(() => {
     if (hostedSrc === null) return;
-    let cancelled = false;
-    load(hostedSrc).then(
+    const controller = new AbortController();
+    load(hostedSrc, controller.signal).then(
       (dataUrl) => {
-        if (!cancelled) setLoaded({ src: hostedSrc, dataUrl });
+        if (!controller.signal.aborted) setLoaded({ src: hostedSrc, dataUrl, rejected: false });
       },
       () => {
-        if (!cancelled) setLoaded({ src: hostedSrc, dataUrl: null });
+        if (!controller.signal.aborted) setLoaded({ src: hostedSrc, dataUrl: null, rejected: true });
       },
     );
-    return () => {
-      cancelled = true;
-    };
+    return () => controller.abort();
   }, [hostedSrc, load]);
 
-  if (hostedSrc === null) return <ResponseImage src={src} alt={alt} title={title} />;
+  if (hostedSrc === null) return <ResponseImage {...image} />;
   const current = loaded?.src === hostedSrc ? loaded : null;
   if (!current) {
     return (
@@ -48,6 +46,5 @@ export const ProjectIssueImage = ({ src, alt, title, host }: Readonly<{ src?: st
       </span>
     );
   }
-  // When the host could not read it, the page may still be able to: fall back to the prompt that loads it directly.
-  return <ResponseImage src={current.dataUrl ?? hostedSrc} alt={alt} title={title} />;
+  return <ResponseImage {...image} src={current.dataUrl ?? hostedSrc} requireApproval={current.rejected} />;
 };

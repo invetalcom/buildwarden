@@ -1,5 +1,6 @@
 export { markdownSanitizeSchema, responseMediaLayout, responseUrlTransform, safeResponseImageUrl } from "./components/ui/response-markdown";
-export { ResponseImage } from "./components/ui/response-image";
+export { MarkdownAnchor, ResponseImage, type MarkdownImage } from "./components/ui/response-image";
+export { useForgeRequestMarkdown } from "./components/app/use-forge-request-markdown";
 export { ChatWorkingIndicator } from "./components/ui/chat-working-indicator";
 export { ResponseMarkdownBody } from "./components/ui/response-markdown-body";
 export { AnsweredQuestions } from "./components/app/answered-questions";

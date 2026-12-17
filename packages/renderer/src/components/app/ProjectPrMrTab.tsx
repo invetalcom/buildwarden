@@ -54,6 +54,7 @@ import { Input } from "../ui/input";
 import { Select } from "../ui/select";
 import { Textarea } from "../ui/textarea";
 import { ActivityRichText } from "../ui/activity-rich-text";
+import { useForgeRequestMarkdown } from "./use-forge-request-markdown";
 import { DiffReviewPanel, type DiffReviewPanelState } from "./diff-review-panel";
 import { ForgeRequestActionBar } from "./ForgeRequestActionBar";
 import { ForgeChecksView } from "./ForgeChecksView";
@@ -1021,6 +1022,7 @@ export const ProjectPrMrTab = ({
     [draftComments],
   );
   const visibleRequestDetails = requestDetails?.request.url === activeUrl ? requestDetails : null;
+  const { markdown, renderImage } = useForgeRequestMarkdown(buildwarden, projectId, visibleRequestDetails?.request);
   const overviewRequest = visibleRequestDetails?.request ?? selectedRequest;
   const canUseForgeApi = forgeAuthStatus?.hasToken === true;
   const visibleRequestStatus = requestStatusSnapshot?.url === activeUrl ? requestStatusSnapshot.status : null;
@@ -2098,7 +2100,7 @@ export const ProjectPrMrTab = ({
                   <span className="truncate text-[11px] font-semibold text-[var(--ec-text)]">{comment.author?.username ?? "Reviewer"}</span>
                   <span className="shrink-0 text-[9px] text-[var(--ec-faint)]">{formatActivityDate(comment.createdAt)}</span>
                 </div>
-                <ActivityRichText content={comment.body} compact className="mt-1.5 break-words text-[var(--ec-text)]" />
+                <ActivityRichText content={markdown(comment.body)} renderImage={renderImage} compact className="mt-1.5 break-words text-[var(--ec-text)]" />
               </div>
             ))}
           </div>
@@ -2201,7 +2203,7 @@ export const ProjectPrMrTab = ({
             </div>
             <span className="shrink-0 text-[9px] text-[var(--ec-faint)]">{formatActivityDate(item.createdAt)}</span>
           </div>
-          {item.body ? <ActivityRichText content={item.body} compact className="mt-2.5 break-words text-[var(--ec-text)]" /> : null}
+          {item.body ? <ActivityRichText content={markdown(item.body)} renderImage={renderImage} compact className="mt-2.5 break-words text-[var(--ec-text)]" /> : null}
         </div>
       </article>
     );
@@ -2245,7 +2247,7 @@ export const ProjectPrMrTab = ({
               </div>
             </div>
             <div className="mt-4 max-w-4xl break-words text-[13px] leading-[1.65] text-[var(--ec-text)]">
-              {description ? <ActivityRichText content={description} compact /> : <p className="text-[var(--ec-faint)]">No description provided.</p>}
+              {description ? <ActivityRichText content={markdown(description)} renderImage={renderImage} compact /> : <p className="text-[var(--ec-faint)]">No description provided.</p>}
             </div>
             {labels.length > 0 ? (
               <div className="mt-3 flex flex-wrap gap-1.5">

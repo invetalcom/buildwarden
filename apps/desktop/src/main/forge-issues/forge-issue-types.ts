@@ -67,7 +67,7 @@ export interface ForgeIssueProvider {
    * Short-lived download addresses of the attachments shown in an issue and its comments, by attachment id.
    * Only hosts that hide attachments behind signed addresses implement this.
    */
-  getSignedImageUrls?(issueNumber: number): Promise<Map<string, string>>;
+  discoverSignedImages?(issueNumber: number, includeReviews: boolean, signal: AbortSignal, found: (assetId: string, url: string) => void): Promise<void>;
 }
 
 export const forgeIssueBodyPreview = (body: string): string =>

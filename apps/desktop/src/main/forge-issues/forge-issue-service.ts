@@ -21,7 +21,8 @@ import type {
 } from "@buildwarden/shared";
 import { PrReviewHttpClient, PrReviewHttpError } from "../pr-review/pr-review-http-client";
 import type { ProjectPrReviewRemoteContext } from "../pr-review/pr-review-types";
-import { loadForgeIssueImage } from "./forge-issue-images";
+import { ForgeImageAccessError, loadForgeIssueImage } from "./forge-issue-images";
+import { SignedImageLookup } from "./signed-image-lookup";
 import { readForgeIssueTemplates } from "./forge-issue-templates";
 import type { ForgeIssueListQuery, ForgeIssueProvider, ForgeIssueThread, ForgeIssueTokenAccess } from "./forge-issue-types";
 import { GithubIssueProvider, isGithubIssueContext } from "./github-issue-provider";
@@ -74,7 +75,7 @@ type ProjectSession = {
   issues: Map<number, Cached<ProjectForgeIssueDetails>>;
   metadata: Cached<ProjectForgeIssueMetadataResult> | null;
   labelColors: Map<string, string>;
-  signedImages: Map<number, Cached<Promise<Map<string, string>>>>;
+  signedImages: Map<string, Cached<SignedImageLookup>>;
   /** Counts finished writes, so a read that a write overtook can tell that its snapshot is outdated. */
   writeCount: number;
   /** Per label: a pass over the labelled issues that the next check continues. */
@@ -365,20 +366,26 @@ export class ForgeIssueService {
 
   /**
    * Downloads an image shown in an issue or comment with the project's access, so private attachments load too.
-   * Only images on the project's Git host are fetched; anything else is left to the renderer's click-to-load prompt.
+   * Only a recoverable failure allows the renderer to retry automatically with its own browser session.
    */
   async getIssueImage(projectId: string, input: GetProjectForgeIssueImageInput): Promise<ProjectForgeIssueImageResult> {
     const url = typeof input.url === "string" ? input.url.trim() : "";
     if (!url || url.length > IMAGE_URL_MAX_LENGTH) throw new Error("The image address is not valid.");
     const session = await this.getSession(projectId);
     const issueNumber = typeof input.issueNumber === "number" && Number.isInteger(input.issueNumber) && input.issueNumber > 0 ? input.issueNumber : null;
-    const dataUrl = await loadForgeIssueImage({
-      context: session.context,
-      token: session.token,
-      url,
-      resolveSignedUrl: issueNumber === null ? undefined : (assetId) => this.signedImageUrl(session, issueNumber, assetId),
-    });
-    return { dataUrl };
+    try {
+      const dataUrl = await loadForgeIssueImage({
+        context: session.context,
+        token: session.token,
+        url,
+        resolveSignedUrl: issueNumber === null ? undefined : (assetId, signal) =>
+          this.signedImageUrl(session, issueNumber, assetId, input.includeReviews === true, signal),
+      });
+      return { dataUrl };
+    } catch (error) {
+      if (error instanceof ForgeImageAccessError) return { dataUrl: null, fallback: "direct" };
+      throw error;
+    }
   }
 
   /** The issue with its conversation, for building model prompts and run context. */
@@ -553,19 +560,18 @@ export class ForgeIssueService {
    * One lookup serves every image of an issue that asks while the signed addresses are still valid.
    * An attachment missing from a lookup that is not brand new may sit in a newer comment, so that is looked up again.
    */
-  private async signedImageUrl(session: ProjectSession, issueNumber: number, assetId: string): Promise<string | null> {
-    const cached = session.signedImages.get(issueNumber);
-    if (cached && this.now() - cached.fetchedAt < SIGNED_IMAGE_CACHE_MS) {
-      const known = (await cached.value).get(assetId);
-      if (known || this.now() - cached.fetchedAt < SIGNED_IMAGE_RETRY_MS) return known ?? null;
-      const newer = session.signedImages.get(issueNumber);
-      if (newer && newer !== cached) return (await newer.value).get(assetId) ?? null;
+  private async signedImageUrl(session: ProjectSession, issueNumber: number, assetId: string, includeReviews: boolean, signal: AbortSignal): Promise<string | null> {
+    const discover = session.provider.discoverSignedImages?.bind(session.provider);
+    if (!discover || signal.aborted) return null;
+    const key = `${includeReviews ? "pull" : "issue"}:${String(issueNumber)}`;
+    const cached = session.signedImages.get(key);
+    const age = cached ? this.now() - cached.fetchedAt : Infinity;
+    if (cached && age < SIGNED_IMAGE_CACHE_MS && cached.value.canAnswer(assetId, age < SIGNED_IMAGE_RETRY_MS)) {
+      return cached.value.waitFor(assetId, signal);
     }
-    const lookup = session.provider.getSignedImageUrls
-      ? session.provider.getSignedImageUrls(issueNumber).catch(() => new Map<string, string>())
-      : Promise.resolve(new Map<string, string>());
-    session.signedImages.set(issueNumber, { value: lookup, fetchedAt: this.now() });
-    return (await lookup).get(assetId) ?? null;
+    const lookup = new SignedImageLookup((scanSignal, found) => discover(issueNumber, includeReviews, scanSignal, found));
+    session.signedImages.set(key, { value: lookup, fetchedAt: this.now() });
+    return lookup.waitFor(assetId, signal);
   }
 
   private async requireWriteSession(projectId: string): Promise<ProjectSession> {
