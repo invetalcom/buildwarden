@@ -3822,6 +3822,8 @@ export interface GetProjectForgeIssueImageInput {
   url: string;
   /** Issue the image appears in; lets the host look up a signed address for private attachments. */
   issueNumber?: number;
+  /** For a GitHub PR, also search submitted reviews and inline review comments. */
+  includeReviews?: boolean;
 }
 
 export type ProjectForgeIssueImageResult =

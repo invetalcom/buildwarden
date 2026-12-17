@@ -55,7 +55,7 @@ it("renders images in mobile request descriptions, reviews and conversation comm
     expect(getProjectForgeIssueImage).toHaveBeenCalledTimes(3);
     for (const file of ["file", "shot", "wrapped"]) {
       expect(getProjectForgeIssueImage).toHaveBeenCalledWith("project", {
-        url: `https://gitlab.example.com/group/repo/uploads/abc/${file}.png`, issueNumber: 7,
+        url: `https://gitlab.example.com/group/repo/uploads/abc/${file}.png`, issueNumber: 7, includeReviews: false,
       });
     }
     expect(container.querySelector('img[alt="Upload"]')?.getAttribute("src")).toBe(dataUrl);

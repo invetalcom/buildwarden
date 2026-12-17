@@ -384,11 +384,10 @@ export class GithubIssueProvider implements ForgeIssueProvider {
     return { url: isRecord(payload) ? recordString(payload, "html_url") : null };
   }
 
-  async getSignedImageUrls(issueNumber: number): Promise<Map<string, string>> {
+  async getSignedImageUrls(issueNumber: number, includeReviews = false): Promise<Map<string, string>> {
     // Only the rendered HTML carries the signed addresses; the Markdown has the permanent ones a browser session is needed for.
     const rendered = { headers: { Accept: "application/vnd.github.full+json" } };
     const issuePath = `${this.repoPath}/issues/${String(issueNumber)}`;
-    const commentsPath = (page: number) => `${issuePath}/comments?per_page=${String(COMMENTS_PER_PAGE)}&page=${String(page)}`;
     const urls = new Map<string, string>();
     /** Adds the addresses found in a response and returns how many entries it held. */
     const collect = (text: string): number => {
@@ -406,17 +405,21 @@ export class GithubIssueProvider implements ForgeIssueProvider {
       }
       return records.length;
     };
-    const [issue, comments] = await Promise.allSettled([this.http.text(issuePath, rendered), this.http.text(commentsPath(1), rendered)]);
-    if (issue.status === "fulfilled") collect(issue.value);
-    let count = comments.status === "fulfilled" ? collect(comments.value) : 0;
-    // Later comments are shown too (as far as the conversation is loaded), so their attachments need their page as well.
-    for (let page = 2; count === COMMENTS_PER_PAGE && page <= FORGE_ISSUE_TIMELINE_MAX_PAGES; page += 1) {
-      try {
-        count = collect(await this.http.text(commentsPath(page), rendered));
-      } catch {
-        break;
+    const collectPages = async (path: string, options: RequestInit) => {
+      for (let page = 1; page <= FORGE_ISSUE_TIMELINE_MAX_PAGES; page += 1) {
+        const text = await this.http.text(`${path}?per_page=${String(COMMENTS_PER_PAGE)}&page=${String(page)}`, options);
+        if (collect(text) < COMMENTS_PER_PAGE) break;
       }
+    };
+    const collections = [collectPages(`${issuePath}/comments`, rendered)];
+    if (includeReviews) {
+      const pullPath = `${this.repoPath}/pulls/${String(issueNumber)}`;
+      const reviewHtml = { headers: { Accept: "application/vnd.github-commitcomment.html+json" } };
+      collections.push(collectPages(`${pullPath}/reviews`, reviewHtml), collectPages(`${pullPath}/comments`, reviewHtml));
     }
+    // One inaccessible collection must not discard signed URLs from the others or from earlier pages.
+    const [issue] = await Promise.allSettled([this.http.text(issuePath, rendered), ...collections] as const);
+    if (issue.status === "fulfilled") collect(issue.value);
     if (urls.size === 0 && issue.status === "rejected") throw issue.reason;
     return urls;
   }

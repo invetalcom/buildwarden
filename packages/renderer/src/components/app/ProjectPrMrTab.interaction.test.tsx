@@ -169,7 +169,7 @@ describe("ProjectPrMrTab request actions", () => {
     expect(config.getAttribute("referrerpolicy")).toBe("no-referrer");
     expect(document.querySelector('a[href="https://example.com/explain"] > img[alt="Explain Change"]')?.getAttribute("src")).toBe(badge);
     expect(document.querySelector('img[alt="Screenshot"]')?.getAttribute("src")).toBe(dataUrl);
-    expect(getProjectForgeIssueImage).toHaveBeenCalledExactlyOnceWith(projectId, { url: attachment, issueNumber: 17 });
+    expect(getProjectForgeIssueImage).toHaveBeenCalledExactlyOnceWith(projectId, { url: attachment, issueNumber: 17, includeReviews: true });
     expect(document.body.textContent).not.toContain("Load image from");
   });
 

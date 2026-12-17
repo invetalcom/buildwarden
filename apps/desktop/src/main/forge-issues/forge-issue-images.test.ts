@@ -178,6 +178,36 @@ describe("loadForgeIssueImage", () => {
     expect(calls.filter((call) => call.url.includes("githubusercontent.com")).every((call) => !call.headers.has("authorization"))).toBe(true);
   });
 
+  it("finds private attachments in reviews and later inline comments even after an issue-only lookup", async () => {
+    const inlineId = "11111111-2222-3333-4444-555555555555";
+    const html = (id: string) => ({ body_html: `<img src="https://private-user-images.githubusercontent.com/1/2-${id}.png?jwt=abc">` });
+    const calls = stubFetch((call): Reply => {
+      const url = new URL(call.url);
+      if (url.hostname === "private-user-images.githubusercontent.com") return { body: PNG };
+      if (url.pathname.endsWith("/issues/7")) return { body: "{}" };
+      if (url.pathname.endsWith("/issues/7/comments")) return { status: 403 };
+      if (url.pathname.endsWith("/pulls/7/reviews")) return { body: JSON.stringify([html(ASSET_ID)]) };
+      if (url.pathname.endsWith("/pulls/7/comments")) {
+        return { body: JSON.stringify(url.searchParams.get("page") === "1" ? Array.from({ length: 100 }, () => ({})) : [html(inlineId)]) };
+      }
+      return { status: 404 };
+    });
+    const service = new ForgeIssueService({ resolveContext: async () => githubContext, readToken: async () => "secret", getRepoPath: () => "/nonexistent-repo", listLinks: () => [] });
+    const input = { url: ATTACHMENT_URL, issueNumber: 7 };
+    expect((await service.getIssueImage("project-1", input)).dataUrl).toBeNull();
+    expect(calls.some((call) => call.url.includes("/pulls/"))).toBe(false);
+    const [review, inline] = await Promise.all([
+      service.getIssueImage("project-1", { ...input, includeReviews: true }),
+      service.getIssueImage("project-1", { ...input, includeReviews: true, url: `https://github.com/user-attachments/assets/${inlineId}` }),
+    ]);
+    expect(review.dataUrl).toMatch(/^data:image\/png;base64,/);
+    expect(inline.dataUrl).toBe(review.dataUrl);
+    const reviewCalls = calls.filter((call) => call.url.includes("/pulls/"));
+    expect(reviewCalls).toHaveLength(3);
+    expect(reviewCalls.every((call) => call.headers.get("accept") === "application/vnd.github-commitcomment.html+json")).toBe(true);
+    expect(calls.filter((call) => call.url.includes("githubusercontent.com")).every((call) => !call.headers.has("authorization"))).toBe(true);
+  });
+
   it("finds the signed address of an attachment in a later comment", async () => {
     const signed = `https://private-user-images.githubusercontent.com/1/2-${ASSET_ID}.png?jwt=abc`;
     const calls = stubFetch((call): Reply => {

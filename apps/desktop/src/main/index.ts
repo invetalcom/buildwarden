@@ -1118,7 +1118,8 @@ const bootstrap = async (): Promise<void> => {
     (args[1].refresh === undefined || typeof args[1].refresh === "boolean"));
   const validateForgeIssueImage = defineRemoteArgsValidator<"getProjectForgeIssueImage">((args) =>
     args.length === 2 && typeof args[0] === "string" && hasRemoteStringFields(args[1], ["url"]) && isRemoteRecord(args[1]) &&
-    String(args[1].url).length <= 2_000 && (args[1].issueNumber === undefined || isRemoteIssueNumber(args[1].issueNumber)));
+    String(args[1].url).length <= 2_000 && (args[1].issueNumber === undefined || isRemoteIssueNumber(args[1].issueNumber)) &&
+    (args[1].includeReviews === undefined || typeof args[1].includeReviews === "boolean"));
   const hasValidForgeIssueFields = (input: Record<string, unknown>): boolean =>
     optionalRemoteString(input.title, 1_000) && optionalRemoteString(input.body, 200_000) &&
     (input.labels === undefined || isRemoteStringList(input.labels, 50)) &&

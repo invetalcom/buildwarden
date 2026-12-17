@@ -74,7 +74,7 @@ type ProjectSession = {
   issues: Map<number, Cached<ProjectForgeIssueDetails>>;
   metadata: Cached<ProjectForgeIssueMetadataResult> | null;
   labelColors: Map<string, string>;
-  signedImages: Map<number, Cached<Promise<Map<string, string>>>>;
+  signedImages: Map<string, Cached<Promise<Map<string, string>>>>;
   /** Counts finished writes, so a read that a write overtook can tell that its snapshot is outdated. */
   writeCount: number;
   /** Per label: a pass over the labelled issues that the next check continues. */
@@ -377,7 +377,7 @@ export class ForgeIssueService {
         context: session.context,
         token: session.token,
         url,
-        resolveSignedUrl: issueNumber === null ? undefined : (assetId) => this.signedImageUrl(session, issueNumber, assetId),
+        resolveSignedUrl: issueNumber === null ? undefined : (assetId) => this.signedImageUrl(session, issueNumber, assetId, input.includeReviews === true),
       });
       return { dataUrl };
     } catch (error) {
@@ -558,18 +558,19 @@ export class ForgeIssueService {
    * One lookup serves every image of an issue that asks while the signed addresses are still valid.
    * An attachment missing from a lookup that is not brand new may sit in a newer comment, so that is looked up again.
    */
-  private async signedImageUrl(session: ProjectSession, issueNumber: number, assetId: string): Promise<string | null> {
-    const cached = session.signedImages.get(issueNumber);
+  private async signedImageUrl(session: ProjectSession, issueNumber: number, assetId: string, includeReviews: boolean): Promise<string | null> {
+    const key = `${includeReviews ? "pull" : "issue"}:${String(issueNumber)}`;
+    const cached = session.signedImages.get(key);
     if (cached && this.now() - cached.fetchedAt < SIGNED_IMAGE_CACHE_MS) {
       const known = (await cached.value).get(assetId);
       if (known || this.now() - cached.fetchedAt < SIGNED_IMAGE_RETRY_MS) return known ?? null;
-      const newer = session.signedImages.get(issueNumber);
+      const newer = session.signedImages.get(key);
       if (newer && newer !== cached) return (await newer.value).get(assetId) ?? null;
     }
     const lookup = session.provider.getSignedImageUrls
-      ? session.provider.getSignedImageUrls(issueNumber).catch(() => new Map<string, string>())
+      ? session.provider.getSignedImageUrls(issueNumber, includeReviews).catch(() => new Map<string, string>())
       : Promise.resolve(new Map<string, string>());
-    session.signedImages.set(issueNumber, { value: lookup, fetchedAt: this.now() });
+    session.signedImages.set(key, { value: lookup, fetchedAt: this.now() });
     return (await lookup).get(assetId) ?? null;
   }
 
