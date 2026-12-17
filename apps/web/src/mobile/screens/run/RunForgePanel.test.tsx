@@ -27,7 +27,14 @@ it("renders images in mobile request descriptions, reviews and conversation comm
     onRunForgeRequestChanged: () => vi.fn(),
     getProjectForgeIssueImage,
     getRunForgeRequestDetails: async () => ({
-      summary, request: { ...summary, description: "![Upload](/uploads/abc/file.png)" },
+      summary, request: { ...summary, description: [
+        "![Upload](/uploads/abc/file.png) ![Screenshot][shot] ![Wrapped][wrapped] ![Local][local]",
+        "",
+        "[shot]: /uploads/abc/shot.png",
+        "[wrapped]:",
+        "  </uploads/abc/wrapped.png> \"Preview\"",
+        "[local]: /other/local.png",
+      ].join("\n") },
       activity: [
         { id: "comment", kind: "comment", title: "commented", body: `![Explain Change](${badge})` },
         { id: "approval", kind: "review", author: { username: "Sam" }, title: "reviewed: approved", body: "Looks good" },
@@ -45,10 +52,16 @@ it("renders images in mobile request descriptions, reviews and conversation comm
         <RunForgePanel run={run} initialSummary={summary} onChanged={vi.fn()} />
       </MobileAppProvider>,
     ));
-    expect(getProjectForgeIssueImage).toHaveBeenCalledExactlyOnceWith("project", {
-      url: "https://gitlab.example.com/group/repo/uploads/abc/file.png", issueNumber: 7,
-    });
+    expect(getProjectForgeIssueImage).toHaveBeenCalledTimes(3);
+    for (const file of ["file", "shot", "wrapped"]) {
+      expect(getProjectForgeIssueImage).toHaveBeenCalledWith("project", {
+        url: `https://gitlab.example.com/group/repo/uploads/abc/${file}.png`, issueNumber: 7,
+      });
+    }
     expect(container.querySelector('img[alt="Upload"]')?.getAttribute("src")).toBe(dataUrl);
+    expect(container.querySelector('img[alt="Screenshot"]')?.getAttribute("src")).toBe(dataUrl);
+    expect(container.querySelector('img[alt="Wrapped"]')?.getAttribute("src")).toBe(dataUrl);
+    expect(container.querySelector('img[alt="Local"]')).toBeNull();
     expect(container.querySelector('img[alt="Review"]')).toBeNull();
     const feedback = [...container.querySelectorAll("details")].find((section) => section.querySelector("summary")?.textContent?.includes("Feedback"))!;
     await act(() => {

@@ -3850,6 +3850,8 @@ export const absolutizeForgeIssueUploads = (markdown: string, provider: ProjectF
   const base = webBaseUrl.replace(/\/+$/, "");
   return markdown
     .replace(/(\]\()(\/uploads\/[^)\s]+)/g, (_match, open: string, path: string) => `${open}${base}${path}`)
+    // Reference definitions can put the destination on the next line or enclose it in angle brackets.
+    .replace(/(\]:[ \t]*(?:\r?\n[ \t]*)?<?)(?=\/uploads\/)/g, (_match, open: string) => `${open}${base}`)
     .replace(/(\bsrc=["'])(\/uploads\/[^"']+)/g, (_match, open: string, path: string) => `${open}${base}${path}`);
 };
 
