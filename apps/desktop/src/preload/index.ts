@@ -13,7 +13,7 @@ import {
   type ContinueRunInput,
   type DataBackupExportInput,
   type DataBackupImportInput,
-  type DesktopApi,
+  type ElectronPreloadApi,
   type FollowUpChatOptions,
   type FollowUpDelivery,
   type FollowUpQueueAction,
@@ -101,7 +101,7 @@ const invoke = async (channel: string, ...args: unknown[]): Promise<any> => {
   }
 };
 
-const api: DesktopApi = {
+const api: ElectronPreloadApi = {
   getAttentionInbox: () => invoke(IPC_CHANNELS.getAttentionInbox),
   acknowledgeAttentionItem: (itemId) => invoke(IPC_CHANNELS.acknowledgeAttentionItem, itemId),
   acknowledgeAttentionItems: (itemIds) => invoke(IPC_CHANNELS.acknowledgeAttentionItems, itemIds),

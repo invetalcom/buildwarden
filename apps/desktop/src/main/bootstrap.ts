@@ -98,6 +98,5 @@ if (!primaryInstance) {
   // Keep this dynamic boundary: static application imports compile before caching
   // is enabled. Await it so Electron's pre-ready initialization retains its order.
   await import("./index");
-  setImmediate(flushCompileCacheSafely).unref();
   app.on("will-quit", flushCompileCacheSafely);
 }

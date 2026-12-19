@@ -1,10 +1,10 @@
 /// <reference types="vite/client" />
 
-import type { DesktopApi } from "@buildwarden/shared";
+import type { ElectronPreloadApi } from "@buildwarden/shared";
 
 declare global {
   interface Window {
-    buildwarden: DesktopApi;
+    buildwarden: ElectronPreloadApi;
   }
 }
 

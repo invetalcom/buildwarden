@@ -1,5 +1,5 @@
 import { withComposerDraftCleanup } from "./composer-draft-cleanup";
-import type { DesktopApi } from "@buildwarden/shared";
+import type { AppSnapshot, DesktopApi, ElectronPreloadApi } from "@buildwarden/shared";
 
 export interface BuildWardenClientCapabilities {
   platform: "electron" | "web";
@@ -80,9 +80,14 @@ const ELECTRON_CAPABILITIES: Readonly<BuildWardenClientCapabilities> = Object.fr
   liveEvents: true,
 });
 
-export const createElectronBuildWardenClient = (api: DesktopApi): BuildWardenClient =>
+const decodeSnapshot = (value: string | AppSnapshot): AppSnapshot =>
+  typeof value === "string" ? JSON.parse(value) as AppSnapshot : value;
+
+export const createElectronBuildWardenClient = (api: ElectronPreloadApi | DesktopApi): BuildWardenClient =>
   withComposerDraftCleanup(Object.freeze({
     ...api,
+    getSnapshot: async () => decodeSnapshot(await api.getSnapshot()),
+    refreshSnapshot: async () => decodeSnapshot(await api.refreshSnapshot()),
     draftScopeId: "desktop",
     capabilities: ELECTRON_CAPABILITIES,
   }), "desktop");

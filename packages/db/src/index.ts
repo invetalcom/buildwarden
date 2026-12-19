@@ -181,6 +181,45 @@ const RUN_PREVIEW_FLAGS_SQL = `(length(prompt) > 500 or length(coalesce(goal_tex
   or length(coalesce(summary, '')) > 500 or length(coalesce(error_message, '')) > 500) as textIsPreview,
   (length(prompt) > 500) as promptIsPreview,`;
 
+const runListSelect = (summaryOnly: boolean) => `
+  select
+    ${summaryOnly ? RUN_PREVIEW_FLAGS_SQL : ""}
+    id,
+    project_id as projectId,
+    provider_account_id as providerAccountId,
+    model_id as modelId,
+    harness_type as harnessType,
+    run_mode as mode,
+    workspace_type as workspaceType,
+    workspace_vcs as workspaceVcs,
+    ${summaryOnly ? "substr(prompt, 1, 500)" : "prompt"} as prompt,
+    ${SESSION_TITLE_SQL}
+    ${summaryOnly ? "substr(goal_text, 1, 500)" : "goal_text"} as goalText,
+    status,
+    branch_name as branchName,
+    worktree_path as worktreePath,
+    ${summaryOnly ? "substr(summary, 1, 500)" : "summary"} as summary,
+    ${summaryOnly ? "substr(error_message, 1, 500)" : "error_message"} as errorMessage,
+    last_provider_response_id as lastProviderResponseId,
+    input_tokens as inputTokens,
+    output_tokens as outputTokens,
+    list_visibility as listVisibility,
+    run_kind as kind,
+    lab_thread_id as labThreadId,
+    parent_run_id as parentRunId,
+    root_run_id as rootRunId,
+    lineage_title as lineageTitle,
+    project_task_id as projectTaskId,
+    automation_id as automationId,
+    delegation_enabled as delegationEnabled,
+    created_at as createdAt,
+    updated_at as updatedAt,
+    started_at as startedAt,
+    finished_at as finishedAt,
+    s.last_user_input_at as lastUserInputAt,
+    s.pending_user_input_request as pendingUserInputRequest
+  from runs left join run_list_summaries s on s.run_id = runs.id`;
+
 const ORCHESTRATION_SELECT = `select id, project_id as projectId, coordinator_run_id as coordinatorRunId, status,
   team_snapshot_json as teamSnapshotJson, wake_mode as wakeMode, wake_task_ids_json as wakeTaskIdsJson,
   last_event_sequence as lastEventSequence, last_delivered_sequence as lastDeliveredSequence,
@@ -2549,6 +2588,7 @@ export class BuildWardenDatabase {
        (select count(*) from project_lab_events where thread_id = project_lab_threads.id) as eventCount
        from project_lab_threads where project_id = ? order by created_at desc`, [projectId],
     );
+    if (threads.length === 0) return [];
     const runsById = new Map(runs.map((run) => [run.id, run]));
     return threads.map(({ eventCount, ...thread }) => ({
       thread, eventCount,
@@ -4196,19 +4236,9 @@ export class BuildWardenDatabase {
     );
   }
 
-  private loadRunListSummaries(runs: DerivedRunStateSource[]): Map<string, RunListSummaryState> {
+  /** Only old or invalidated runs lack a joined summary and need their full text. */
+  private backfillRunListSummaries(missing: DerivedRunStateSource[]): Map<string, RunListSummaryState> {
     const summaries = new Map<string, RunListSummaryState>();
-    for (const batch of chunkValues(runs.map((run) => run.id))) {
-      const rows = this.all<{ runId: string; lastUserInputAt: string; pendingUserInputRequest: number }>(
-        `select run_id as runId, last_user_input_at as lastUserInputAt,
-         pending_user_input_request as pendingUserInputRequest from run_list_summaries
-         where run_id in (${batch.map(() => "?").join(", ")})`,
-        batch,
-      );
-      for (const row of rows) summaries.set(row.runId, { ...row, pendingUserInputRequest: Boolean(row.pendingUserInputRequest) });
-    }
-    // Older databases backfill once. Edited/deleted history invalidates only its own run.
-    const missing = runs.filter((run) => !summaries.has(run.id));
     const sources = chunkValues(missing.map((run) => run.id)).flatMap((batch) => this.all<DerivedRunStateSource>(
       `select id, prompt, goal_text as goalText, created_at as createdAt from runs
        where id in (${batch.map(() => "?").join(", ")})`, batch,
@@ -4231,7 +4261,7 @@ export class BuildWardenDatabase {
       return [];
     }
 
-    const derivedByRunId = this.loadRunListSummaries(runs);
+    const derivedByRunId = this.backfillRunListSummaries(runs.filter((run) => run.lastUserInputAt == null));
     const runIds = runs.map((run) => run.id);
     const forgeByRunId = new Map<string, RunForgeRequestSummary>();
     const watchByRunId = new Map<string, PrWatchView>();
@@ -4264,8 +4294,8 @@ export class BuildWardenDatabase {
         ...(run.textIsPreview !== undefined ? { textIsPreview: Boolean(run.textIsPreview), promptIsPreview: Boolean(run.promptIsPreview) } : {}),
         forgeRequest: forgeByRunId.get(run.id) ?? null,
         prWatch: watchByRunId.get(run.id) ?? null,
-        pendingUserInputRequest: derived?.pendingUserInputRequest ?? false,
-        lastUserInputAt: derived?.lastUserInputAt ?? run.createdAt,
+        pendingUserInputRequest: derived?.pendingUserInputRequest ?? Boolean(run.pendingUserInputRequest),
+        lastUserInputAt: derived?.lastUserInputAt ?? run.lastUserInputAt ?? run.createdAt,
       };
     });
   }
@@ -4299,46 +4329,7 @@ export class BuildWardenDatabase {
   }
 
   getRun(id: string): RunRecord {
-    const run = this.first<RunRecord>(
-      `
-      select
-        id,
-        project_id as projectId,
-        provider_account_id as providerAccountId,
-        model_id as modelId,
-        harness_type as harnessType,
-        run_mode as mode,
-        workspace_type as workspaceType,
-        workspace_vcs as workspaceVcs,
-        prompt,
-        ${SESSION_TITLE_SQL}
-        goal_text as goalText,
-        status,
-        branch_name as branchName,
-        worktree_path as worktreePath,
-        summary,
-        error_message as errorMessage,
-        last_provider_response_id as lastProviderResponseId,
-        input_tokens as inputTokens,
-        output_tokens as outputTokens,
-        list_visibility as listVisibility,
-        run_kind as kind,
-        lab_thread_id as labThreadId,
-        parent_run_id as parentRunId,
-        root_run_id as rootRunId,
-        lineage_title as lineageTitle,
-        project_task_id as projectTaskId,
-        automation_id as automationId,
-        delegation_enabled as delegationEnabled,
-        created_at as createdAt,
-        updated_at as updatedAt,
-        started_at as startedAt,
-        finished_at as finishedAt
-      from runs
-      where id = ?
-      `,
-      [id],
-    );
+    const run = this.first<RunRecord>(`${runListSelect(false)} where id = ?`, [id]);
 
     if (!run) {
       throw new Error(`Run not found: ${id}`);
@@ -4975,45 +4966,7 @@ export class BuildWardenDatabase {
   listRunsForProject(projectId: string, summaryOnly: true): RunListItem[];
   listRunsForProject(projectId: string, summaryOnly = false): RunListItem[] {
     return this.withDerivedRunStates(this.all<RunListItem>(
-      `
-      select
-        ${summaryOnly ? RUN_PREVIEW_FLAGS_SQL : ""}
-        id,
-        project_id as projectId,
-        provider_account_id as providerAccountId,
-        model_id as modelId,
-        harness_type as harnessType,
-        run_mode as mode,
-        workspace_type as workspaceType,
-        workspace_vcs as workspaceVcs,
-        ${summaryOnly ? "substr(prompt, 1, 500)" : "prompt"} as prompt,
-        ${SESSION_TITLE_SQL}
-        ${summaryOnly ? "substr(goal_text, 1, 500)" : "goal_text"} as goalText,
-        status,
-        branch_name as branchName,
-        worktree_path as worktreePath,
-        ${summaryOnly ? "substr(summary, 1, 500)" : "summary"} as summary,
-        ${summaryOnly ? "substr(error_message, 1, 500)" : "error_message"} as errorMessage,
-        last_provider_response_id as lastProviderResponseId,
-        input_tokens as inputTokens,
-        output_tokens as outputTokens,
-        list_visibility as listVisibility,
-        run_kind as kind,
-        lab_thread_id as labThreadId,
-        parent_run_id as parentRunId,
-        root_run_id as rootRunId,
-        lineage_title as lineageTitle,
-        project_task_id as projectTaskId,
-        automation_id as automationId,
-        delegation_enabled as delegationEnabled,
-        created_at as createdAt,
-        updated_at as updatedAt,
-        started_at as startedAt,
-        finished_at as finishedAt
-      from runs
-      where project_id = ?
-      order by created_at desc
-      `,
+      `${runListSelect(summaryOnly)} where project_id = ? order by created_at desc`,
       [projectId],
     ));
   }
@@ -5030,45 +4983,8 @@ export class BuildWardenDatabase {
     for (const batch of chunkValues(uniqueRunIds)) {
       const placeholders = batch.map(() => "?").join(", ");
       runs.push(
-        ...this.all<RunRecord>(
-          `
-          select
-        ${summaryOnly ? RUN_PREVIEW_FLAGS_SQL : ""}
-            id,
-            project_id as projectId,
-            provider_account_id as providerAccountId,
-            model_id as modelId,
-            harness_type as harnessType,
-            run_mode as mode,
-            workspace_type as workspaceType,
-            workspace_vcs as workspaceVcs,
-            ${summaryOnly ? "substr(prompt, 1, 500)" : "prompt"} as prompt,
-            ${SESSION_TITLE_SQL}
-            ${summaryOnly ? "substr(goal_text, 1, 500)" : "goal_text"} as goalText,
-            status,
-            branch_name as branchName,
-            worktree_path as worktreePath,
-            ${summaryOnly ? "substr(summary, 1, 500)" : "summary"} as summary,
-            ${summaryOnly ? "substr(error_message, 1, 500)" : "error_message"} as errorMessage,
-            last_provider_response_id as lastProviderResponseId,
-            input_tokens as inputTokens,
-            output_tokens as outputTokens,
-            list_visibility as listVisibility,
-            run_kind as kind,
-            lab_thread_id as labThreadId,
-            parent_run_id as parentRunId,
-            root_run_id as rootRunId,
-            lineage_title as lineageTitle,
-            project_task_id as projectTaskId,
-            automation_id as automationId,
-            delegation_enabled as delegationEnabled,
-            created_at as createdAt,
-            updated_at as updatedAt,
-            started_at as startedAt,
-            finished_at as finishedAt
-          from runs
-          where id in (${placeholders})
-          `,
+        ...this.all<RunListItem>(
+          `${runListSelect(summaryOnly)} where id in (${placeholders})`,
           batch,
         ),
       );

@@ -1,4 +1,4 @@
-import type { AppSnapshot, DesktopApi } from "@buildwarden/shared";
+import type { AppSnapshot, DesktopApi, ElectronPreloadApi } from "@buildwarden/shared";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -13,6 +13,16 @@ import {
 } from "./buildwarden-client-core";
 
 describe("BuildWarden client boundary", () => {
+  it("decodes both snapshot responses after crossing the isolated bridge", async () => {
+    const snapshot = { projects: [], settings: { theme: "🌙" }, selectedRunId: null };
+    const client = createElectronBuildWardenClient({
+      getSnapshot: async () => JSON.stringify(snapshot),
+      refreshSnapshot: async () => JSON.stringify({ ...snapshot, selectedRunId: "next" }),
+    } as ElectronPreloadApi);
+    expect(await client.getSnapshot()).toEqual(snapshot);
+    expect(await client.refreshSnapshot()).toEqual({ ...snapshot, selectedRunId: "next" });
+  });
+
   it("adapts the preload API without changing the Electron transport", async () => {
     const getSnapshot = vi.fn(async () => ({ projects: [] }) as unknown as AppSnapshot);
     const client = createElectronBuildWardenClient({ getSnapshot } as unknown as DesktopApi);

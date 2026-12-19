@@ -4,6 +4,7 @@
 //   windowMs       the main window's first paint (`ready-to-show`)
 //   contentMs      the app shell with its first page, after the first snapshot
 //   interactiveMs  the page answering within 50 ms, so typing is not held up by startup work
+//   refreshMs      populated profile only, median of five snapshot reads after startup
 // Inspector attachment time and OS process creation are excluded. No production files change.
 // --runs=N repeats each scenario and prints the median.
 import { DatabaseSync } from "node:sqlite";
@@ -19,10 +20,12 @@ const root = mkdtempSync(join(tmpdir(), "bw-benchmark-"));
 console.log(`Isolated profiles retained at ${root}`);
 
 /** Runs inside the app's main process, before its bootstrap code. */
-function instrument(executablePath, profilePath) {
+function instrument(executablePath, profilePath, measureRefresh) {
   const require = process.getBuiltinModule("module").createRequire(executablePath);
   const { app, BrowserWindow } = require("electron");
   app.setPath("userData", profilePath);
+  // A benchmark copy must never take over the installed app's deep links.
+  app.setAsDefaultProtocolClient = () => true;
   BrowserWindow.prototype.show = function () {};
   const started = performance.now();
   const since = () => Math.round(performance.now() - started);
@@ -36,7 +39,7 @@ function instrument(executablePath, profilePath) {
     console.error(`BW_STARTUP_RESULT ${JSON.stringify({ readyMs, ...result, packaged: app.isPackaged })}`);
     app.quit();
   };
-  // A fresh profile also opens a hidden window that migrates old storage; only the app window counts.
+  // Older versions can open a hidden storage migration window. Only the app window counts.
   app.on("browser-window-created", (_event, window) => {
     window.webContents.setBackgroundThrottling(false);
     // Some already-visible native windows never emit ready-to-show. Track paint
@@ -71,7 +74,21 @@ function instrument(executablePath, profilePath) {
         }
         if (contentMs === undefined) report({ windowMs, error: "The first page did not show within 15 s." });
         else if (interactiveMs === undefined) report({ windowMs, contentMs, error: "The page did not answer within 50 ms for 15 s." });
-        else report({ windowMs, contentMs, interactiveMs });
+        else if (measureRefresh) {
+          const refreshMs = await run(`(async () => {
+            const samples = [];
+            for (let i = 0; i < 5; i++) {
+              const start = performance.now();
+              const value = await window.buildwarden.refreshSnapshot();
+              // Include decoding on newer builds and support the old object bridge for comparisons.
+              const snapshot = typeof value === "string" ? JSON.parse(value) : value;
+              if (snapshot.projects[0]?.runs.length !== 5000) throw new Error("Missing benchmark runs");
+              samples.push(performance.now() - start);
+            }
+            return Math.round(samples.sort((a, b) => a - b)[2]);
+          })()`);
+          report({ windowMs, contentMs, interactiveMs, refreshMs });
+        } else report({ windowMs, contentMs, interactiveMs });
       } catch (error) {
         report({ windowMs, error: String(error) });
       }
@@ -79,7 +96,7 @@ function instrument(executablePath, profilePath) {
   });
 }
 
-async function measure(profile, disabled) {
+async function measure(profile, disabled, measureRefresh) {
   mkdirSync(profile, { recursive: true });
   const env = { ...process.env, APPDATA: profile, LOCALAPPDATA: profile };
   delete env.ELECTRON_RUN_AS_NODE;
@@ -138,7 +155,7 @@ async function measure(profile, disabled) {
         if (!appScripts.has(frame?.location.scriptId)) { await send("Debugger.resume"); return; }
         const setup = await send("Debugger.evaluateOnCallFrame", {
           callFrameId: frame.callFrameId,
-          expression: `(${instrument.toString()})(${JSON.stringify(executable)}, ${JSON.stringify(profile)})`,
+          expression: `(${instrument.toString()})(${JSON.stringify(executable)}, ${JSON.stringify(profile)}, ${measureRefresh})`,
         });
         if (setup.error || setup.result?.exceptionDetails) {
           failure = new Error(JSON.stringify(setup)); child.kill(); return;
@@ -206,13 +223,13 @@ for (let index = 0; index < runs; index += 1) {
   for (const { label, profile, disabled } of scenarios) {
     const path = join(root, `${profile}-${index}`);
     if (label === "populated") populate(path);
-    const result = await measure(path, disabled);
+    const result = await measure(path, disabled, label === "populated");
     samples.get(label).push(result);
     if (runs > 1) console.log(JSON.stringify({ label, run: index + 1, ...result }));
   }
 }
 for (const { label } of scenarios) {
   const results = samples.get(label);
-  const summary = Object.fromEntries(["readyMs", "windowMs", "contentMs", "interactiveMs"].map((key) => [key, median(results.map((result) => result[key]))]));
+  const summary = Object.fromEntries(["readyMs", "windowMs", "contentMs", "interactiveMs", "refreshMs"].map((key) => [key, median(results.map((result) => result[key]))]));
   console.log(JSON.stringify({ label, ...(runs > 1 ? { median: true, runs } : {}), ...summary, packaged: results[0].packaged }));
 }

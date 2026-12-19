@@ -1,6 +1,6 @@
 import { InstanceBadge, useInstanceContext } from "../../lib/instance-context";
 import { parseScopedId } from "../../lib/instance-identity";
-import { useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from "react";
 import { ChevronDown, ChevronRight, MoreHorizontal, Plus, Tag } from "lucide-react";
 import { DEFAULT_RUN_SECTION_COLOR, UNCATEGORIZED_RUN_SECTION_ID, type AppSnapshot, type RunOrganizationSnapshot, type SidebarRunEntrySize } from "@buildwarden/shared";
 import { useBuildWardenClient } from "../../lib/buildwarden-client";
@@ -14,6 +14,7 @@ import { buildSidebarRunSections, EMPTY_RUN_ORGANIZATION, SIDEBAR_RUN_VIEWS, typ
 import { SidebarOrganizerDialog, SidebarRunOrganizationForm, SidebarSectionColorForm, SidebarSectionNameForm } from "./SidebarRunOrganizer";
 import { SidebarRunViewFilter } from "./SidebarRunViewFilter";
 import { SidebarRunFilterMenu } from "./SidebarRunFilterMenu";
+import { SidebarRunList } from "./SidebarRunList";
 
 const PREFERENCE_KEY = "buildwarden:sidebar-run-sections";
 const SECTION_HEADER_STYLES: Record<SidebarRunEntrySize, { button: string; title: string; icon: string; dot: string; count: string }> = {
@@ -112,7 +113,8 @@ export const SidebarRunSections = ({ projects, organization = EMPTY_RUN_ORGANIZA
   const sections = useMemo(() => buildSidebarRunSections({ projects: filteredProjects, organization, view: preferences.view,
     tag, hideActiveRuns, recentDays: recentRunDays, expandedRunIds, uncategorizedFirst, includeOlderRuns: preferences.includeOlderRuns, now }),
   [filteredProjects, organization, preferences.view, preferences.includeOlderRuns, tag, hideActiveRuns, recentRunDays, expandedRunIds, uncategorizedFirst, now]);
-  const counts = useMemo(() => Object.fromEntries(SIDEBAR_RUN_VIEWS.map(({ id }) => [id,
+  // Building all four hierarchies is only useful while the status menu is open.
+  const getCounts = useCallback(() => Object.fromEntries(SIDEBAR_RUN_VIEWS.map(({ id }) => [id,
     buildSidebarRunSections({ projects: filteredProjects, organization, view: id, tag, hideActiveRuns, recentDays: recentRunDays,
       expandedRunIds: new Set(), includeOlderRuns: preferences.includeOlderRuns, now }).reduce((count, section) => count + section.count, 0)])),
   [filteredProjects, organization, tag, hideActiveRuns, recentRunDays, preferences.includeOlderRuns, now]);
@@ -209,7 +211,7 @@ export const SidebarRunSections = ({ projects, organization = EMPTY_RUN_ORGANIZA
         optionClassName="px-2 py-1.5 text-xs" maxMenuHeightPx={280}
         searchable={projects.length > 8} searchPlaceholder="Find project…" searchAriaLabel="Find project"
         options={[{ value: "", label: "All projects" }, ...projects.map((entry) => ({ value: entry.project.id, label: `${entry.project.name}${instances ? ` · ${instances.instances.find((host) => host.id === parseScopedId(entry.project.id)?.instanceId)?.label ?? "Unknown instance"}` : ""}` }))]} />
-      <SidebarRunViewFilter value={preferences.view} counts={counts} includeOlderRuns={preferences.includeOlderRuns}
+      <SidebarRunViewFilter value={preferences.view} getCounts={getCounts} includeOlderRuns={preferences.includeOlderRuns}
         onIncludeOlderRunsChange={(includeOlderRuns) => updatePreferences({ includeOlderRuns })}
         onChange={(view) => updatePreferences({ view })} />
       <SidebarRunFilterMenu value={tag} onChange={(nextTag) => updatePreferences({ tag: nextTag })} icon={Tag}
@@ -264,9 +266,11 @@ export const SidebarRunSections = ({ projects, organization = EMPTY_RUN_ORGANIZA
               {projectExpanded ? <ChevronDown className="size-3 shrink-0" /> : <ChevronRight className="size-3 shrink-0" />}
               <span className={cn("min-w-0 flex-1 truncate font-medium", headerStyles.title)}>{project.project.name}</span><span data-ui="count" className="rounded-full px-1 font-mono text-[10px]">{count}</span>
             </button>
-            {projectExpanded && <div className={runRowGapClassName}>{rows.map((row) => renderRun(project, row, false))}</div>}
+            {projectExpanded && <SidebarRunList className={runRowGapClassName} rows={rows} runId={(row) => row.run.id}
+              renderRow={(row) => renderRun(project, row, false)} />}
           </div>;
-        }) : <div className={runRowGapClassName}>{section.flatRows.map(({ project, row }) => renderRun(project, row, true))}</div>)}
+        }) : <SidebarRunList className={runRowGapClassName} rows={section.flatRows} runId={({ row }) => row.run.id}
+          renderRow={({ project, row }) => renderRun(project, row, true)} />)}
         {!collapsed && section.id === UNCATEGORIZED_RUN_SECTION_ID && (section.hiddenOlderRunCount > 0 || preferences.includeOlderRuns) &&
           <button type="button" className="mt-1 w-full rounded px-2 py-1 text-left text-[10px] text-[var(--ec-muted)] hover:bg-[var(--ec-hover)] hover:text-[var(--ec-text)]"
             onClick={() => updatePreferences({ includeOlderRuns: !preferences.includeOlderRuns })}>
