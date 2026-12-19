@@ -23,7 +23,8 @@ import { ChatTranscript } from "./ChatTranscript";
 import { RunComposer } from "./RunComposer";
 import { useBuildWardenClient } from "../../lib/buildwarden-client";
 import { buildRunReasoningInput } from "./app-model";
-import { applyLiveChatEventToDetail, chatEventNeedsDetailRefresh, readQueuedFollowUpsFromEvent } from "../../lib/live-state";
+import { applyLiveChatEventToDetail, chatEventNeedsDetailRefresh, mergeOrderedRecords, mergeRefreshedHistoryPage, readQueuedFollowUpsFromEvent } from "../../lib/live-state";
+import { Button } from "../ui/button";
 import { useChatFollowUpQueue } from "../../lib/use-chat-follow-up-queue";
 import { FollowUpQueuePanel } from "./FollowUpQueuePanel";
 import { useComposerDraftControls } from "../../lib/use-composer-draft";
@@ -58,6 +59,7 @@ interface RunChatPanelProps {
  */
 export const RunChatPanel = ({ runId, projectId, defaultModelId, modelOptions, keyboardShortcuts }: RunChatPanelProps) => {
   const [detail, setDetail] = useState<ChatDetail | null>(null);
+  const [loadingEarlier, setLoadingEarlier] = useState(false);
   const [pendingOptimisticStep, setPendingOptimisticStep] = useState<ChatDetail["steps"][number] | null>(null);
   const draft = useComposerDraftControls("run-chat", runId);
   const { setPrompt, files, setFiles } = draft;
@@ -70,9 +72,11 @@ export const RunChatPanel = ({ runId, projectId, defaultModelId, modelOptions, k
   const transcriptEndRef = useRef<HTMLDivElement>(null);
   const chatIdRef = useLatestRef<string | null>(detail?.chat.id ?? null);
   const loadRequestRef = useRef(0);
+  const historyRequestRef = useRef(0);
   const activeLoadRequestRef = useRef<number | null>(null);
   const liveEventRevisionRef = useRef(0);
   const recentLiveEventsRef = useRef<Array<{ revision: number; event: ChatEvent }>>([]);
+  const suppressNextAutoScrollRef = useRef(false);
 
   const buildwarden = useBuildWardenClient();
 
@@ -118,17 +122,58 @@ export const RunChatPanel = ({ runId, projectId, defaultModelId, modelOptions, k
         : null;
       recentLiveEventsRef.current = recentLiveEventsRef.current.filter(({ revision }) => revision > revisionAtCompletion);
       chatIdRef.current = merged?.chat.id ?? null;
-      setDetail(merged);
+      setDetail((current) => {
+        if (!merged || !current || current.chat.id !== merged.chat.id) return merged;
+        const mergedHistory = mergeRefreshedHistoryPage(current, merged);
+        return { ...merged, steps: mergedHistory.steps, historyPage: mergedHistory.historyPage };
+      });
     } finally {
       if (activeLoadRequestRef.current === requestId) activeLoadRequestRef.current = null;
     }
   }, [buildwarden, chatIdRef, runId]);
 
+  const loadEarlierHistory = useCallback(async () => {
+    const chatId = detail?.chat.id;
+    const page = detail?.historyPage;
+    if (!chatId || !page?.hasMore || !page.beforeCursor || loadingEarlier) return;
+    const container = transcriptRef.current;
+    const previousHeight = container?.scrollHeight ?? 0;
+    const previousTop = container?.scrollTop ?? 0;
+    const request = { beforeCursor: page.beforeCursor, snapshotRevision: page.snapshotRevision };
+    const requestId = ++historyRequestRef.current;
+    suppressNextAutoScrollRef.current = true;
+    setLoadingEarlier(true);
+    try {
+      const result = await buildwarden.getEarlierChatHistory(chatId, request);
+      if (historyRequestRef.current !== requestId) return;
+      if (result.stale) {
+        await loadRunChat();
+        return;
+      }
+      setDetail((current) =>
+        current?.chat.id === chatId && current.historyPage?.beforeCursor === request.beforeCursor
+          ? { ...current, steps: mergeOrderedRecords(current.steps, result.steps), historyPage: result.page }
+          : current,
+      );
+      await new Promise<void>((resolve) => window.requestAnimationFrame(() => resolve()));
+      const currentContainer = transcriptRef.current;
+      if (currentContainer) {
+        currentContainer.scrollTop = previousTop + (currentContainer.scrollHeight - previousHeight);
+      }
+    } catch (e) {
+      notifyError(e instanceof Error ? e.message : "Could not load earlier turns.");
+    } finally {
+      if (historyRequestRef.current === requestId) setLoadingEarlier(false);
+    }
+  }, [buildwarden, detail?.chat.id, detail?.historyPage, loadRunChat, loadingEarlier]);
+
   useEffect(() => {
     loadRequestRef.current += 1;
+    historyRequestRef.current += 1;
     recentLiveEventsRef.current = [];
     liveEventRevisionRef.current = 0;
     chatIdRef.current = null;
+    setLoadingEarlier(false);
     setDetail(null);
     void loadRunChat();
   }, [chatIdRef, loadRunChat]);
@@ -212,6 +257,10 @@ export const RunChatPanel = ({ runId, projectId, defaultModelId, modelOptions, k
   }, [runId, hasTranscript]);
 
   useEffect(() => {
+    if (suppressNextAutoScrollRef.current) {
+      suppressNextAutoScrollRef.current = false;
+      return;
+    }
     if (!pinnedToBottomRef.current) return;
     const frame = window.requestAnimationFrame(() => {
       if (pinnedToBottomRef.current) transcriptEndRef.current?.scrollIntoView({ block: "end" });
@@ -319,19 +368,28 @@ export const RunChatPanel = ({ runId, projectId, defaultModelId, modelOptions, k
           </p>
         </div>
       ) : (
-        <ChatTranscript
-          virtualized
-          readOnly={readOnly}
-          onCiteResponse={citeResponse}
-          chatId={detail?.chat.id}
-          active={Boolean(detail && ["queued", "preparing", "running"].includes(detail.chat.status))}
-          ref={transcriptRef}
-          endRef={transcriptEndRef}
-          className="app-scrollbar min-h-0 flex-1 overflow-auto px-3 py-2"
-          items={visibleSteps}
-          emptyMessage="No messages yet."
-          showLoading={isChatActive}
-        />
+        <div className="flex min-h-0 flex-1 flex-col">
+          {detail?.historyPage?.hasMore && detail.historyPage.beforeCursor ? (
+            <div className="flex shrink-0 justify-center border-b border-[var(--ec-border)] py-1">
+              <Button variant="ghost" size="sm" className="h-7 text-[11px]" onClick={() => void loadEarlierHistory()} disabled={loadingEarlier}>
+                {loadingEarlier ? "Loading earlier turns..." : "Load earlier turns"}
+              </Button>
+            </div>
+          ) : null}
+          <ChatTranscript
+            virtualized
+            readOnly={readOnly}
+            onCiteResponse={citeResponse}
+            chatId={detail?.chat.id}
+            active={Boolean(detail && ["queued", "preparing", "running"].includes(detail.chat.status))}
+            ref={transcriptRef}
+            endRef={transcriptEndRef}
+            className="app-scrollbar min-h-0 flex-1 overflow-auto px-3 py-2"
+            items={visibleSteps}
+            emptyMessage="No messages yet."
+            showLoading={isChatActive}
+          />
+        </div>
       )}
       <div className="shrink-0 border-t border-[var(--ec-border)] p-2">
         {followUpQueue.queue.length > 0 || followUpQueue.notice ? (

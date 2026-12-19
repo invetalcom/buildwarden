@@ -181,7 +181,8 @@ export class ChatService extends AppService<
 
   async getEarlierChatHistory(chatId: string, request: UserAnchoredHistoryPageRequest): Promise<ChatHistoryPage> {
     const history = this.db.getEarlierChatHistory(chatId, request);
-    return { ...history, steps: previewLargeStepContents(history.steps) };
+    const steps = history.steps.filter((step) => parseMetadataRecord(step.metadataJson).source !== RUN_CHAT_CONTEXT_SOURCE);
+    return { ...history, steps: previewLargeStepContents(steps) };
   }
 
   async getRunChat(runId: string): Promise<ChatDetail | null> {
