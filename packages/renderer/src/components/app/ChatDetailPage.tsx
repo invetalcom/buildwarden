@@ -162,7 +162,7 @@ export const ChatDetailPage = ({
   const buildwarden = useBuildWardenClient();
   const readOnly = !buildwarden.capabilities.chatMutations;
   const promptInputRef = useRef<HTMLTextAreaElement>(null);
-  const citeResponse = useResponseCitation(draft, promptInputRef, readOnly || busy);
+  const citeResponse = useResponseCitation(draft, promptInputRef, readOnly);
 
   const isChatActive = ["queued", "preparing", "running"].includes(chat.status);
   const followUpQueue = useChatFollowUpQueue({
@@ -205,13 +205,12 @@ export const ChatDetailPage = ({
       }))
       .filter(({ step, metadata }) => isVisibleChatStep(step, metadata));
   }, [steps]);
-  const activityScrollKey = useMemo(
-    () =>
-      activityEntries
-        .map(({ step }) => `${step.id}:${step.title}:${step.content.length}:${step.metadataJson.length}`)
-        .join("|"),
-    [activityEntries],
-  );
+  const activityScrollKey = useMemo(() => {
+    const last = activityEntries[activityEntries.length - 1]?.step;
+    return last
+      ? `${activityEntries.length}:${last.id}:${last.title}:${last.content.length}:${last.metadataJson.length}`
+      : "0";
+  }, [activityEntries]);
   const chatModelLabel = modelOptions.find((option) => option.id === chat.modelId)?.label
     ?? models.find((model) => model.id === chat.modelId)?.displayName
     ?? null;
@@ -248,7 +247,10 @@ export const ChatDetailPage = ({
     if (!container || !end) {
       return;
     }
-    end.scrollIntoView({ block: "end" });
+    const frame = window.requestAnimationFrame(() => {
+      if (pinnedToBottomRef.current) activityEndRef.current?.scrollIntoView({ block: "end" });
+    });
+    return () => window.cancelAnimationFrame(frame);
   }, [activityScrollKey, isChatActive, loadingEarlier]);
 
   useEffect(() => {

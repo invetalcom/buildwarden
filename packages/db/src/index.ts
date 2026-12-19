@@ -1919,7 +1919,11 @@ export class BuildWardenDatabase {
     return { runs, chats, coordinators: new Map(parents.map(({ child, coordinator }) => [child, coordinator])) };
   }
 
-  listAllChats(scope: "all" | "standalone" = "all"): ChatRecord[] {
+  listAllChats(scope: "all" | "standalone" = "all", maxPromptChars?: number): ChatRecord[] {
+    const promptSql =
+      typeof maxPromptChars === "number" && maxPromptChars > 0
+        ? `substr(prompt, 1, ${Math.floor(maxPromptChars)}) as prompt`
+        : "prompt";
     return this.all<ChatRecord>(
       `
       select
@@ -1928,7 +1932,7 @@ export class BuildWardenDatabase {
         model_id as modelId,
         run_id as runId,
         ${SESSION_TITLE_SQL}
-        prompt,
+        ${promptSql},
         status,
         last_provider_response_id as lastProviderResponseId,
         input_tokens as inputTokens,

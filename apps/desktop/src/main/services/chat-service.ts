@@ -184,10 +184,15 @@ export class ChatService extends AppService<
   async getRunChat(runId: string): Promise<ChatDetail | null> {
     const chat = this.db.getLatestChatForRun(runId);
     if (!chat) return null;
-    const detail = this.db.getChatDetail(chat.id);
+    const history = this.db.getInitialChatHistory(chat.id, { skipExistenceCheck: true });
     // The run context (up to ~94 KB of run output and diff) is for the model; transcripts hide it.
-    const steps = detail.steps.filter((step) => parseMetadataRecord(step.metadataJson).source !== RUN_CHAT_CONTEXT_SOURCE);
-    return { ...detail, steps: previewLargeStepContents(steps) };
+    const steps = history.steps.filter((step) => parseMetadataRecord(step.metadataJson).source !== RUN_CHAT_CONTEXT_SOURCE);
+    return {
+      chat,
+      steps: previewLargeStepContents(steps),
+      queuedFollowUps: this.db.listQueuedFollowUps("chat", chat.id),
+      historyPage: history.page,
+    };
   }
 
   private async buildRunChatContextForRun(runId: string): Promise<string> {
@@ -446,7 +451,7 @@ export class ChatService extends AppService<
   }
 
   async listChats(): Promise<ChatRecord[]> {
-    return this.db.listAllChats("standalone");
+    return this.db.listAllChats("standalone", 500);
   }
 
   async searchChats(query: string): Promise<string[]> {

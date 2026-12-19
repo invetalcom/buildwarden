@@ -181,13 +181,12 @@ export const RunChatPanel = ({ runId, projectId, defaultModelId, modelOptions, k
     [steps],
   );
 
-  const transcriptScrollKey = useMemo(
-    () =>
-      visibleSteps
-        .map((step) => `${step.id}:${step.title}:${step.content.length}:${step.metadataJson.length}`)
-        .join("|"),
-    [visibleSteps],
-  );
+  const transcriptScrollKey = useMemo(() => {
+    const last = visibleSteps[visibleSteps.length - 1];
+    return last
+      ? `${visibleSteps.length}:${last.id}:${last.title}:${last.content.length}:${last.metadataJson.length}`
+      : "0";
+  }, [visibleSteps]);
 
   const hasTranscript = visibleSteps.length > 0 || isChatActive;
   const pinnedToBottomRef = useRef(true);
@@ -209,7 +208,10 @@ export const RunChatPanel = ({ runId, projectId, defaultModelId, modelOptions, k
 
   useEffect(() => {
     if (!pinnedToBottomRef.current) return;
-    transcriptEndRef.current?.scrollIntoView({ block: "end" });
+    const frame = window.requestAnimationFrame(() => {
+      if (pinnedToBottomRef.current) transcriptEndRef.current?.scrollIntoView({ block: "end" });
+    });
+    return () => window.cancelAnimationFrame(frame);
   }, [transcriptScrollKey, isChatActive]);
 
   const historySteps = useThrottledValue(steps, CONTEXT_HISTORY_INTERVAL_MS);

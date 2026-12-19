@@ -49,6 +49,8 @@ interface ChatPageProps {
   onDeleteChat: (chatId: string) => Promise<void>;
 }
 
+const chatListCacheByClient = new WeakMap<object, ChatRecord[]>();
+
 export const ChatPage = ({
   modelOptions,
   defaultModelId,
@@ -63,16 +65,17 @@ export const ChatPage = ({
   onExecutionModeChange,
   onDeleteChat,
 }: ChatPageProps) => {
+  const buildwarden = useBuildWardenClient();
+  const cachedChats = buildwarden ? chatListCacheByClient.get(buildwarden) : undefined;
   const [searchQuery, setSearchQuery] = useState("");
   // The list holds no steps; the host searches them.
-  const [chats, setChats] = useState<ChatRecord[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [chats, setChats] = useState<ChatRecord[]>(() => cachedChats ?? []);
+  const [loading, setLoading] = useState(() => cachedChats === undefined);
   const draft = useComposerDraftControls("new-chat");
   const { setPrompt: setNewChatPrompt, files: newChatFiles, setFiles: setNewChatFiles } = draft;
   const submitting = draft.submitting;
   const [submissionError, setSubmissionError] = useState<string | null>(null);
   const [selectedModelId, setSelectedModelId] = useState(defaultModelId);
-  const buildwarden = useBuildWardenClient();
   const readOnly = !buildwarden.capabilities.chatMutations;
   const hasChatModels = modelOptions.length > 0;
   const modelNameById = useMemo(() => new Map(modelOptions.map((model) => [model.id, model.label])), [modelOptions]);
@@ -87,11 +90,13 @@ export const ChatPage = ({
     if (!buildwarden) return;
     const sequence = ++loadSequence.current;
     liveChats.current.clear();
-    setLoading(true);
+    if (!chatListCacheByClient.has(buildwarden)) setLoading(true);
     try {
       const data = await buildwarden.listChats();
       if (sequence !== loadSequence.current) return;
-      setChats(data.map((chat) => liveChats.current.get(chat.id) ?? chat));
+      const merged = data.map((chat) => liveChats.current.get(chat.id) ?? chat);
+      chatListCacheByClient.set(buildwarden, merged);
+      setChats(merged);
     } finally {
       if (sequence === loadSequence.current) setLoading(false);
     }
@@ -102,7 +107,11 @@ export const ChatPage = ({
     const unsubscribe = buildwarden.onChatEvent?.((event) => {
       if (!event.chat) return;
       liveChats.current.set(event.chatId, event.chat);
-      setChats((current) => current.map((chat) => chat.id === event.chatId ? event.chat! : chat));
+      setChats((current) => {
+        const next = current.map((chat) => chat.id === event.chatId ? event.chat! : chat);
+        chatListCacheByClient.set(buildwarden, next);
+        return next;
+      });
     });
     const unsubscribeSettings = buildwarden.onAppSettingsChanged?.(() => { void loadChats(); });
     return () => { invalidateLoads(); unsubscribe?.(); unsubscribeSettings?.(); };
@@ -122,7 +131,7 @@ export const ChatPage = ({
   const filteredChats = useMemo(() => {
     return chats
       .filter((chat) => chatMatchesSearch(chat, searchQuery) || stepMatches?.has(chat.id))
-      .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   }, [chats, searchQuery, stepMatches]);
 
   const handleNewChat = async () => {
