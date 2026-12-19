@@ -6072,8 +6072,8 @@ export class BuildWardenDatabase {
   getRunCheckpointSummary(runId: string): { round: number; memo?: string } | null {
     const row = this.first<{ valid: number; round: number | null; memo: string | null }>(
       `select json_valid(checkpoint_json) as valid,
-              json_extract(checkpoint_json, '$.round') as round,
-              json_extract(checkpoint_json, '$.memo') as memo
+              case when json_valid(checkpoint_json) then json_extract(checkpoint_json, '$.round') end as round,
+              case when json_valid(checkpoint_json) then json_extract(checkpoint_json, '$.memo') end as memo
        from run_checkpoints where run_id = ?`,
       [runId],
     );
