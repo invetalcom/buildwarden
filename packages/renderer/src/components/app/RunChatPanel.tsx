@@ -58,6 +58,7 @@ interface RunChatPanelProps {
  */
 export const RunChatPanel = ({ runId, projectId, defaultModelId, modelOptions, keyboardShortcuts }: RunChatPanelProps) => {
   const [detail, setDetail] = useState<ChatDetail | null>(null);
+  const [pendingOptimisticStep, setPendingOptimisticStep] = useState<ChatDetail["steps"][number] | null>(null);
   const draft = useComposerDraftControls("run-chat", runId);
   const { setPrompt, files, setFiles } = draft;
   const [selectedModelId, setSelectedModelId] = useState(defaultModelId);
@@ -76,7 +77,7 @@ export const RunChatPanel = ({ runId, projectId, defaultModelId, modelOptions, k
   const buildwarden = useBuildWardenClient();
 
 
-  const isChatActive = detail ? ["queued", "preparing", "running"].includes(detail.chat.status) : false;
+  const isChatActive = detail ? ["queued", "preparing", "running"].includes(detail.chat.status) : Boolean(pendingOptimisticStep);
   const readOnly = !buildwarden.capabilities.chatMutations;
   const promptInputRef = useRef<HTMLTextAreaElement>(null);
   const citeResponse = useResponseCitation(draft, promptInputRef, readOnly);
@@ -150,7 +151,11 @@ export const RunChatPanel = ({ runId, projectId, defaultModelId, modelOptions, k
     };
   }, [buildwarden, chatIdRef, loadRunChat]);
 
-  const steps = useMemo(() => detail?.steps ?? [], [detail]);
+  const steps = useMemo(() => {
+    const persisted = detail?.steps ?? [];
+    if (pendingOptimisticStep && persisted.length === 0) return [pendingOptimisticStep];
+    return persisted;
+  }, [detail, pendingOptimisticStep]);
 
   const latestUserMessageOptions = useMemo(() => {
     const latestUserStep = [...steps].reverse().find((step) => safeParseMetadata(step.metadataJson).source === "user");
@@ -246,6 +251,22 @@ export const RunChatPanel = ({ runId, projectId, defaultModelId, modelOptions, k
         return;
       }
       pinnedToBottomRef.current = true;
+      if (!detail) {
+        setPendingOptimisticStep({
+          id: `optimistic-run-chat-${runId}`,
+          chatId: `pending-${runId}`,
+          eventType: "log",
+          title: "Initial message",
+          content: trimmed || "(no text)",
+          metadataJson: JSON.stringify({
+            source: "user",
+            commandType: "initial",
+            modelId: selectedModelId,
+            ...(attachments?.length ? { attachments } : {}),
+          }),
+          createdAt: new Date().toISOString(),
+        });
+      }
       const chat = await buildwarden.createRunChat(runId, {
         prompt: trimmed,
         modelId: selectedModelId,
@@ -258,6 +279,7 @@ export const RunChatPanel = ({ runId, projectId, defaultModelId, modelOptions, k
     } catch (e) {
       notifyError(e instanceof Error ? e.message : "Could not send the message.");
     } finally {
+      setPendingOptimisticStep(null);
       releaseSubmission();
     }
   };

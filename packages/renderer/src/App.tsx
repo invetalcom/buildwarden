@@ -2699,6 +2699,7 @@ export const App = () => {
       delegationEnabled: runDelegationEnabled,
       ...(overrides?.forgeIssue ? { forgeIssue: overrides.forgeIssue } : {}),
     });
+    setSnapshot((current) => applyLiveRunToSnapshot(current, run));
     return run.id;
   };
 
@@ -2732,7 +2733,7 @@ export const App = () => {
           options.onRunStarted?.(request.issue);
         }
       } finally {
-        await loadSnapshot().catch((caught) => setError(caught instanceof Error ? caught.message : "Could not refresh runs."));
+        scheduleSnapshotRefresh();
       }
       if (requests.length === 1 && lastRunId) {
         setLandingSelected(false);
@@ -2765,7 +2766,7 @@ export const App = () => {
     try {
       lastRunId = await startRunBatch(modelIds, (mid) => createRunForModel(mid, prompt, attachments, projectTaskId, skillIds), batch);
     } finally {
-      await loadSnapshot().catch((caught) => setError(caught instanceof Error ? caught.message : "Could not refresh runs."));
+      scheduleSnapshotRefresh();
     }
     setLandingSelected(false);
     if (lastRunId) {
@@ -3198,24 +3199,19 @@ export const App = () => {
 
       let activationError: unknown;
       let activationFailed = false;
-      try {
-        await enqueueNavigationEffects(async () => {
-          await buildwarden.activateRun(runId);
-          await loadSnapshot();
-        });
-      } catch (caught) {
+      const activation = enqueueNavigationEffects(async () => {
+        await buildwarden.activateRun(runId);
+        scheduleSnapshotRefresh();
+      }).catch((caught) => {
         activationError = caught;
         activationFailed = true;
-      }
-      // Outside the queue: the diff summary can be slow and must not hold back later navigation.
-      // Runs after activation settles so checkout/workspace updates are reflected, while still
-      // loading detail if activation failed.
-      await loadRunDetailForRun(runId);
+      });
+      await Promise.all([activation, loadRunDetailForRun(runId)]);
       if (activationFailed) {
         throw activationError;
       }
     },
-    [buildwarden, enqueueNavigationEffects, getCachedRunDetail, loadRunDetailForRun, loadSnapshot, runDetailsByIdRef, selectedRunIdRef, snapshot.projects],
+    [buildwarden, enqueueNavigationEffects, getCachedRunDetail, loadRunDetailForRun, runDetailsByIdRef, scheduleSnapshotRefresh, selectedRunIdRef, snapshot.projects],
   );
 
   const focusRunPane = useCallback(
@@ -3685,7 +3681,22 @@ export const App = () => {
       setChatsSelected(true);
       setBookmarksSelected(false);
       setSelectedChat(chat);
-      seedChatDetail({ chat, steps: [] });
+      const trimmedPrompt = input.prompt.trim();
+      const optimisticStep = {
+        id: `optimistic-initial-${chat.id}`,
+        chatId: chat.id,
+        eventType: "log" as const,
+        title: "Initial message",
+        content: trimmedPrompt || "(no text)",
+        metadataJson: JSON.stringify({
+          source: "user",
+          commandType: "initial",
+          modelId: chat.modelId,
+          ...(input.attachments?.length ? { attachments: input.attachments } : {}),
+        }),
+        createdAt: chat.createdAt,
+      };
+      seedChatDetail({ chat, steps: [optimisticStep] });
       scheduleSnapshotRefresh();
     }, { rethrow: true, ...options });
   };

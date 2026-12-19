@@ -78,19 +78,24 @@ export class ChatService extends AppService<
     const model = this.db.getModel(input.modelId);
     assertModelBelongsToProvider(model, provider);
     const executionOptions = resolveProviderExecutionOptions(provider, input);
-    const apiKey = await this.secrets.readSecret(provider.apiKeyRef);
+    const userText = input.prompt.trim();
+    const attachmentNames = input.attachments?.map((a) => a.fileName) ?? [];
+    if (!userText && attachmentNames.length === 0) {
+      throw new Error("Enter a message or attach at least one file.");
+    }
+
+    const [apiKey, nativeCommand] = await Promise.all([
+      this.secrets.readSecret(provider.apiKeyRef),
+      !input.attachments?.length && userText.startsWith("/")
+        ? this.services.providerAccounts.startsWithNativeCommand({ modelId: model.id, projectId: null, context: "chat" }, userText)
+        : Promise.resolve(false),
+    ]);
 
     if (apiKey === null && !providerAllowsMissingApiKey(provider)) {
       throw new Error("The provider API key could not be resolved from secure storage.");
     }
 
     validateChatAttachmentPayloads(input.attachments);
-
-    const userText = input.prompt.trim();
-    const attachmentNames = input.attachments?.map((a) => a.fileName) ?? [];
-    if (!userText && attachmentNames.length === 0) {
-      throw new Error("Enter a message or attach at least one file.");
-    }
 
     const displayPrompt =
       userText ||
@@ -103,8 +108,6 @@ export class ChatService extends AppService<
 
     return this.withStartingChat(chat.id, async () => {
       await this.recordInitialMessage(chat, userText, input, executionOptions);
-      const nativeCommand = !input.attachments?.length &&
-        await this.services.providerAccounts.startsWithNativeCommand({ modelId: model.id, projectId: null, context: "chat" }, userText);
       await this.startTurn(chat, provider, model, apiKey ?? "", false, userText, input.attachments, executionOptions, userText, nativeCommand);
       return this.db.getChat(chat.id);
     });
@@ -299,12 +302,6 @@ export class ChatService extends AppService<
     const provider = this.db.getProviderAccount(model.providerAccountId);
     using _providerCliStart = this.services.providerRuntime.reserveProviderCliStart(provider.providerType);
     const executionOptions = resolveProviderExecutionOptions(provider, input);
-    const apiKey = await this.secrets.readSecret(provider.apiKeyRef);
-
-    if (apiKey === null && !providerAllowsMissingApiKey(provider)) {
-      throw new Error("The provider API key could not be resolved from secure storage.");
-    }
-
     validateChatAttachmentPayloads(input.attachments);
 
     const userText = input.prompt.trim();
@@ -313,7 +310,14 @@ export class ChatService extends AppService<
       throw new Error("Enter a message or attach at least one file.");
     }
 
-    const contextBlock = await this.buildRunChatContextForRun(runId);
+    const [apiKey, contextBlock] = await Promise.all([
+      this.secrets.readSecret(provider.apiKeyRef),
+      this.buildRunChatContextForRun(runId),
+    ]);
+
+    if (apiKey === null && !providerAllowsMissingApiKey(provider)) {
+      throw new Error("The provider API key could not be resolved from secure storage.");
+    }
 
     const displayPrompt =
       userText || (attachmentNames.length ? `Attached: ${attachmentNames.join(", ")}` : "");
