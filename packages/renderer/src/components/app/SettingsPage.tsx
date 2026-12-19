@@ -1,5 +1,5 @@
 import { type SessionTitleSettingsProps } from "./SessionTitleSettings";
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import type {
   AttentionInboxSettings,
   AppLogDirectorySizeInfo,
@@ -373,6 +373,7 @@ export const SettingsPage = ({
     password: "",
     clearSavedPassword: false,
   });
+  const previousNetworkProxySettingsRef = useRef(networkProxySettings);
   const [networkProxySaving, setNetworkProxySaving] = useState(false);
 
   const selectedProviderAccount = providerAccounts.find((provider) => provider.id === selectedProviderId) ?? null;
@@ -429,10 +430,28 @@ export const SettingsPage = ({
   }, [recentRunDays]);
 
   useEffect(() => {
-    setNetworkProxyDraft({
-      ...networkProxySettings,
-      password: "",
-      clearSavedPassword: false,
+    const previous = previousNetworkProxySettingsRef.current;
+    previousNetworkProxySettingsRef.current = networkProxySettings;
+    setNetworkProxyDraft((current) => {
+      // Preserve in-progress user edits if a deferred network-proxy load resolves mid-edit.
+      const isDirtyAgainstPrevious =
+        current.enabled !== previous.enabled
+        || current.protocol !== previous.protocol
+        || current.host.trim() !== previous.host
+        || current.port.trim() !== previous.port
+        || current.username.trim() !== previous.username
+        || current.password.length > 0
+        || current.clearSavedPassword;
+      if (isDirtyAgainstPrevious) {
+        return current.hasPassword === networkProxySettings.hasPassword
+          ? current
+          : { ...current, hasPassword: networkProxySettings.hasPassword };
+      }
+      return {
+        ...networkProxySettings,
+        password: "",
+        clearSavedPassword: false,
+      };
     });
   }, [networkProxySettings]);
 

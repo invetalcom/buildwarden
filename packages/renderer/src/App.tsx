@@ -894,7 +894,16 @@ export const App = () => {
     }
     const next = await buildwarden.getNetworkProxySettings();
     if (latestClient.current !== buildwarden) return;
-    setNetworkProxySettings(next);
+    setNetworkProxySettings((current) =>
+      current.enabled === next.enabled
+      && current.protocol === next.protocol
+      && current.host === next.host
+      && current.port === next.port
+      && current.username === next.username
+      && current.hasPassword === next.hasPassword
+        ? current
+        : next,
+    );
   }, [buildwarden, latestClient]);
 
   useEffect(() => {
