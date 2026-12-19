@@ -1048,7 +1048,8 @@ async function computeWorktreeRestorePatch(worktreePath: string): Promise<string
   const original = createReadOnlyGit(worktreePath);
   const [flags, status, head] = await Promise.all([
     runGitRaw(original, ["ls-files", "-v", "-z"]),
-    runGitRaw(original, ["status", "--porcelain=v2", "--ignore-submodules=none"]),
+    // Explicitly list all untracked files regardless of `status.showUntrackedFiles` config.
+    runGitRaw(original, ["status", "--porcelain=v2", "--untracked-files=all", "--ignore-submodules=none"]),
     runGitRaw(original, ["rev-parse", "--verify", "--quiet", "HEAD"]).then((v) => v.trim()).catch(() => ""),
   ]);
   if (flags.split("\0").some((entry) => /^[a-zS]/.test(entry))) {
