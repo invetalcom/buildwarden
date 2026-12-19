@@ -112,10 +112,10 @@ export class ComposerDraftStore {
     entry.dirtyPrompt = false;
   }
 
-  private flushEntrySave(entry: Entry) {
-    if (!entry.dirtyPrompt) return;
+  private flushEntrySave(entry: Entry): boolean {
+    if (!entry.dirtyPrompt) return true;
     this.clearPendingSave(entry);
-    this.save(entry);
+    return this.save(entry);
   }
 
   private schedulePromptSave(entry: Entry) {
@@ -349,12 +349,20 @@ export class ComposerDraftStore {
   private release(entry: Entry) {
     // Keep unsaved attachments in memory after navigation; release persisted blobs
     // when no composer uses them so visiting many runs does not retain every File.
-    if (entry.released && !entry.snapshot.loading && !entry.snapshot.saving && !entry.snapshot.submitting && (!entry.snapshot.error || entry.revoked) && this.entries.get(entry.key) === entry) {
-      this.flushEntrySave(entry);
-      entry.lockAbort?.abort();
-      entry.unlock?.();
-      this.entries.delete(entry.key);
+    if (!entry.released || entry.snapshot.loading || entry.snapshot.saving || entry.snapshot.submitting || this.entries.get(entry.key) !== entry) {
+      return;
     }
+    if (entry.dirtyPrompt) {
+      if (!this.flushEntrySave(entry)) return;
+      // `save` publishes and re-enters `release`; stop if that already released or state changed.
+      if (!entry.released || entry.snapshot.loading || entry.snapshot.saving || entry.snapshot.submitting || this.entries.get(entry.key) !== entry) {
+        return;
+      }
+    }
+    if (entry.snapshot.error && !entry.revoked) return;
+    entry.lockAbort?.abort();
+    entry.unlock?.();
+    this.entries.delete(entry.key);
   }
 
   private save(entry: Entry) {
