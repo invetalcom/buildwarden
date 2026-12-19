@@ -10,24 +10,11 @@ import { FOLDER_WORKSPACE_IGNORED_NAMES } from "./folder-workspace-constants";
 
 const exec = promisify(execFile);
 const FOLDER_HASH_CONCURRENCY = 24;
-const MAX_CACHED_FILE_HASHES = 4_096;
-const fileHashCache = new Map<string, { stamp: string; digest: string }>();
 
-const hashFileWithCache = async (fullPath: string, size: number, mtimeMs: number): Promise<string> => {
-  const stamp = `${size}:${Math.trunc(mtimeMs)}`;
-  const cached = fileHashCache.get(fullPath);
-  if (cached && cached.stamp === stamp) {
-    return cached.digest;
-  }
+const hashFile = async (fullPath: string): Promise<string> => {
   const content = createHash("sha256");
   for await (const chunk of createReadStream(fullPath)) content.update(chunk);
-  const digest = content.digest("hex");
-  if (fileHashCache.size >= MAX_CACHED_FILE_HASHES) {
-    const oldest = fileHashCache.keys().next().value;
-    if (oldest !== undefined) fileHashCache.delete(oldest);
-  }
-  fileHashCache.set(fullPath, { stamp, digest });
-  return digest;
+  return content.digest("hex");
 };
 
 interface FolderRevisionEntry {
@@ -35,8 +22,6 @@ interface FolderRevisionEntry {
   full: string;
   executableBit: number;
   kind: "file" | "link";
-  size: number;
-  mtimeMs: number;
 }
 
 const collectFolderRevisionEntries = async (cwd: string): Promise<FolderRevisionEntry[]> => {
@@ -53,9 +38,9 @@ const collectFolderRevisionEntries = async (cwd: string): Promise<FolderRevision
         continue;
       }
       if (info.isSymbolicLink()) {
-        collected.push({ relative, full, executableBit: info.mode & 0o111, kind: "link", size: info.size, mtimeMs: info.mtimeMs });
+        collected.push({ relative, full, executableBit: info.mode & 0o111, kind: "link" });
       } else if (info.isFile()) {
-        collected.push({ relative, full, executableBit: info.mode & 0o111, kind: "file", size: info.size, mtimeMs: info.mtimeMs });
+        collected.push({ relative, full, executableBit: info.mode & 0o111, kind: "file" });
       } else {
         throw new Error(`Cannot fingerprint special file: ${relative}`);
       }
@@ -78,7 +63,7 @@ export const captureWorkspaceRevision = async (cwd: string, vcs: "git" | "folder
         if (entry.kind === "link") {
           digests[index] = createHash("sha256").update(await readlink(entry.full)).digest("hex");
         } else {
-          digests[index] = await hashFileWithCache(entry.full, entry.size, entry.mtimeMs);
+          digests[index] = await hashFile(entry.full);
         }
       }
     };
