@@ -304,7 +304,6 @@ export class TurnStateStore extends AppService {
     runId: string,
     commandType: "initial" | "follow-up",
     startAttempt?: RunStartAttempt,
-    options?: { knownCleanWorktree?: boolean },
   ): Promise<void> {
     const stopped = () => startAttempt?.cancelled === true;
     const run = this.db.getRun(runId);
@@ -319,17 +318,6 @@ export class TurnStateStore extends AppService {
       if (stopped()) return;
       // Recorded first: a review still needs the start when undo can't be captured.
       if (headSha && commandType === "initial") this.db.recordRunReviewBaseline(runId, headSha);
-      // A worktree just created by `git worktree add` is clean by definition: skip spawning
-      // `git ls-files` and `git status` to confirm an empty patch.
-      if (options?.knownCleanWorktree && headSha) {
-        this.setRunPromptRestorePoint(runId, {
-          createdAt: new Date().toISOString(),
-          commandType,
-          patch: "",
-          headSha,
-        });
-        return;
-      }
       const patch = await this.gitService.createPromptRestorePatch(run.worktreePath);
       if (headSha !== await this.gitService.getHeadCommitSha(run.worktreePath)) throw new Error("HEAD moved while capturing the restore point.");
       if (stopped()) return;
