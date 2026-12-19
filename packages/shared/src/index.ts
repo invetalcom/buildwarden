@@ -7,6 +7,7 @@ export * from "./home-layout";
 export * from "./visual-reply";
 export * from "./dev-log";
 import { VISUAL_REPLY_TOOL_NAME, type VisualReplyFrame } from "./visual-reply";
+import { getResponseSourceText } from "./response-source-text";
 import type { DesignBackgroundImageMimeType } from "./design-theme";
 import type { SessionTitleFields } from "./session-titles";
 import { getDefaultDesignScheme, isUiTheme, parseDesignSchemeJson, type DesignBackgroundImage, type DesignScheme, type UiTheme } from "./design-scheme";
@@ -5213,7 +5214,7 @@ const priorChatMessageFromStep = (step: ChatStepRecord): ChatCompletionHistoryMe
   if (step.eventType !== "output" || metadata.assistantKind === "reasoning" || metadata.assistantKind === "image" || step.title === "Reasoning") {
     return null;
   }
-  return { role: "assistant", content: typeof metadata.responseSourceText === "string" ? metadata.responseSourceText : step.content };
+  return { role: "assistant", content: getResponseSourceText(step, metadata) };
 };
 
 export const buildPriorChatCompletionMessagesFromSteps = (steps: ChatStepRecord[]): ChatCompletionHistoryMessage[] => {

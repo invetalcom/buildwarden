@@ -9,6 +9,7 @@ import {
   type ChatRecord,
   type ChatStepRecord,
   extractAttachmentPayloadsFromMetadata,
+  getResponseSourceText,
   isThemeToolName,
   type ModelRecord,
   type NetworkProxyRuntimeConfig,
@@ -96,7 +97,7 @@ export class ChatWorkerHost extends AppService<
           if (metadata.assistantKind === "reasoning" || metadata.assistantKind === "image" || step.title === "Reasoning") {
             return [];
           }
-          return [{ role: "assistant", content: typeof metadata.responseSourceText === "string" ? metadata.responseSourceText : step.content }];
+          return [{ role: "assistant", content: getResponseSourceText(step, metadata) }];
         }
 
         return [];
