@@ -1,33 +1,11 @@
-import { readFile, stat } from "node:fs/promises";
-import { join, resolve } from "node:path";
 import { parseGitRemoteToWebBase, type GitService } from "@buildwarden/git-service";
+import { GIT_CONFIG_CACHE_TTL_MS, readGitConfigCacheStamp } from "./git-config-stamp";
 import type { ProjectPrReviewProvider } from "./pr-review/pr-review-types";
 
-const forgePushBaseUrlCacheByService = new WeakMap<GitService, Map<string, { stamp: string; webBaseUrl: string | null }>>();
-
-const readRepoConfigStamp = async (repoPath: string): Promise<string | null> => {
-  try {
-    const dotGit = join(repoPath, ".git");
-    const dotGitStat = await stat(dotGit);
-    let gitDir = dotGit;
-    if (dotGitStat.isFile()) {
-      const pointer = await readFile(dotGit, "utf8");
-      const match = /^gitdir:\s*(.+)$/m.exec(pointer);
-      if (!match?.[1]) return null;
-      gitDir = resolve(repoPath, match[1].trim());
-      try {
-        const commondir = (await readFile(join(gitDir, "commondir"), "utf8")).trim();
-        if (commondir) gitDir = resolve(gitDir, commondir);
-      } catch {
-        // Standalone gitdir.
-      }
-    }
-    const cfgStat = await stat(join(gitDir, "config"));
-    return `${cfgStat.mtimeMs}:${cfgStat.size}`;
-  } catch {
-    return null;
-  }
-};
+const forgePushBaseUrlCacheByService = new WeakMap<
+  GitService,
+  Map<string, { stamp: string; cachedAt: number; webBaseUrl: string | null }>
+>();
 
 const normalizeGitConfigKey = (rawKey: string): string => {
   const firstDot = rawKey.indexOf(".");
@@ -45,12 +23,13 @@ export async function resolveRunForgeSourceRepository(
   branch: string,
   provider: Pick<ProjectPrReviewProvider, "getSourceRepository">,
 ): Promise<string | null> {
-  const stamp = await readRepoConfigStamp(repoPath);
+  const stamp = await readGitConfigCacheStamp(repoPath);
+  const now = Date.now();
   const cacheKey = `${repoPath}\0${branch}`;
   let cache = forgePushBaseUrlCacheByService.get(gitService);
   if (stamp && cache) {
     const cached = cache.get(cacheKey);
-    if (cached && cached.stamp === stamp) {
+    if (cached && cached.stamp === stamp && now - cached.cachedAt < GIT_CONFIG_CACHE_TTL_MS) {
       return cached.webBaseUrl ? provider.getSourceRepository(cached.webBaseUrl) : null;
     }
   }
@@ -96,7 +75,7 @@ export async function resolveRunForgeSourceRepository(
         cache = new Map();
         forgePushBaseUrlCacheByService.set(gitService, cache);
       }
-      cache.set(cacheKey, { stamp, webBaseUrl: null });
+      cache.set(cacheKey, { stamp, cachedAt: Date.now(), webBaseUrl: null });
     }
     return null;
   }
@@ -110,7 +89,7 @@ export async function resolveRunForgeSourceRepository(
       forgePushBaseUrlCacheByService.set(gitService, cache);
     }
     if (cache.size >= 200) cache.clear();
-    cache.set(cacheKey, { stamp, webBaseUrl });
+    cache.set(cacheKey, { stamp, cachedAt: Date.now(), webBaseUrl });
   }
   return webBaseUrl ? provider.getSourceRepository(webBaseUrl) : null;
 }

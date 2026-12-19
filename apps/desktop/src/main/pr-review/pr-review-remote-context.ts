@@ -1,35 +1,13 @@
-import { readFile, stat } from "node:fs/promises";
-import { join, resolve } from "node:path";
 import type { ProjectRecord } from "@buildwarden/shared";
 import { parseGitRemoteToWebBase } from "@buildwarden/git-service";
 import type { GitService } from "@buildwarden/git-service";
+import { GIT_CONFIG_CACHE_TTL_MS, readGitConfigCacheStamp } from "../git-config-stamp";
 import type { ProjectPrReviewRemoteContext } from "./pr-review-types";
 
-const remoteContextCacheByService = new WeakMap<GitService, Map<string, { stamp: string; context: ProjectPrReviewRemoteContext }>>();
-
-const readGitConfigStamp = async (repoPath: string): Promise<string | null> => {
-  try {
-    const dotGit = join(repoPath, ".git");
-    const dotGitStat = await stat(dotGit);
-    let gitDir = dotGit;
-    if (dotGitStat.isFile()) {
-      const pointer = await readFile(dotGit, "utf8");
-      const match = /^gitdir:\s*(.+)$/m.exec(pointer);
-      if (!match?.[1]) return null;
-      gitDir = resolve(repoPath, match[1].trim());
-      try {
-        const commondir = (await readFile(join(gitDir, "commondir"), "utf8")).trim();
-        if (commondir) gitDir = resolve(gitDir, commondir);
-      } catch {
-        // Standalone gitdir.
-      }
-    }
-    const cfgStat = await stat(join(gitDir, "config"));
-    return `${cfgStat.mtimeMs}:${cfgStat.size}`;
-  } catch {
-    return null;
-  }
-};
+const remoteContextCacheByService = new WeakMap<
+  GitService,
+  Map<string, { stamp: string; cachedAt: number; context: ProjectPrReviewRemoteContext }>
+>();
 
 const trimSlashes = (value: string): string => {
   let start = 0;
@@ -56,11 +34,12 @@ export const resolveProjectPrReviewRemoteContext = async (
   project: ProjectRecord,
   gitService: GitService,
 ): Promise<ProjectPrReviewRemoteContext> => {
-  const stamp = await readGitConfigStamp(project.repoPath);
+  const stamp = await readGitConfigCacheStamp(project.repoPath);
+  const now = Date.now();
   let cache = remoteContextCacheByService.get(gitService);
   if (stamp && cache) {
     const cached = cache.get(project.repoPath);
-    if (cached && cached.stamp === stamp) {
+    if (cached && cached.stamp === stamp && now - cached.cachedAt < GIT_CONFIG_CACHE_TTL_MS) {
       return cached.context;
     }
   }
@@ -108,7 +87,7 @@ export const resolveProjectPrReviewRemoteContext = async (
       cache = new Map();
       remoteContextCacheByService.set(gitService, cache);
     }
-    cache.set(project.repoPath, { stamp, context });
+    cache.set(project.repoPath, { stamp, cachedAt: Date.now(), context });
   }
   return context;
 };
