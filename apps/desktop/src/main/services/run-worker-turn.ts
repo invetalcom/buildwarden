@@ -94,6 +94,7 @@ export interface RunWorkerTurnInput {
   maxRunMinutes: number;
   maxRunTokens: number;
   usageTracker: UsageReportTracker;
+  onReleaseWorker?: (worker: Worker, reusable: boolean) => Promise<void>;
 }
 
 export type RunWorkerTurnDependencies =
@@ -116,6 +117,7 @@ export class RunWorkerTurn extends AppService<RunWorkerTurnDependencies> {
   private budgetTimer: ReturnType<typeof setTimeout> | null = null;
   /** Set once the turn's result is being handled, so a later crash or exit cannot settle it again. */
   private settling = false;
+  private detachWorkerListeners: (() => void) | null = null;
 
   constructor(context: AppServiceContext, services: Pick<AppServices, RunWorkerTurnDependencies>, private readonly turn: RunWorkerTurnInput) {
     super(context, services);
@@ -125,7 +127,7 @@ export class RunWorkerTurn extends AppService<RunWorkerTurnDependencies> {
   begin(): void {
     const { run, worker, maxRunMinutes } = this.turn;
     this.lifecycle.onRunBrowserActive?.(run.id, true);
-    worker.once("exit", (code) => {
+    const onExit = (code: number) => {
       this.clearBudgetTimer();
       const active = this.services.activeWorkers.runWorkers.get(run.id);
       if (!active || active.worker === worker) this.lifecycle.onRunBrowserActive?.(run.id, false);
@@ -135,7 +137,25 @@ export class RunWorkerTurn extends AppService<RunWorkerTurnDependencies> {
         : `The agent worker exited with code ${String(code)} before it reported a result.`;
       void this.fail(reason)
         .catch((error) => this.logControllerError("Could not settle a run whose worker exited.", error, { runId: run.id }));
-    });
+    };
+    const onMessage = (message: unknown) =>
+      this.handleMessage(message as RunWorkerPayload)
+        .catch((error) => this.logControllerError("Could not handle a run worker message.", error, { runId: run.id }));
+    const onError = (error: Error) => {
+      this.clearBudgetTimer();
+      if (!this.isCurrent()) return;
+      this.logControllerError("Run worker emitted a thread error.", error, { runId: run.id });
+      return this.fail(error.message)
+        .catch((failError) => this.logControllerError("Could not settle a run after a worker error.", failError, { runId: run.id }));
+    };
+    this.detachWorkerListeners = () => {
+      if (typeof worker.off === "function") {
+        worker.off("exit", onExit);
+        worker.off("message", onMessage);
+        worker.off("error", onError);
+      }
+    };
+    worker.once("exit", onExit);
     if (maxRunMinutes > 0) {
       this.budgetTimer = setTimeout(() => this.exhaustBudget(timeBudgetExhaustion(maxRunMinutes)), maxRunMinutes * 60_000);
       this.budgetTimer.unref?.();
@@ -154,17 +174,8 @@ export class RunWorkerTurn extends AppService<RunWorkerTurnDependencies> {
       run: runningRun,
     });
 
-    worker.on("message", (message: unknown) =>
-      this.handleMessage(message as RunWorkerPayload)
-        .catch((error) => this.logControllerError("Could not handle a run worker message.", error, { runId: run.id })),
-    );
-    worker.on("error", (error) => {
-      this.clearBudgetTimer();
-      if (!this.isCurrent()) return;
-      this.logControllerError("Run worker emitted a thread error.", error, { runId: run.id });
-      return this.fail(error.message)
-        .catch((failError) => this.logControllerError("Could not settle a run after a worker error.", failError, { runId: run.id }));
-    });
+    worker.on("message", onMessage);
+    worker.on("error", onError);
   }
 
   private get activeWorker(): ActiveWorker | undefined {
@@ -296,7 +307,9 @@ export class RunWorkerTurn extends AppService<RunWorkerTurnDependencies> {
       await this.settleFailure(error instanceof Error ? error.message : String(error));
       return;
     }
-    await this.releaseWorker();
+    const active = this.activeWorker;
+    const reusable = ended.status === "completed" && active?.cancelled !== true && !active?.budgetExhaustion;
+    await this.releaseWorker(reusable);
     await this.services.runEnded.notify(ended);
   }
 
@@ -471,10 +484,17 @@ export class RunWorkerTurn extends AppService<RunWorkerTurnDependencies> {
     if (shouldAutoRecover) await this.startAutoRecovery();
   }
 
-  private async releaseWorker(): Promise<void> {
+  private async releaseWorker(reusable = false): Promise<void> {
+    this.detachWorkerListeners?.();
+    this.detachWorkerListeners = null;
+    this.lifecycle.onRunBrowserActive?.(this.turn.run.id, false);
     this.services.runInteractions.clearRunRequestStepIds(this.turn.run.id);
     this.services.activeWorkers.runWorkers.delete(this.turn.run.id);
-    await this.turn.worker.terminate();
+    if (this.turn.onReleaseWorker) {
+      await this.turn.onReleaseWorker(this.turn.worker, reusable);
+    } else {
+      await this.turn.worker.terminate();
+    }
   }
 
   private async startAutoRecovery(): Promise<void> {

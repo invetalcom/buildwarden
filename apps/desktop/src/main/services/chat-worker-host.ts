@@ -1,7 +1,7 @@
 import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { Worker } from "node:worker_threads";
+import type { Worker } from "node:worker_threads";
 import {
   APP_SETTING_KEYS,
   buildPriorChatCompletionMessagesFromSteps,
@@ -29,6 +29,7 @@ import { AppService } from "./app-service";
 import { requireKnownProvider } from "./provider-model-support";
 import { parseMetadataRecord, runChunkEventType } from "./run-step-content";
 import { type ChatWorkerChunkPayload, type ChatWorkerPayload, resetUsageBaselineForFreshSession } from "./worker-payloads";
+import { WarmWorkerPool } from "./warm-worker-pool";
 
 /** Runs a chat turn in a worker thread and records its output. */
 export class ChatWorkerHost extends AppService<
@@ -43,6 +44,11 @@ export class ChatWorkerHost extends AppService<
   | "workspaceGuard"
 > {
   readonly chatUserInputRequests = new Map<string, Set<string>>();
+  private readonly chatWorkerPool = new WarmWorkerPool(2);
+
+  disposeIdleChatWorkers(): Promise<void> {
+    return this.chatWorkerPool.disposeAll();
+  }
 
   async respondToChatUserInput(chatId: string, requestId: string, answers: RunUserInputAnswers): Promise<void> {
     const active = this.services.activeWorkers.chatWorkers.get(chatId);
@@ -217,40 +223,39 @@ export class ChatWorkerHost extends AppService<
     if (devModeEnabled) {
       mkdirSync(this.logDirPath, { recursive: true });
     }
-    const worker = new Worker(workerPath, {
-      workerData: {
-        ...getCompileCacheWorkerData(),
-        acknowledgeChunks: true,
-        request: {
-          runId: chat.id,
-          worktreePath: chatWorkspace,
-          mode: "ask" as const,
-          prompt: promptOverride ?? chat.prompt,
-          providerType: provider.providerType,
-          modelId: model.modelId,
-          apiKey,
-          apiBaseUrl: model.baseUrlOverride ?? provider.apiBaseUrl,
-          previousResponseId: nativeSession.previousResponseId,
-          providerSessionRuntime: nativeSession.session,
-          config: JSON.parse(provider.configJson || "{}") as Record<string, unknown>,
-          modelConfig: JSON.parse(model.configJson || "{}") as Record<string, unknown>,
-          modelCapabilities: parseMetadataRecord(model.capabilitiesJson),
-          providerOptions,
-          ...(networkProxy ? { networkProxy } : {}),
-          skills,
-          isChat: true,
-          // A chat is about the user's own questions, which include the app's look.
-          themeToolsEnabled: Boolean(this.lifecycle.executeThemeTool),
-          ...(nativeCommand ? { nativeCommand: true } : {}),
-          attachments: attachments ?? [],
-          priorMessages: providerReplaysChatHistory(provider.providerType)
-            ? this.buildPriorChatMessages(chatSteps)
-            : [],
-          priorChatMessages: buildPriorChatCompletionMessagesFromSteps(chatSteps),
-          ...(devModeEnabled ? { devLogging: { logDirPath: this.logDirPath } } : {}),
-        },
-      },
-    });
+    const workerRequest = {
+      runId: chat.id,
+      worktreePath: chatWorkspace,
+      mode: "ask" as const,
+      prompt: promptOverride ?? chat.prompt,
+      providerType: provider.providerType,
+      modelId: model.modelId,
+      apiKey,
+      apiBaseUrl: model.baseUrlOverride ?? provider.apiBaseUrl,
+      previousResponseId: nativeSession.previousResponseId,
+      providerSessionRuntime: nativeSession.session,
+      config: JSON.parse(provider.configJson || "{}") as Record<string, unknown>,
+      modelConfig: JSON.parse(model.configJson || "{}") as Record<string, unknown>,
+      modelCapabilities: parseMetadataRecord(model.capabilitiesJson),
+      providerOptions,
+      ...(networkProxy ? { networkProxy } : {}),
+      skills,
+      isChat: true,
+      // A chat is about the user's own questions, which include the app's look.
+      themeToolsEnabled: Boolean(this.lifecycle.executeThemeTool),
+      ...(nativeCommand ? { nativeCommand: true } : {}),
+      attachments: attachments ?? [],
+      priorMessages: providerReplaysChatHistory(provider.providerType)
+        ? this.buildPriorChatMessages(chatSteps)
+        : [],
+      priorChatMessages: buildPriorChatCompletionMessagesFromSteps(chatSteps),
+      ...(devModeEnabled ? { devLogging: { logDirPath: this.logDirPath } } : {}),
+    };
+    const { worker, reused } = this.chatWorkerPool.acquire(
+      workerPath,
+      { ...getCompileCacheWorkerData() },
+      workerRequest,
+    );
 
     this.db.updateChatStatus(chat.id, "running");
     // As with runs, keep streamed steps slim while sending the authoritative status transition once.
@@ -405,7 +410,8 @@ export class ChatWorkerHost extends AppService<
           await saveFinalChatEvent("status", "Chat completed", "Chat completed successfully.", completionMetadata);
         } finally {
           releaseChatWorker();
-          await worker.terminate().catch(() => undefined);
+          detachListeners();
+          await this.chatWorkerPool.release(worker, completed);
         }
         if (completed) this.services.followUps.dispatchQueuedFollowUpsInBackground("chat", chat.id);
         return;
@@ -426,32 +432,50 @@ export class ChatWorkerHost extends AppService<
           await saveFinalChatEvent("error", "Chat failed", payload.error);
         } finally {
           releaseChatWorker();
-          await worker.terminate().catch(() => undefined);
+          detachListeners();
+          await this.chatWorkerPool.release(worker, false);
         }
       }
     };
 
-    worker.on("message", (message: unknown) => {
+    const onMessage = (message: unknown) => {
       void handleWorkerMessage(message).catch((error) => {
         this.logControllerError("Chat worker message handler failed.", error, { chatId: chat.id });
       });
-    });
+    };
 
-    worker.on("error", (error) => {
+    const onError = (error: Error) => {
       this.logControllerError("Chat worker emitted a thread error.", error, { chatId: chat.id });
+      detachListeners();
       void settleUnexpectedFailure("Worker error", error.message).catch((settleError) => {
         this.logControllerError("Chat worker error handler failed.", settleError, { chatId: chat.id });
       });
-    });
+    };
 
-    worker.on("exit", (code) => {
+    const onExit = (code: number) => {
+      detachListeners();
       if (settled) return;
       const message = `The chat worker exited with code ${String(code)} before it reported a result.`;
       this.logControllerError("Chat worker exited without reporting a result.", message, { chatId: chat.id, code });
       void settleUnexpectedFailure("Chat failed", message).catch((settleError) => {
         this.logControllerError("Chat worker exit handler failed.", settleError, { chatId: chat.id });
       });
-    });
+    };
+
+    const detachListeners = () => {
+      if (typeof worker.off === "function") {
+        worker.off("message", onMessage);
+        worker.off("error", onError);
+        worker.off("exit", onExit);
+      }
+    };
+
+    worker.on("message", onMessage);
+    worker.on("error", onError);
+    worker.on("exit", onExit);
+    if (reused) {
+      worker.postMessage({ type: "start", request: workerRequest, acknowledgeChunks: true });
+    }
 
     return worker;
   }
