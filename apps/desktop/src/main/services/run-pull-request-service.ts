@@ -140,8 +140,8 @@ export class RunPullRequestService extends AppService<
         if (!publishContext.diff.trim()) {
           throw new Error(`The source branch has no changes against "${trimmedTargetBranch}".`);
         }
-        await this.services.verification.requireVerifiedRevision(runId);
       }
+      await this.services.verification.requireVerifiedRevision(runId);
       result = await this.gitService.createPullRequest(
         run.worktreePath,
         trimmedSourceBranch,
