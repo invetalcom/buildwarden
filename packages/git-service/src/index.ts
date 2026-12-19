@@ -1955,8 +1955,11 @@ export class GitService {
         }
       }
       if (remotes.has("origin")) return "origin";
-      const firstRemote = [...remotes][0];
-      if (firstRemote) return firstRemote;
+      // With a single remote there is no ordering ambiguity; with multiple non-origin remotes,
+      // defer to `git remote` so selection matches `getDefaultRemote`'s sorted order.
+      if (remotes.size === 1) {
+        return remotes.values().next().value!;
+      }
     }
     const defaultRemote = await this.getDefaultRemote(repoPath);
     if (!defaultRemote) {
