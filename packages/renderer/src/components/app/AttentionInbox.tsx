@@ -52,6 +52,7 @@ export const AttentionInbox = ({ client, onOpenRun, compact = false, triggerVari
   const backdropPress = useRef(false);
   const projectNames = useRef(new Map<string, string>());
   const previousSettingsKey = useRef<string | undefined>(settingsKey);
+  const previousDeferRef = useRef(deferInitialLoad);
   const titleId = useId();
   const refresh = useCallback(async () => {
     setActionError("");
@@ -60,11 +61,14 @@ export const AttentionInbox = ({ client, onOpenRun, compact = false, triggerVari
   useEffect(() => store.retain({ deferInitialLoad }), [store, deferInitialLoad]);
   useEffect(() => {
     const previous = previousSettingsKey.current;
+    const wasDeferred = previousDeferRef.current;
     previousSettingsKey.current = settingsKey;
-    if (previous !== undefined && settingsKey !== previous) {
+    previousDeferRef.current = deferInitialLoad;
+    if (deferInitialLoad || wasDeferred) return;
+    if (settingsKey !== previous) {
       void store.refresh(true);
     }
-  }, [settingsKey, store]);
+  }, [deferInitialLoad, settingsKey, store]);
   useEffect(() => {
     if (open) { dialog.current?.showModal(); void refresh(); }
   }, [open, refresh]);
