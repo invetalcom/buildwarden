@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useComposerDraft } from "../../lib/use-composer-draft";
+import { useComposerDraftControls } from "../../lib/use-composer-draft";
+import { ComposerDraftPrompt } from "./ComposerDraftPrompt";
 import { formatAppErrorMessage } from "../../lib/app-error-message";
 import { ComposerDraftStatus } from "./ComposerDraftStatus";
 import { ComposerErrorNotice } from "./ComposerErrorNotice";
@@ -66,8 +67,8 @@ export const ChatPage = ({
   // The list holds no steps; the host searches them.
   const [chats, setChats] = useState<ChatRecord[]>([]);
   const [loading, setLoading] = useState(true);
-  const draft = useComposerDraft("new-chat");
-  const { prompt: newChatPrompt, setPrompt: setNewChatPrompt, files: newChatFiles, setFiles: setNewChatFiles } = draft;
+  const draft = useComposerDraftControls("new-chat");
+  const { setPrompt: setNewChatPrompt, files: newChatFiles, setFiles: setNewChatFiles } = draft;
   const submitting = draft.submitting;
   const [submissionError, setSubmissionError] = useState<string | null>(null);
   const [selectedModelId, setSelectedModelId] = useState(defaultModelId);
@@ -125,15 +126,16 @@ export const ChatPage = ({
   }, [chats, searchQuery, stepMatches]);
 
   const handleNewChat = async () => {
-    const prompt = newChatPrompt.trim();
-    if ((!prompt && newChatFiles.length === 0) || loading || readOnly || draft.blocked) return;
+    const submitted = draft.currentSnapshot();
+    const prompt = submitted.prompt.trim();
+    if ((!prompt && submitted.files.length === 0) || readOnly || draft.blocked) return;
     const selectedModel = modelOptions.find((option) => option.id === selectedModelId);
     if (!selectedModel) return;
-    const releaseSubmission = draft.beginSubmission();
+    const releaseSubmission = draft.beginSubmission(submitted);
     if (!releaseSubmission) return;
     setSubmissionError(null);
     try {
-      const attachments = newChatFiles.length > 0 ? await readFilesAsChatPayloads(newChatFiles) : undefined;
+      const attachments = submitted.files.length > 0 ? await readFilesAsChatPayloads(submitted.files) : undefined;
       await onCreateChat({
         prompt,
         modelId: selectedModelId,
@@ -147,14 +149,25 @@ export const ChatPage = ({
           executionMode,
         ),
       });
-      draft.clearSubmitted(draft);
-      void loadChats();
+      draft.clearSubmitted(submitted);
     } catch (caught) {
       setSubmissionError(formatAppErrorMessage(caught, "Could not start the chat. Your draft has been kept."));
     } finally {
       releaseSubmission();
     }
   };
+
+  const composerModelOptions = useMemo(
+    () => modelOptions.map((opt) => ({
+      value: opt.id,
+      label: opt.label,
+      contextModelId: opt.modelId,
+      providerType: opt.providerType,
+      providerFamily: opt.providerFamily,
+      executionProfile: opt.executionProfile,
+    })),
+    [modelOptions],
+  );
 
   return (
     <div className="mx-auto flex min-h-0 min-w-0 w-full max-w-7xl flex-1 flex-col gap-3">
@@ -172,11 +185,11 @@ export const ChatPage = ({
         <Badge tone="neutral" className="shrink-0">{chats.length} {chats.length === 1 ? "chat" : "chats"}</Badge>
       </CardHeader>
 
-      {!readOnly ? <RunComposer
+      {!readOnly ? <ComposerDraftPrompt kind="new-chat" entityId="new">{(newChatPrompt) => <RunComposer
         variant="chat-launch"
         notice={<><ComposerDraftStatus draft={draft} /><ComposerErrorNotice message={submissionError} onDismiss={() => setSubmissionError(null)} /></>}
         attachments={
-          <ChatAttachmentPicker variant="footer" files={newChatFiles} onChange={setNewChatFiles} disabled={loading || submitting || draft.loading || draft.readOnly} />
+          <ChatAttachmentPicker variant="footer" files={newChatFiles} onChange={setNewChatFiles} disabled={submitting || draft.loading || draft.readOnly} />
         }
         prompt={newChatPrompt}
         onPromptChange={setNewChatPrompt}
@@ -184,15 +197,8 @@ export const ChatPage = ({
         onModeChange={() => {}}
         selectedModelId={selectedModelId}
         onModelChange={setSelectedModelId}
-        modelOptions={modelOptions.map((opt) => ({
-          value: opt.id,
-          label: opt.label,
-          contextModelId: opt.modelId,
-          providerType: opt.providerType,
-          providerFamily: opt.providerFamily,
-          executionProfile: opt.executionProfile,
-        }))}
-        busy={loading || submitting}
+        modelOptions={composerModelOptions}
+        busy={submitting}
         readOnly={draft.readOnly}
         onSubmit={() => void handleNewChat()}
         submitLabel="Start chat"
@@ -203,7 +209,7 @@ export const ChatPage = ({
         submitShortcut={submitShortcut}
         attachmentInputDisabled={draft.loading}
         onAddAttachmentFiles={(incoming) => setNewChatFiles((prev) => appendChatAttachmentFiles(prev, incoming))}
-        submitDisabled={(!newChatPrompt.trim() && newChatFiles.length === 0) || loading || submitting || draft.blocked || !selectedModelId || !hasChatModels}
+        submitDisabled={(!newChatPrompt.trim() && newChatFiles.length === 0) || submitting || draft.blocked || !selectedModelId || !hasChatModels}
         sticky={false}
         showContextBadge={false}
         reasoningEffort={reasoningEffort}
@@ -212,7 +218,7 @@ export const ChatPage = ({
         onAnthropicEffortChange={onAnthropicEffortChange}
         executionMode={executionMode}
         onExecutionModeChange={onExecutionModeChange}
-      /> : null}
+      />}</ComposerDraftPrompt> : null}
 
       <ChatHistory
         chats={filteredChats}

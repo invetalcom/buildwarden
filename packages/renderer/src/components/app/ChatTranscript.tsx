@@ -123,6 +123,13 @@ export const ChatTranscript = memo(forwardRef<
       [onCopyOutput],
     );
 
+    const handleCopyEntry = useCallback(
+      (item: ChatTranscriptItem, metadata: Record<string, unknown>) => {
+        void copyOutput(getResponseSourceText(item, metadata), item.id);
+      },
+      [copyOutput],
+    );
+
     return (
       <ResponseCitationContext.Provider value={revealResponse}>
       <div ref={setRef} className={`chat-transcript ${readOnly ? "chat-transcript--readonly" : ""} ${className ?? ""}`}>
@@ -137,7 +144,7 @@ export const ChatTranscript = memo(forwardRef<
             canAnswer={!readOnly && active}
             onCiteResponse={readOnly ? undefined : onCiteResponse}
             copied={copiedItemId === item.id}
-            onCopy={() => void copyOutput(getResponseSourceText(item, metadata), item.id)}
+            onCopyItem={handleCopyEntry}
           />
         ))}
         {active || showLoading ? <ChatWorkingIndicator label={loadingLabel} /> : null}

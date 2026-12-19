@@ -4,6 +4,7 @@ import {
   dedupeChatAttachmentPayloads,
   dedupeFinalSummarySteps,
   extractAttachmentPayloadsFromMetadata,
+  getResponseSourceText,
   previewLargeStepContent,
   type RunDetail,
   type RunEvent,
@@ -306,7 +307,7 @@ export const buildPriorRunMessagesFromSteps = (
       if (metadata.assistantKind === "reasoning" || metadata.assistantKind === "image" || step.title === "Reasoning") {
         continue;
       }
-      messages.push({ role: "assistant", content: typeof metadata.responseSourceText === "string" ? metadata.responseSourceText : step.content });
+      messages.push({ role: "assistant", content: getResponseSourceText(step, metadata) });
     }
   }
   if (messages.length > 0 && messages[messages.length - 1]?.role === "user") {

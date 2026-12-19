@@ -9,6 +9,24 @@ import { packageBundledSkill, readGitSkill, readSkillDirectory, skillMetadata, s
 
 let catalogPromise: Promise<typeof import("@buildwarden/shared/integrated-skills-catalog")> | undefined;
 const catalog = () => catalogPromise ??= import("@buildwarden/shared/integrated-skills-catalog");
+let bundledSkillMetadataPromise: Promise<IntegratedSkillMetadata[]> | undefined;
+
+const listBundledSkillMetadata = (): Promise<IntegratedSkillMetadata[]> =>
+  bundledSkillMetadataPromise ??= catalog().then(({ INTEGRATED_SKILLS_CATALOG }) => {
+    const seen = new Set<string>();
+    return INTEGRATED_SKILLS_CATALOG.filter((skill) => {
+      const key = `${skill.source}:${skill.name}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    }).map((skill) => ({
+      ...skillMetadata(skill), resourceCount: skill.references.length + 1,
+      diagnostics: findMissingSkillResources(skill.content, new Map(skill.references.map((reference) => [reference.path, Buffer.from(reference.content)]))),
+    }));
+  }).catch((error: unknown) => {
+    bundledSkillMetadataPromise = undefined;
+    throw error;
+  });
 
 export const emptySkillSnapshot = (overrideIds: string[] | null = null): SkillSessionSnapshot => ({
   version: 1, createdAt: new Date().toISOString(), overrideIds, selectedIds: [], packages: [], explicitIds: [], loadedIds: [], diagnostics: [],
@@ -21,17 +39,7 @@ export class SkillService {
   }
 
   async list(): Promise<IntegratedSkillMetadata[]> {
-    const { INTEGRATED_SKILLS_CATALOG } = await catalog();
-    const seen = new Set<string>();
-    const bundled = INTEGRATED_SKILLS_CATALOG.filter((skill) => {
-      const key = `${skill.source}:${skill.name}`;
-      if (seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    }).map((skill) => ({
-      ...skillMetadata(skill), resourceCount: skill.references.length + 1,
-      diagnostics: findMissingSkillResources(skill.content, new Map(skill.references.map((reference) => [reference.path, Buffer.from(reference.content)]))),
-    }));
+    const bundled = await listBundledSkillMetadata();
     return [...bundled, ...this.db.listSkillPackages().map((record) => record.metadata)];
   }
 

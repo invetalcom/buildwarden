@@ -49,6 +49,8 @@ interface Entry {
   revoked: boolean;
   seed?: string;
   raw: string | null;
+  saveTimer?: ReturnType<typeof setTimeout>;
+  dirtyPrompt?: boolean;
   lockAbort?: AbortController;
   unlock?: () => void;
   key: string;
@@ -86,7 +88,51 @@ const parseDraft = (raw: string): PersistedDraft => {
 export class ComposerDraftStore {
   private entries = new Map<string, Entry>();
   private environments = new Map<string, string | null>();
-  constructor(private readonly storage: () => Storage, private readonly attachments: DraftAttachmentStorage, private readonly locks?: LockManager) {}
+  private readonly promptSaveDebounceMs: number;
+  constructor(
+    private readonly storage: () => Storage,
+    private readonly attachments: DraftAttachmentStorage,
+    private readonly locks?: LockManager,
+    options?: { promptSaveDebounceMs?: number },
+  ) {
+    this.promptSaveDebounceMs = Math.max(0, options?.promptSaveDebounceMs ?? 0);
+  }
+
+  flushPendingSaves() {
+    for (const entry of this.entries.values()) {
+      this.flushEntrySave(entry);
+    }
+  }
+
+  private clearPendingSave(entry: Entry) {
+    if (entry.saveTimer !== undefined) {
+      clearTimeout(entry.saveTimer);
+      entry.saveTimer = undefined;
+    }
+    entry.dirtyPrompt = false;
+  }
+
+  private flushEntrySave(entry: Entry): boolean {
+    if (!entry.dirtyPrompt) return true;
+    this.clearPendingSave(entry);
+    return this.save(entry);
+  }
+
+  private schedulePromptSave(entry: Entry) {
+    if (this.promptSaveDebounceMs <= 0) {
+      this.save(entry);
+      return;
+    }
+    entry.dirtyPrompt = true;
+    this.publish(entry);
+    if (entry.saveTimer !== undefined) clearTimeout(entry.saveTimer);
+    entry.saveTimer = setTimeout(() => {
+      entry.saveTimer = undefined;
+      if (!entry.dirtyPrompt) return;
+      entry.dirtyPrompt = false;
+      this.save(entry);
+    }, this.promptSaveDebounceMs);
+  }
 
   /** Bind a client to its current scope generation without reactivating a removed connection. */
   observeEnvironment(environment: string) {
@@ -125,6 +171,7 @@ export class ComposerDraftStore {
     try { generation = this.storage().getItem(scopeKey(entry.environment)); } catch { /* Use the last known scope. */ }
     if (!generation?.startsWith("removed:") && generation === entry.generation && this.environments.get(entry.environment) === entry.generation) return true;
     entry.revoked = true;
+    this.clearPendingSave(entry);
     entry.metadata = empty();
     entry.objects.clear();
     entry.failedAttachments.clear();
@@ -302,26 +349,40 @@ export class ComposerDraftStore {
   private release(entry: Entry) {
     // Keep unsaved attachments in memory after navigation; release persisted blobs
     // when no composer uses them so visiting many runs does not retain every File.
-    if (entry.released && !entry.snapshot.loading && !entry.snapshot.saving && !entry.snapshot.submitting && (!entry.snapshot.error || entry.revoked) && this.entries.get(entry.key) === entry) {
-      entry.lockAbort?.abort();
-      entry.unlock?.();
-      this.entries.delete(entry.key);
+    if (!entry.released || entry.snapshot.loading || entry.snapshot.saving || entry.snapshot.submitting || this.entries.get(entry.key) !== entry) {
+      return;
     }
+    if (entry.dirtyPrompt) {
+      if (!this.flushEntrySave(entry)) return;
+      // `save` publishes and re-enters `release`; stop if that already released or state changed.
+      if (!entry.released || entry.snapshot.loading || entry.snapshot.saving || entry.snapshot.submitting || this.entries.get(entry.key) !== entry) {
+        return;
+      }
+    }
+    if (entry.snapshot.error && !entry.revoked) return;
+    entry.lockAbort?.abort();
+    entry.unlock?.();
+    this.entries.delete(entry.key);
   }
 
   private save(entry: Entry) {
+    this.clearPendingSave(entry);
     if (!this.currentScope(entry)) return false;
     entry.metadata.scopeGeneration = entry.generation;
     let saved = true;
     try {
-      if (!entry.metadata.promptInitialized && !entry.metadata.prompt && entry.metadata.attachments.length === 0 && entry.metadata.skillIds == null) this.storage().removeItem(entry.key);
-      else this.storage().setItem(entry.key, JSON.stringify(entry.metadata));
-      entry.raw = this.storage().getItem(entry.key);
-      const written = entry.raw;
+      let serialized: string | null = null;
+      if (!entry.metadata.promptInitialized && !entry.metadata.prompt && entry.metadata.attachments.length === 0 && entry.metadata.skillIds == null) {
+        this.storage().removeItem(entry.key);
+      } else {
+        serialized = JSON.stringify(entry.metadata);
+        this.storage().setItem(entry.key, serialized);
+      }
+      entry.raw = serialized;
       if (!this.currentScope(entry)) {
         // A removal may race the synchronous write in another renderer process.
         // Remove only this generation's write, never a newly paired client's draft.
-        if (this.storage().getItem(entry.key) === written) this.storage().removeItem(entry.key);
+        if (this.storage().getItem(entry.key) === serialized) this.storage().removeItem(entry.key);
         return false;
       }
       entry.metadataError = null;
@@ -358,6 +419,7 @@ export class ComposerDraftStore {
   /** Own a draft's in-flight send across composer unmounts; never persist a transient lock. */
   beginSubmission(key: string, expected?: ComposerDraftSnapshot): (() => void) | null {
     const entry = this.entry(key);
+    this.flushEntrySave(entry);
     this.refresh(entry);
     if (entry.snapshot.submitting || entry.snapshot.readOnly || entry.snapshot.loading) return null;
     if (expected && (expected.prompt !== entry.snapshot.prompt || expected.attachmentIds.join() !== entry.snapshot.attachmentIds.join() || JSON.stringify(expected.skillIds ?? null) !== JSON.stringify(entry.snapshot.skillIds ?? null))) return null;
@@ -384,7 +446,7 @@ export class ComposerDraftStore {
     entry.metadata.prompt = typeof update === "function" ? update(entry.snapshot.prompt) : update;
     entry.metadata.promptInitialized = true;
     delete entry.seed;
-    this.save(entry);
+    this.schedulePromptSave(entry);
   }
 
   setSkillIds(key: string, ids: string[] | null) {
@@ -510,7 +572,20 @@ export class ComposerDraftStore {
   }
 }
 
-export const composerDraftStore = new ComposerDraftStore(() => window.localStorage, createDraftAttachmentStorage(), typeof navigator === "undefined" ? undefined : navigator.locks);
-if (typeof window !== "undefined") window.addEventListener("storage", (event) => {
-  if (event.storageArea === window.localStorage) composerDraftStore.synchronize(event.key);
-});
+export const composerDraftStore = new ComposerDraftStore(
+  () => window.localStorage,
+  createDraftAttachmentStorage(),
+  typeof navigator === "undefined" ? undefined : navigator.locks,
+  { promptSaveDebounceMs: 200 },
+);
+if (typeof window !== "undefined") {
+  window.addEventListener("storage", (event) => {
+    if (event.storageArea === window.localStorage) composerDraftStore.synchronize(event.key);
+  });
+  const flushDrafts = () => composerDraftStore.flushPendingSaves();
+  window.addEventListener("beforeunload", flushDrafts);
+  window.addEventListener("pagehide", flushDrafts);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") flushDrafts();
+  });
+}

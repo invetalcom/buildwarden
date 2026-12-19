@@ -14,7 +14,7 @@ import {
   type RendererLogPayload,
   type SupportedIdeKind,
 } from "@buildwarden/shared";
-import { detectIdePaths } from "../ide-detection";
+import { detectIdePathsAsync } from "../ide-detection";
 import { AppService } from "./app-service";
 
 const measureDirectoryEntry = async (currentDir: string, entry: Dirent, pendingDirs: string[]): Promise<{ bytes: number; files: number; unreadable: number }> => {
@@ -128,8 +128,25 @@ export class SystemService extends AppService<"activeWorkers"> {
     return this.desktop.pickIdeExecutable();
   }
 
+  private detectedIdePathsCache: { expiresAt: number; value: IdePathConfig } | null = null;
+  private detectedIdePathsInFlight: Promise<IdePathConfig> | null = null;
+
   getDetectedIdePaths(): Promise<IdePathConfig> {
-    return Promise.resolve(detectIdePaths());
+    const now = Date.now();
+    if (this.detectedIdePathsCache && this.detectedIdePathsCache.expiresAt > now) {
+      return Promise.resolve(this.detectedIdePathsCache.value);
+    }
+    if (!this.detectedIdePathsInFlight) {
+      this.detectedIdePathsInFlight = detectIdePathsAsync()
+        .then((value) => {
+          this.detectedIdePathsCache = { expiresAt: Date.now() + 60_000, value };
+          return value;
+        })
+        .finally(() => {
+          this.detectedIdePathsInFlight = null;
+        });
+    }
+    return this.detectedIdePathsInFlight;
   }
 
   async openRunWorktreeInIde(runId: string, ideKind: SupportedIdeKind): Promise<void> {
@@ -159,7 +176,9 @@ export class SystemService extends AppService<"activeWorkers"> {
     const config = parseIdePathConfig(typeof raw === "string" ? raw : undefined);
     const configured = config[ideKind]?.trim();
     // An update can move an editor to a new folder, such as "IntelliJ IDEA 2026.3".
-    const exe = configured && existsSync(configured) ? configured : detectIdePaths()[ideKind] ?? configured;
+    const exe = configured && existsSync(configured)
+      ? configured
+      : (await this.getDetectedIdePaths())[ideKind] ?? configured;
     if (!exe) {
       throw new Error(`${IDE_KIND_LABELS[ideKind]} was not found on this computer. Set its path in Settings > User Settings.`);
     }

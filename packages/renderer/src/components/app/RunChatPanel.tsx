@@ -15,7 +15,8 @@ import {
 } from "@buildwarden/shared";
 import { MessagesSquare } from "lucide-react";
 import { readFilesAsChatPayloads } from "../../lib/read-chat-attachments";
-import { buildVisibleConversationHistory } from "../../lib/context-window-estimate";
+import { buildVisibleConversationHistory, CONTEXT_HISTORY_INTERVAL_MS } from "../../lib/context-window-estimate";
+import { useThrottledValue } from "../../lib/use-throttled-value";
 import { ChatAttachmentPicker } from "./ChatAttachmentPicker";
 import { isVisibleChatStep } from "../../lib/chat-transcript";
 import { ChatTranscript } from "./ChatTranscript";
@@ -25,7 +26,8 @@ import { buildRunReasoningInput } from "./app-model";
 import { applyLiveChatEventToDetail, chatEventNeedsDetailRefresh, readQueuedFollowUpsFromEvent } from "../../lib/live-state";
 import { useChatFollowUpQueue } from "../../lib/use-chat-follow-up-queue";
 import { FollowUpQueuePanel } from "./FollowUpQueuePanel";
-import { useComposerDraft } from "../../lib/use-composer-draft";
+import { useComposerDraftControls } from "../../lib/use-composer-draft";
+import { ComposerDraftPrompt } from "./ComposerDraftPrompt";
 import { useResponseCitation } from "../../lib/use-response-citation";
 import { ComposerDraftStatus } from "./ComposerDraftStatus";
 
@@ -56,8 +58,8 @@ interface RunChatPanelProps {
  */
 export const RunChatPanel = ({ runId, projectId, defaultModelId, modelOptions, keyboardShortcuts }: RunChatPanelProps) => {
   const [detail, setDetail] = useState<ChatDetail | null>(null);
-  const draft = useComposerDraft("run-chat", runId);
-  const { prompt, setPrompt, files, setFiles } = draft;
+  const draft = useComposerDraftControls("run-chat", runId);
+  const { setPrompt, files, setFiles } = draft;
   const [selectedModelId, setSelectedModelId] = useState(defaultModelId);
   const [selectedReasoningEffort, setSelectedReasoningEffort] = useState("auto");
   const [selectedAnthropicEffort, setSelectedAnthropicEffort] = useState("auto");
@@ -210,16 +212,18 @@ export const RunChatPanel = ({ runId, projectId, defaultModelId, modelOptions, k
     transcriptEndRef.current?.scrollIntoView({ block: "end" });
   }, [transcriptScrollKey, isChatActive]);
 
-  const contextHistoryText = useMemo(() => buildVisibleConversationHistory(steps), [steps]);
+  const historySteps = useThrottledValue(steps, CONTEXT_HISTORY_INTERVAL_MS);
+  const contextHistoryText = useMemo(() => buildVisibleConversationHistory(historySteps), [historySteps]);
 
   const handleSubmit = async (delivery: FollowUpDelivery = followUpQueue.primaryDelivery) => {
-    const trimmed = prompt.trim();
-    if ((!trimmed && files.length === 0) || readOnly || draft.blocked) return;
+    const submitted = draft.currentSnapshot();
+    const trimmed = submitted.prompt.trim();
+    if ((!trimmed && submitted.files.length === 0) || readOnly || draft.blocked) return;
     if (isChatActive && !followUpQueue.queues) return;
-    const releaseSubmission = draft.beginSubmission();
+    const releaseSubmission = draft.beginSubmission(submitted);
     if (!releaseSubmission) return;
     try {
-      const attachments = files.length > 0 ? await readFilesAsChatPayloads(files) : undefined;
+      const attachments = submitted.files.length > 0 ? await readFilesAsChatPayloads(submitted.files) : undefined;
       const selectedModel = modelOptions.find((option) => option.id === selectedModelId);
       if (!selectedModel) throw new Error("Select a configured model.");
       const reasoning = buildRunReasoningInput(
@@ -236,7 +240,7 @@ export const RunChatPanel = ({ runId, projectId, defaultModelId, modelOptions, k
           attachments,
           ...reasoning,
         }, delivery);
-        draft.clearSubmitted(draft);
+        draft.clearSubmitted(submitted);
         return;
       }
       pinnedToBottomRef.current = true;
@@ -247,7 +251,7 @@ export const RunChatPanel = ({ runId, projectId, defaultModelId, modelOptions, k
         ...reasoning,
       });
       chatIdRef.current = chat.id;
-      draft.clearSubmitted(draft);
+      draft.clearSubmitted(submitted);
       await loadRunChat();
     } catch (e) {
       notifyError(e instanceof Error ? e.message : "Could not send the message.");
@@ -255,6 +259,18 @@ export const RunChatPanel = ({ runId, projectId, defaultModelId, modelOptions, k
       releaseSubmission();
     }
   };
+
+  const composerModelOptions = useMemo(
+    () => modelOptions.map((option) => ({
+      value: option.id,
+      label: option.label,
+      contextModelId: option.modelId,
+      providerType: option.providerType,
+      providerFamily: option.providerFamily,
+      executionProfile: option.executionProfile,
+    })),
+    [modelOptions],
+  );
 
   const handleCancel = () => {
     const chatId = chatIdRef.current;
@@ -306,7 +322,7 @@ export const RunChatPanel = ({ runId, projectId, defaultModelId, modelOptions, k
             onAction={followUpQueue.updateQueue}
           />
         ) : null}
-        <RunComposer
+        <ComposerDraftPrompt kind="run-chat" entityId={runId}>{(prompt) => <RunComposer
           promptInputRef={promptInputRef}
           projectId={projectId}
           skillSession={detail ? { kind: "chat", id: detail.chat.id } : undefined}
@@ -327,14 +343,7 @@ export const RunChatPanel = ({ runId, projectId, defaultModelId, modelOptions, k
           onModeChange={() => {}}
           selectedModelId={selectedModelId}
           onModelChange={setSelectedModelId}
-          modelOptions={modelOptions.map((option) => ({
-            value: option.id,
-            label: option.label,
-            contextModelId: option.modelId,
-            providerType: option.providerType,
-            providerFamily: option.providerFamily,
-            executionProfile: option.executionProfile,
-          }))}
+          modelOptions={composerModelOptions}
           busy={sending}
           readOnly={draft.readOnly}
           isRunActive={isChatActive}
@@ -360,7 +369,7 @@ export const RunChatPanel = ({ runId, projectId, defaultModelId, modelOptions, k
           onExecutionModeChange={setSelectedExecutionMode}
           dropdownSide="top"
           dense
-        />
+        />}</ComposerDraftPrompt>
       </div>
     </div>
   );

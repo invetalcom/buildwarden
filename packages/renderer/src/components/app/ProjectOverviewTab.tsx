@@ -3,7 +3,8 @@ import { appendChatAttachmentFiles, type RunOrganizationSnapshot, type ModelExec
 import { FolderOpen } from "lucide-react";
 import { useCallback, useMemo, useState } from "react";
 import type { RunComposerSubmission } from "../../lib/run-batch";
-import { useComposerDraft } from "../../lib/use-composer-draft";
+import { useComposerDraftControls } from "../../lib/use-composer-draft";
+import { ComposerDraftPrompt } from "./ComposerDraftPrompt";
 import { formatAppErrorMessage } from "../../lib/app-error-message";
 import { ComposerDraftStatus } from "./ComposerDraftStatus";
 import { ComposerErrorNotice } from "./ComposerErrorNotice";
@@ -117,9 +118,9 @@ export const ProjectOverviewTab = ({
 }: ProjectOverviewTabProps) => {
   const buildwarden = useBuildWardenClient();
   const readOnly = !buildwarden.capabilities.runMutations;
-  const draft = useComposerDraft("project", projectId);
+  const draft = useComposerDraftControls("project", projectId);
   const skillIds = draft.skillIds ?? null;
-  const { prompt: runPrompt, setPrompt: onRunPromptChange, files: runAttachmentFiles, setFiles: setRunAttachmentFiles } = draft;
+  const { setPrompt: onRunPromptChange, files: runAttachmentFiles, setFiles: setRunAttachmentFiles } = draft;
   const submitting = draft.submitting;
   const [submissionError, setSubmissionError] = useState<string | null>(null);
   const [runSearchQuery, setRunSearchQuery] = useState("");
@@ -182,17 +183,18 @@ export const ProjectOverviewTab = ({
 
   const handleStartRun = async () => {
     if (busy || draft.blocked) return;
-    const releaseSubmission = draft.beginSubmission();
+    const submitted = draft.currentSnapshot();
+    const releaseSubmission = draft.beginSubmission(submitted);
     if (!releaseSubmission) return;
     setSubmissionError(null);
     try {
-      const attachments = runAttachmentFiles.length > 0 ? await readFilesAsChatPayloads(runAttachmentFiles) : undefined;
+      const attachments = submitted.files.length > 0 ? await readFilesAsChatPayloads(submitted.files) : undefined;
       const signature = JSON.stringify({
-        skillIds, prompt: runPrompt, attachmentIds: draft.attachmentIds, runMode, runWorkspaceType, runBaseBranch,
+        skillIds, prompt: submitted.prompt, attachmentIds: submitted.attachmentIds, runMode, runWorkspaceType, runBaseBranch,
         runModelConfigurations, reasoningEffort, anthropicEffort, executionMode, yoloMode, delegationEnabled,
       });
-      await onSubmitRun({ prompt: runPrompt, skillIds: skillIds ?? undefined, attachments, batch: draft.prepareRunBatch(signature) });
-      draft.clearSubmitted(draft);
+      await onSubmitRun({ prompt: submitted.prompt, skillIds: skillIds ?? undefined, attachments, batch: draft.prepareRunBatch(signature) });
+      draft.clearSubmitted(submitted);
     } catch (e) {
       setSubmissionError(formatAppErrorMessage(e, "Could not start the run. Your draft has been kept."));
     } finally {
@@ -234,7 +236,7 @@ export const ProjectOverviewTab = ({
           </div>
         </CardHeader>
         {!readOnly ? (
-          <RunComposer
+          <ComposerDraftPrompt kind="project" entityId={projectId}>{(runPrompt) => <RunComposer
             variant="launch"
             skillSelection={skillIds}
             onSkillSelectionChange={draft.setSkillIds}
@@ -301,7 +303,7 @@ export const ProjectOverviewTab = ({
             delegationEnabled={delegationEnabled}
             delegationAvailable={delegationAvailable}
             onDelegationEnabledChange={onDelegationEnabledChange}
-          />
+          />}</ComposerDraftPrompt>
         ) : null}
       </section>
 

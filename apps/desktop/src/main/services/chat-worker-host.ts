@@ -9,6 +9,7 @@ import {
   type ChatRecord,
   type ChatStepRecord,
   extractAttachmentPayloadsFromMetadata,
+  getResponseSourceText,
   isThemeToolName,
   type ModelRecord,
   type NetworkProxyRuntimeConfig,
@@ -22,6 +23,7 @@ import {
 import { getChatWorkspacePath } from "../chat-workspace";
 import { getCompileCacheWorkerData } from "../compile-cache";
 import { stepsBeforeLatestTurn } from "../provider-context-handoff";
+import { providerReplaysChatHistory } from "../run-chat-context";
 import { advanceUsageTracker, type UsageReportTracker } from "../token-usage-accounting";
 import { AppService } from "./app-service";
 import { requireKnownProvider } from "./provider-model-support";
@@ -95,7 +97,7 @@ export class ChatWorkerHost extends AppService<
           if (metadata.assistantKind === "reasoning" || metadata.assistantKind === "image" || step.title === "Reasoning") {
             return [];
           }
-          return [{ role: "assistant", content: typeof metadata.responseSourceText === "string" ? metadata.responseSourceText : step.content }];
+          return [{ role: "assistant", content: getResponseSourceText(step, metadata) }];
         }
 
         return [];
@@ -205,8 +207,8 @@ export class ChatWorkerHost extends AppService<
     const pendingInputs = new Set<string>();
     this.chatUserInputRequests.set(chat.id, pendingInputs);
     const streamingStepIds = new Map<string, string>();
-    // Read once for the whole turn start: each read loads and encodes every response image.
-    const chatSteps = this.db.getChatSteps(chat.id);
+    // Read once without display-only response-image hydration; prior builders prefer responseSourceText.
+    const chatSteps = this.db.getStoredChatSteps(chat.id);
     // The worker starts after the current user turn was persisted; judge the session on the history before it.
     const nativeSession = this.services.turnState.resolveChatNativeSession(chat, provider, stepsBeforeLatestTurn(chatSteps));
     const usageTracker = this.services.runWorkerOutput.initialUsageReportTracker(provider, chatSteps, nativeSession.session !== null, model);
@@ -241,7 +243,9 @@ export class ChatWorkerHost extends AppService<
           themeToolsEnabled: Boolean(this.lifecycle.executeThemeTool),
           ...(nativeCommand ? { nativeCommand: true } : {}),
           attachments: attachments ?? [],
-          priorMessages: this.buildPriorChatMessages(chatSteps),
+          priorMessages: providerReplaysChatHistory(provider.providerType)
+            ? this.buildPriorChatMessages(chatSteps)
+            : [],
           priorChatMessages: buildPriorChatCompletionMessagesFromSteps(chatSteps),
           ...(devModeEnabled ? { devLogging: { logDirPath: this.logDirPath } } : {}),
         },

@@ -1,5 +1,5 @@
-import { APP_LOCALE } from "@buildwarden/shared";
-import { CHAT_ATTACHMENT_LIMITS, isTextLikeFileName, type RunTokenUsage } from "@buildwarden/shared";
+import { APP_LOCALE, CHAT_ATTACHMENT_LIMITS, isTextLikeFileName, type RunTokenUsage } from "@buildwarden/shared";
+import { parseStepMetadataJson } from "./parse-step-metadata";
 
 const IMAGE_ATTACHMENT_TOKENS = 1_200;
 const PDF_ATTACHMENT_TOKENS = 2_200;
@@ -150,12 +150,7 @@ export const buildVisibleConversationHistory = (
 ): string =>
   steps
     .flatMap((step) => {
-      let metadata: Record<string, unknown> = {};
-      try {
-        metadata = JSON.parse(step.metadataJson || "{}") as Record<string, unknown>;
-      } catch {
-        metadata = {};
-      }
+      const metadata = parseStepMetadataJson(step.metadataJson);
 
       if (step.eventType === "log" && metadata.source === "user") {
         return [step.content];

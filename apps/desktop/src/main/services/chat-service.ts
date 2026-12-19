@@ -166,9 +166,10 @@ export class ChatService extends AppService<
   }
 
   async getChatDetail(chatId: string): Promise<ChatDetail> {
-    const history = this.db.getInitialChatHistory(chatId);
+    const chat = this.db.getChat(chatId);
+    const history = this.db.getInitialChatHistory(chatId, { skipExistenceCheck: true });
     return {
-      chat: this.db.getChat(chatId),
+      chat,
       steps: previewLargeStepContents(history.steps),
       queuedFollowUps: this.db.listQueuedFollowUps("chat", chatId),
       historyPage: history.page,
@@ -192,10 +193,10 @@ export class ChatService extends AppService<
   private async buildRunChatContextForRun(runId: string): Promise<string> {
     const run = this.db.getRun(runId);
     const project = this.db.getProject(run.projectId);
-    const diffResult = await this.services.runDetails.getRunWorktreeDiff(runId);
+    const diffResult = await this.services.runDetails.readRunWorktreeDiff(runId);
     return buildRunChatContext({
       run,
-      steps: this.db.getRunSteps(runId),
+      steps: this.db.getStoredRunSteps(runId),
       projectName: project.name,
       diff: diffResult.diff,
       diffUnavailableReason: diffResult.diffUnavailableReason ?? null,

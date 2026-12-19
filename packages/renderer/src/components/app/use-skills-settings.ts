@@ -14,17 +14,19 @@ export interface SkillsSettingsDeps {
   buildwarden: DesktopApi | undefined;
   snapshotSettings: AppSnapshot["settings"];
   loadSnapshot: () => Promise<void>;
+  /** Defer loading the bundled skills catalog until a surface that displays skills is active. */
+  enabled?: boolean;
 }
 
 /**
  * Owns the integrated-skills catalog plus the persisted skill/lab settings
  * (globally disabled skills, per-project active skills, per-project lab config).
  */
-export const useSkillsSettings = ({ buildwarden, snapshotSettings, loadSnapshot }: SkillsSettingsDeps) => {
+export const useSkillsSettings = ({ buildwarden, snapshotSettings, loadSnapshot, enabled = true }: SkillsSettingsDeps) => {
   const [integratedSkillsCatalog, setIntegratedSkillsCatalog] = useState<IntegratedSkillMetadata[]>([]);
 
   useEffect(() => {
-    if (!buildwarden) {
+    if (!buildwarden || !enabled) {
       return;
     }
     let cancelled = false;
@@ -47,7 +49,7 @@ export const useSkillsSettings = ({ buildwarden, snapshotSettings, loadSnapshot 
       window.removeEventListener("buildwarden-skills-changed", refresh);
       cancelled = true;
     };
-  }, [buildwarden]);
+  }, [buildwarden, enabled]);
 
   const globallyDisabledIntegratedSkillIds = useMemo(
     () => parseIntegratedSkillsDisabledSetting(snapshotSettings[APP_SETTING_KEYS.integratedSkillsDisabled]),

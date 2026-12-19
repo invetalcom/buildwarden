@@ -99,7 +99,7 @@ export class DiffReviewService extends AppService<"modelText" | "runDetails" | "
     }
 
     const reviewedRevision = await captureWorkspaceRevision(run.worktreePath, run.workspaceVcs);
-    const diffOutcome = await this.services.runDetails.getRunWorktreeDiff(run.id);
+    const diffOutcome = await this.services.runDetails.readRunWorktreeDiff(run.id);
     if (diffOutcome.worktreeUnavailable) {
       throw new Error(diffOutcome.diffUnavailableReason || "Could not read the workspace diff.");
     }
@@ -132,7 +132,7 @@ export class DiffReviewService extends AppService<"modelText" | "runDetails" | "
 
       const currentRevision = await captureWorkspaceRevision(run.worktreePath, run.workspaceVcs);
       if (currentRevision.fingerprint !== reviewedRevision.fingerprint || currentRevision.head !== reviewedRevision.head) throw new Error("Workspace changed during review. Review the current revision again.");
-      const verification = await this.services.verification.getRunVerification(runId);
+      const verification = await this.services.verification.getRunVerification(runId, { precomputedRevision: currentRevision });
       if (verification.status !== "unconfigured" && verification.currentRevision?.fingerprint !== reviewedRevision.fingerprint) throw new Error("Workspace changed while verifying the review result. Review again.");
       const result = { ...this.parseRunDiffReviewResult(raw), reviewedRevision, verificationStatus: verification.status };
       await this.services.runEvents.appendRunEvent(runId, "status", "Diff review completed", result.headline, { reviewedRevision, verificationStatus: verification.status });

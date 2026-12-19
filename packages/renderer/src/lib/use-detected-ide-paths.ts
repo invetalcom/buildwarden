@@ -2,10 +2,10 @@ import { useEffect, useState } from "react";
 import type { IdePathConfig } from "@buildwarden/shared";
 import { useBuildWardenClient } from "./buildwarden-client";
 
-/** The editors found on this computer. Looks again whenever `refreshKey` changes. */
-export const useDetectedIdePaths = (refreshKey?: unknown): IdePathConfig => {
+/** The editors found on this computer. Looks again whenever `refreshKey` changes while `active` is true. */
+export const useDetectedIdePaths = (refreshKey?: unknown, active = true): IdePathConfig => {
   const buildwarden = useBuildWardenClient();
-  const enabled = buildwarden.capabilities.ideIntegration;
+  const enabled = active && buildwarden.capabilities.ideIntegration;
   const [paths, setPaths] = useState<IdePathConfig>({});
   useEffect(() => {
     if (!enabled) return;

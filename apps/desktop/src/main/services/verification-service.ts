@@ -21,7 +21,10 @@ export class VerificationService extends AppService<"activeWorkers" | "runEvents
     this.db.setProjectRevisionVerificationPolicy(projectId, enabled);
   }
 
-  async getRunVerification(runId: string): Promise<RunVerificationState> {
+  async getRunVerification(
+    runId: string,
+    options?: { precomputedRevision?: { fingerprint: string; head: string | null } },
+  ): Promise<RunVerificationState> {
     const run = this.db.getRun(runId);
     const settings = this.db.getSettings();
     const commands = parseProjectRunDefaultsSetting(settings[APP_SETTING_KEYS.projectRunDefaults])[run.projectId]?.verificationCommands ?? [];
@@ -37,7 +40,8 @@ export class VerificationService extends AppService<"activeWorkers" | "runEvents
     }
     if (record?.status === "running") { state.status = "cancelled"; state.reason = "Verification was interrupted. Run it again."; }
     try {
-      state.currentRevision = await captureWorkspaceRevision(this.services.workspaceGuard.getEffectiveRunWorkspacePath(run, this.db.getProject(run.projectId)), run.workspaceVcs);
+      state.currentRevision = options?.precomputedRevision
+        ?? await captureWorkspaceRevision(this.services.workspaceGuard.getEffectiveRunWorkspacePath(run, this.db.getProject(run.projectId)), run.workspaceVcs);
       if (record && state.status !== "unconfigured" && state.status !== "cancelled" && !verificationMatches(record, state.currentRevision, commands)) {
         state.status = "stale"; state.reason = "Workspace contents or verification commands changed since this check.";
       }

@@ -1,8 +1,8 @@
 import { APP_LOCALE } from "@buildwarden/shared";
-import { spawn } from "node:child_process";
-import { existsSync, realpathSync } from "node:fs";
+import { constants as fsConstants, existsSync, realpathSync } from "node:fs";
+import { access, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { readClaudeCodeReleaseChannel, resolveClaudeCodeBinaryPath } from "@buildwarden/provider-claude-code/configuration";
 import { resolveCodexCliExecutable } from "@buildwarden/provider-codex-cli/configuration";
 import { getCursorAgentBinaryPath, getCursorAgentBinaryPathCandidates } from "@buildwarden/provider-cursor-agent/configuration";
@@ -33,7 +33,6 @@ import { createProviderCliFileProbe, type ProviderCliTarget, ProviderCliUpdateSe
 import { createProviderAdapter, loadProxyAwareFetch } from "../provider-modules";
 import { AppService } from "./app-service";
 import { parseProviderConfigJson, type ProviderLimitState } from "./provider-model-support";
-import { firstNonEmptyLine } from "./run-step-content";
 
 /** How long a provider's last session report keeps narrowing its capabilities. */
 const SESSION_CAPABILITY_REPORT_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
@@ -42,6 +41,7 @@ const SESSION_CAPABILITY_REPORT_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 const EXECUTABLE_FINGERPRINT_TTL_MS = 30_000;
 
 const COUNCIL_LIMIT_CHECK_TIMEOUT_MS = 4_000;
+const DETECTED_INSTALLATION_MISS_TTL_MS = 30_000;
 
 /** Knows the installed provider agents: adapters, versions, updates, limits and reported capabilities. */
 export class ProviderRuntimeService extends AppService<"activeWorkers" | "providerAccounts" | "settings" | "usage"> {
@@ -267,69 +267,76 @@ export class ProviderRuntimeService extends AppService<"activeWorkers" | "provid
   }
 
   /**
-   * Resolve a binary on PATH without blocking the main-process event loop.
-   * PATH misses on Windows (`where.exe`) can take hundreds of milliseconds,
-   * and the renderer triggers these lookups right at startup.
+   * Resolve a binary on PATH without spawning `where.exe`/`which` subprocesses
+   * or blocking the main-process event loop.
    */
-  private lookupBinaryOnPath(commands: Array<{ file: string; args: string[] }>, label: string): Promise<string | null> {
-    const tryCommand = (command: { file: string; args: string[] }): Promise<string | null> =>
-      new Promise((resolve) => {
-        try {
-          const child = spawn(command.file, command.args, { windowsHide: true, timeout: 3_000 });
-          let stdout = "";
-          child.stdout?.setEncoding("utf8");
-          child.stdout?.on("data", (chunk: string) => {
-            stdout += chunk;
-          });
-          child.on("error", () => resolve(null));
-          child.on("close", (code) => {
-            if (code !== 0) {
-              resolve(null);
-              return;
-            }
-            resolve(firstNonEmptyLine(stdout));
-          });
-        } catch {
-          this.logControllerWarn(`${label} detection strategy failed; continuing to next lookup.`, {
-            command: command.file,
-            args: command.args,
-          });
-          resolve(null);
-        }
-      });
+  private async lookupBinaryOnPath(names: string[]): Promise<string | null> {
+    const pathKey = Object.keys(process.env).find((key) => key.toLowerCase() === "path") ?? "PATH";
+    const dirs = (process.env[pathKey] ?? "")
+      .split(delimiter)
+      .map((entry) => entry.trim().replace(/^"(.*)"$/, "$1"))
+      .filter(Boolean);
+    const mode = process.platform === "win32" ? fsConstants.F_OK : fsConstants.X_OK;
+    const existsExecutable = async (candidate: string): Promise<boolean> => {
+      try {
+        await access(candidate, mode);
+        // `stat` follows symlinks so executable symlinks stay valid while directories are rejected.
+        return (await stat(candidate)).isFile();
+      } catch {
+        return false;
+      }
+    };
 
-    return commands.reduce<Promise<string | null>>(
-      (previous, command) => previous.then((found) => (found ? found : tryCommand(command))),
-      Promise.resolve(null),
-    );
+    for (const name of names) {
+      const batchSize = 12;
+      for (let i = 0; i < dirs.length; i += batchSize) {
+        const slice = dirs.slice(i, i + batchSize).map((dir) => join(dir, name));
+        const checks = await Promise.all(slice.map((candidate) => existsExecutable(candidate)));
+        const matchIndex = checks.findIndex(Boolean);
+        if (matchIndex >= 0) {
+          return slice[matchIndex] ?? null;
+        }
+      }
+    }
+    return null;
   }
 
-  private detectedCodexInstallation: Promise<{ binaryPath: string | null }> | null = null;
-  private detectedClaudeInstallation: Promise<{ binaryPath: string | null }> | null = null;
-  private detectedCursorInstallation: Promise<{ binaryPath: string | null; message?: string }> | null = null;
+  private detectedCodexInstallation: { expiresAt: number; promise: Promise<{ binaryPath: string | null }> } | null = null;
+  private detectedClaudeInstallation: { expiresAt: number; promise: Promise<{ binaryPath: string | null }> } | null = null;
+  private detectedCursorInstallation: { expiresAt: number; promise: Promise<{ binaryPath: string | null; message?: string }> } | null = null;
 
   getDetectedCodexInstallation(): Promise<{ binaryPath: string | null }> {
-    this.detectedCodexInstallation ??= (async () => {
-      const commands =
-        process.platform === "win32"
-          ? [
-              { file: "where.exe", args: ["codex.cmd"] },
-              { file: "where.exe", args: ["codex.exe"] },
-              { file: "where.exe", args: ["codex"] },
-            ]
-          : [{ file: "which", args: ["codex"] }];
-      const binaryPath = await this.lookupBinaryOnPath(commands, "Codex");
+    const now = Date.now();
+    if (this.detectedCodexInstallation && this.detectedCodexInstallation.expiresAt > now) {
+      return this.detectedCodexInstallation.promise;
+    }
+    const entry: { expiresAt: number; promise: Promise<{ binaryPath: string | null }> } = {
+      expiresAt: Number.POSITIVE_INFINITY,
+      promise: Promise.resolve({ binaryPath: null }),
+    };
+    entry.promise = (async () => {
+      const names = process.platform === "win32" ? ["codex.cmd", "codex.exe", "codex"] : ["codex"];
+      const binaryPath = await this.lookupBinaryOnPath(names);
       if (binaryPath === null) {
-        // Do not cache misses; the user may install the CLI while the app runs.
-        this.detectedCodexInstallation = null;
+        // Cache misses briefly to avoid repeated scans while still picking up new installs.
+        entry.expiresAt = Date.now() + DETECTED_INSTALLATION_MISS_TTL_MS;
       }
       return { binaryPath };
     })();
-    return this.detectedCodexInstallation ?? Promise.resolve({ binaryPath: null });
+    this.detectedCodexInstallation = entry;
+    return entry.promise;
   }
 
   getDetectedClaudeInstallation(): Promise<{ binaryPath: string | null }> {
-    this.detectedClaudeInstallation ??= (async () => {
+    const now = Date.now();
+    if (this.detectedClaudeInstallation && this.detectedClaudeInstallation.expiresAt > now) {
+      return this.detectedClaudeInstallation.promise;
+    }
+    const entry: { expiresAt: number; promise: Promise<{ binaryPath: string | null }> } = {
+      expiresAt: Number.POSITIVE_INFINITY,
+      promise: Promise.resolve({ binaryPath: null }),
+    };
+    entry.promise = (async () => {
       if (process.platform === "win32") {
         const userProfile = process.env.USERPROFILE;
         const nativeInstallerPath = userProfile ? join(userProfile, ".local", "bin", "claude.exe") : null;
@@ -338,51 +345,41 @@ export class ProviderRuntimeService extends AppService<"activeWorkers" | "provid
         }
       }
 
-      const commands =
-        process.platform === "win32"
-          ? [
-              { file: "where.exe", args: ["claude.cmd"] },
-              { file: "where.exe", args: ["claude.exe"] },
-              { file: "where.exe", args: ["claude"] },
-            ]
-          : [{ file: "which", args: ["claude"] }];
-      const binaryPath = await this.lookupBinaryOnPath(commands, "Claude Code");
+      const names = process.platform === "win32" ? ["claude.cmd", "claude.exe", "claude"] : ["claude"];
+      const binaryPath = await this.lookupBinaryOnPath(names);
       if (binaryPath === null) {
-        this.detectedClaudeInstallation = null;
+        entry.expiresAt = Date.now() + DETECTED_INSTALLATION_MISS_TTL_MS;
       }
       return { binaryPath };
     })();
-    return this.detectedClaudeInstallation ?? Promise.resolve({ binaryPath: null });
+    this.detectedClaudeInstallation = entry;
+    return entry.promise;
   }
 
   getDetectedCursorInstallation(): Promise<{ binaryPath: string | null; message?: string }> {
-    this.detectedCursorInstallation ??= (async () => {
+    const now = Date.now();
+    if (this.detectedCursorInstallation && this.detectedCursorInstallation.expiresAt > now) {
+      return this.detectedCursorInstallation.promise;
+    }
+    const entry: { expiresAt: number; promise: Promise<{ binaryPath: string | null; message?: string }> } = {
+      expiresAt: Number.POSITIVE_INFINITY,
+      promise: Promise.resolve({ binaryPath: null }),
+    };
+    entry.promise = (async () => {
       const nativePath = getCursorAgentBinaryPathCandidates().find((candidate) => existsSync(candidate));
       if (nativePath) {
         return { binaryPath: nativePath };
       }
 
-      const commands =
+      const names =
         process.platform === "win32"
-          ? [
-              { file: "where.exe", args: ["agent.cmd"] },
-              { file: "where.exe", args: ["agent.exe"] },
-              { file: "where.exe", args: ["agent"] },
-              { file: "where.exe", args: ["cursor-agent.cmd"] },
-              { file: "where.exe", args: ["cursor-agent.exe"] },
-              { file: "where.exe", args: ["cursor-agent"] },
-            ]
-          : [
-              { file: "which", args: ["agent"] },
-              { file: "which", args: ["cursor-agent"] },
-            ];
-      const binaryPath = await this.lookupBinaryOnPath(commands, "Cursor Agent");
-      if (binaryPath === null) {
-        this.detectedCursorInstallation = null;
-      }
+          ? ["agent.cmd", "agent.exe", "agent", "cursor-agent.cmd", "cursor-agent.exe", "cursor-agent"]
+          : ["agent", "cursor-agent"];
+      const binaryPath = await this.lookupBinaryOnPath(names);
       if (binaryPath) {
         return { binaryPath };
       }
+      entry.expiresAt = Date.now() + DETECTED_INSTALLATION_MISS_TTL_MS;
 
       const cursorDesktopPath =
         process.platform === "win32" && process.env.LOCALAPPDATA
@@ -400,7 +397,8 @@ export class ProviderRuntimeService extends AppService<"activeWorkers" | "provid
         message: "Cursor Agent CLI was not found. Install Cursor CLI and ensure `agent about` or `cursor-agent about` works.",
       };
     })();
-    return this.detectedCursorInstallation ?? Promise.resolve({ binaryPath: null });
+    this.detectedCursorInstallation = entry;
+    return entry.promise;
   }
 
   requireProjectMcpSupported(

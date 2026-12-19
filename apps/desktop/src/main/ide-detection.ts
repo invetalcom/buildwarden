@@ -1,4 +1,5 @@
 import { existsSync, readdirSync } from "node:fs";
+import { access, readdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { posix, win32 } from "node:path";
 import { type IdePathConfig, SUPPORTED_IDE_KINDS, type SupportedIdeKind } from "@buildwarden/shared";
@@ -91,6 +92,85 @@ export const detectIdePaths = (host: IdeDetectionHost = defaultHost()): IdePathC
   const found: IdePathConfig = {};
   for (const kind of SUPPORTED_IDE_KINDS) {
     const path = candidates[kind].find((candidate) => host.exists(candidate));
+    if (path) found[kind] = path;
+  }
+  return found;
+};
+
+const listAsync = async (folder: string): Promise<string[]> => {
+  try {
+    return await readdir(folder);
+  } catch {
+    return [];
+  }
+};
+
+const existsAsync = async (path: string): Promise<boolean> => {
+  try {
+    await access(path);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+const findFirstExistingAsync = async (paths: string[]): Promise<string | undefined> => {
+  const unique = [...new Set(paths)];
+  // Probe in small parallel batches so we preserve candidate priority without blocking the event loop.
+  const batchSize = 8;
+  for (let i = 0; i < unique.length; i += batchSize) {
+    const slice = unique.slice(i, i + batchSize);
+    const results = await Promise.all(slice.map((candidate) => existsAsync(candidate)));
+    const foundIndex = results.findIndex(Boolean);
+    if (foundIndex >= 0) return slice[foundIndex];
+  }
+  return undefined;
+};
+
+/** Non-blocking version of `detectIdePaths` for runtime main-process callers. */
+export const detectIdePathsAsync = async (): Promise<IdePathConfig> => {
+  const platform = process.platform;
+  const env = process.env;
+  const home = homedir();
+  const dirCache = new Map<string, string[]>();
+
+  if (platform === "win32") {
+    const localAppData = env.LOCALAPPDATA ?? win32.join(home, "AppData", "Local");
+    const userPrograms = win32.join(localAppData, "Programs");
+    const programFolders = [...new Set([env.ProgramW6432, env.ProgramFiles, env["ProgramFiles(x86)"]])].filter((p): p is string => Boolean(p));
+    const toolbox = win32.join(localAppData, "JetBrains", "Toolbox", "apps");
+    const foldersToRead = [
+      ...programFolders.map((folder) => win32.join(folder, "JetBrains")),
+      userPrograms,
+      win32.join(toolbox, "IDEA-U"),
+      win32.join(toolbox, "IDEA-C"),
+    ];
+    await Promise.all(foldersToRead.map(async (folder) => { dirCache.set(folder, await listAsync(folder)); }));
+    const channelFolders: string[] = [];
+    for (const app of ["IDEA-U", "IDEA-C"]) {
+      const appDir = win32.join(toolbox, app);
+      for (const channel of dirCache.get(appDir) ?? []) {
+        channelFolders.push(win32.join(appDir, channel));
+      }
+    }
+    await Promise.all(channelFolders.map(async (folder) => { dirCache.set(folder, await listAsync(folder)); }));
+  } else if (platform === "darwin") {
+    const folders = ["/Applications", posix.join(home, "Applications")];
+    await Promise.all(folders.map(async (folder) => { dirCache.set(folder, await listAsync(folder)); }));
+  }
+
+  const candidates = candidatesFor({
+    platform,
+    env,
+    home,
+    exists: () => false,
+    list: (folder) => dirCache.get(folder) ?? [],
+  });
+  const entries = await Promise.all(
+    SUPPORTED_IDE_KINDS.map(async (kind) => [kind, await findFirstExistingAsync(candidates[kind])] as const),
+  );
+  const found: IdePathConfig = {};
+  for (const [kind, path] of entries) {
     if (path) found[kind] = path;
   }
   return found;

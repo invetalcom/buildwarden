@@ -1,4 +1,3 @@
-import { APP_LOCALE } from "@buildwarden/shared";
 import { statusLabel } from "./run-display-status";
 import {
   extractAttachmentNamesFromMetadata,
@@ -8,7 +7,8 @@ import {
   readEffortChangeMetadata,
   readModelHandoffMetadata,
 } from "@buildwarden/shared";
-import { useRef } from "react";
+import { memo, useCallback, useRef } from "react";
+import { formatTime } from "../../lib/locale-format";
 import { ResponseCitationActions } from "../ui/response-citation-actions";
 import { getResponseSourceText } from "@buildwarden/shared";
 import type { ResponseCitation } from "../../lib/response-citation";
@@ -158,18 +158,19 @@ const PanelEntry = ({ item, metadata, timestamp, kind }: EntryViewProps & { kind
   );
 };
 
-export const ChatTranscriptEntryView = ({ item, metadata, showLoading, copied, onCopy, chatId, canAnswer = false, onCiteResponse }: {
+export const ChatTranscriptEntryView = memo(({ item, metadata, showLoading, copied, onCopyItem, chatId, canAnswer = false, onCiteResponse }: {
   item: ChatTranscriptItem;
   metadata: Record<string, unknown>;
   showLoading: boolean;
   copied: boolean;
-  onCopy: () => void;
+  onCopyItem: (item: ChatTranscriptItem, metadata: Record<string, unknown>) => void;
   chatId?: string;
   canAnswer?: boolean;
   onCiteResponse?: (citation: ResponseCitation) => void;
 }) => {
   const client = useBuildWardenClient();
-  const timestamp = new Date(item.createdAt).toLocaleTimeString(APP_LOCALE);
+  const timestamp = formatTime(item.createdAt);
+  const onCopy = useCallback(() => onCopyItem(item, metadata), [item, metadata, onCopyItem]);
   const questions = readUserInputQuestions(metadata);
   const requestId = metadata.userInputRequestId;
   if (item.eventType === "user-input-requested" && questions.length && typeof requestId === "string") {
@@ -189,4 +190,6 @@ export const ChatTranscriptEntryView = ({ item, metadata, showLoading, copied, o
     case "subagent": return <SubagentEntry {...props} showLoading={showLoading} />;
     default: return <PanelEntry {...props} kind={kind} />;
   }
-};
+});
+
+ChatTranscriptEntryView.displayName = "ChatTranscriptEntryView";
