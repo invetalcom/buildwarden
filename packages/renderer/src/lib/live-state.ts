@@ -20,6 +20,13 @@ export const readQueuedFollowUpsFromEvent = (event: Pick<RunEvent, "metadata">):
 const compareIsoTimestamps = (left: string, right: string): number =>
   left < right ? -1 : left > right ? 1 : 0;
 
+const isTimestampOrdered = (records: readonly { createdAt: string }[]): boolean => {
+  for (let i = 1; i < records.length; i += 1) {
+    if (records[i - 1]!.createdAt > records[i]!.createdAt) return false;
+  }
+  return true;
+};
+
 const upsertOrderedRecord = <RecordType extends { id: string; createdAt: string }>(
   records: readonly RecordType[],
   record: RecordType,
@@ -31,7 +38,7 @@ const upsertOrderedRecord = <RecordType extends { id: string; createdAt: string 
     return next;
   }
   const last = records[records.length - 1];
-  if (!last || last.createdAt <= record.createdAt) {
+  if ((!last || last.createdAt <= record.createdAt) && isTimestampOrdered(records)) {
     return [...records, record];
   }
   return [...records, record].sort((left, right) => compareIsoTimestamps(left.createdAt, right.createdAt));
