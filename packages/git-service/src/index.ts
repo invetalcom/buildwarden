@@ -1307,7 +1307,22 @@ export class GitService {
   }
 
   async isGitWorkTree(repoPath: string): Promise<boolean> {
-    return runGitProbe(repoPath, ["rev-parse", "--is-inside-work-tree"]);
+    try {
+      const { stdout } = await execFileAsync(
+        "git",
+        withLongPathSupport(["rev-parse", "--is-inside-work-tree"]),
+        {
+          cwd: repoPath,
+          windowsHide: true,
+          env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" },
+          timeout: LOCAL_GIT_INACTIVITY_TIMEOUT_MS,
+        },
+      );
+      // Inside a `.git` directory Git exits 0 with stdout `"false"`, so stdout must be checked.
+      return stdout.trim() === "true";
+    } catch {
+      return false;
+    }
   }
 
   async checkoutProjectBranch(repoPath: string, branchName: string): Promise<void> {
