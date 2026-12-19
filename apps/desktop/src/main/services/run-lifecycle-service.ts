@@ -276,6 +276,7 @@ export class RunLifecycleService extends AppService<
       yoloMode: input.yoloMode === true,
       ...(nativeCommand ? { nativeCommand: true } : {}),
       startAttempt,
+      knownCleanWorktree: workspaceVcs === "git" && workspaceType === "worktree",
     });
 
     return this.db.getRun(run.id);
@@ -287,12 +288,14 @@ export class RunLifecycleService extends AppService<
     provider: ProviderAccountRecord,
     model: ModelRecord,
     apiKey: string,
-    options: NonNullable<Parameters<RunWorkerHost["startWorker"]>[5]> & { startAttempt: RunStartAttempt },
+    options: NonNullable<Parameters<RunWorkerHost["startWorker"]>[5]> & { startAttempt: RunStartAttempt; knownCleanWorktree?: boolean },
   ): Promise<void> {
     // Stopped while the workspace was prepared: nothing to start.
     if (options.startAttempt.cancelled) return;
     try {
-      await this.services.turnState.capturePromptRestorePoint(run.id, "initial", options.startAttempt);
+      await this.services.turnState.capturePromptRestorePoint(run.id, "initial", options.startAttempt, {
+        knownCleanWorktree: options.knownCleanWorktree,
+      });
       const networkProxy = await this.services.settings.resolveNetworkProxyRuntimeConfig();
       const worker = await this.services.runWorkerHost.startWorker(run, provider, model, apiKey, networkProxy, options);
       this.services.activeWorkers.runWorkers.set(run.id, { worker, cancelled: false, providerType: provider.providerType });

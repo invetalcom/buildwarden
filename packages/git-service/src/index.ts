@@ -222,6 +222,53 @@ async function readWorktreeHeadBranchFast(worktreePath: string): Promise<{ found
 }
 
 /**
+ * Fast-path reader for `HEAD`'s commit SHA via `<worktree>/.git/HEAD` (and loose branch ref)
+ * without spawning `git rev-parse HEAD`. Falls back to Git for packed refs, symlinks, or unborn HEAD.
+ */
+async function readWorktreeHeadShaFast(worktreePath: string): Promise<{ found: true; sha: string } | { found: false }> {
+  try {
+    const dotGitPath = join(worktreePath, ".git");
+    const dotGitStat = await stat(dotGitPath);
+    let gitDir: string;
+    if (dotGitStat.isDirectory()) {
+      gitDir = dotGitPath;
+    } else if (dotGitStat.isFile()) {
+      const pointer = await readFile(dotGitPath, "utf8");
+      const match = /^gitdir:\s*(.+)$/m.exec(pointer);
+      if (!match?.[1]) return { found: false };
+      gitDir = resolve(worktreePath, match[1].trim());
+    } else {
+      return { found: false };
+    }
+    const headPath = join(gitDir, "HEAD");
+    if ((await lstat(headPath)).isSymbolicLink()) return { found: false };
+    const headRaw = (await readFile(headPath, "utf8")).trim();
+    if (/^[0-9a-f]{40,64}$/i.test(headRaw)) {
+      return { found: true, sha: headRaw };
+    }
+    if (!headRaw.startsWith("ref: ")) return { found: false };
+    const refName = headRaw.slice("ref: ".length).trim();
+    if (!refName || refName.includes("..")) return { found: false };
+    let commonDir = gitDir;
+    try {
+      const commondirRaw = (await readFile(join(gitDir, "commondir"), "utf8")).trim();
+      if (commondirRaw) commonDir = resolve(gitDir, commondirRaw);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") return { found: false };
+    }
+    const refPath = join(commonDir, ...refName.split("/"));
+    if ((await lstat(refPath)).isSymbolicLink()) return { found: false };
+    const refRaw = (await readFile(refPath, "utf8")).trim();
+    if (/^[0-9a-f]{40,64}$/i.test(refRaw)) {
+      return { found: true, sha: refRaw };
+    }
+    return { found: false };
+  } catch {
+    return { found: false };
+  }
+}
+
+/**
  * Git reads a leading `-` as an option, so ref names from the UI or the agent must never start with one.
  * Callers also end ref arguments with `--`, so a name that matches a file is never read as a path.
  */
@@ -1051,20 +1098,32 @@ async function withRestoreIndex<T>(
 
 async function computeWorktreeRestorePatch(worktreePath: string): Promise<string> {
   const original = createReadOnlyGit(worktreePath);
-  const [flags, status, head] = await Promise.all([
+  const [flags, status] = await Promise.all([
     runGitRaw(original, ["ls-files", "-v", "-z"]),
-    // Explicitly list all untracked files regardless of `status.showUntrackedFiles` config.
-    runGitRaw(original, ["status", "--porcelain=v2", "--untracked-files=all", "--ignore-submodules=none"]),
-    runGitRaw(original, ["rev-parse", "--verify", "--quiet", "HEAD"]).then((v) => v.trim()).catch(() => ""),
+    // Explicitly list all untracked files regardless of `status.showUntrackedFiles` config,
+    // and include `--branch` so `# branch.oid` gives HEAD without spawning a separate `rev-parse`.
+    runGitRaw(original, ["status", "--porcelain=v2", "--branch", "--untracked-files=all", "--ignore-submodules=none"]),
   ]);
   if (flags.split("\0").some((entry) => /^[a-zS]/.test(entry))) {
     throw new Error("Restore snapshots require a full checkout without skip-worktree or assume-unchanged files.");
   }
-  if (status.split("\n").some((line) => /^1 |^2 /.test(line) && /^S.(?:M.|.U)/.test(line.split(" ")[2] ?? ""))) {
-    throw new Error("Commit or clean nested submodule changes before capturing a restore snapshot.");
+  let head = "";
+  let hasNonHeaderLines = false;
+  for (const line of status.split("\n")) {
+    if (!line) continue;
+    if (line.startsWith("# branch.oid ")) {
+      const oid = line.slice("# branch.oid ".length).trim();
+      if (oid && oid !== "(initial)") head = oid;
+      continue;
+    }
+    if (line.startsWith("# ")) continue;
+    hasNonHeaderLines = true;
+    if (/^1 |^2 /.test(line) && /^S.(?:M.|.U)/.test(line.split(" ")[2] ?? "")) {
+      throw new Error("Commit or clean nested submodule changes before capturing a restore snapshot.");
+    }
   }
   // Clean worktree with a valid HEAD has an empty restore patch; skip temp index copy & `git add --all`.
-  if (head && status.trim() === "") {
+  if (head && !hasNonHeaderLines) {
     return "";
   }
   return withRestoreIndex(worktreePath, async (git, directory) => {
@@ -1229,6 +1288,8 @@ const ABBREVIATED_COMMIT_SHA = /^[0-9a-f]{7,40}$/i;
 
 export class GitService {
   async getHeadCommitSha(repoPath: string): Promise<string> {
+    const fast = await readWorktreeHeadShaFast(repoPath);
+    if (fast.found) return fast.sha;
     return (await createLocalGit(repoPath).revparse(["HEAD"])).trim();
   }
 
