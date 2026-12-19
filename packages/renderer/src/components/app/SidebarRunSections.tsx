@@ -266,13 +266,11 @@ export const SidebarRunSections = ({ projects, organization = EMPTY_RUN_ORGANIZA
               {projectExpanded ? <ChevronDown className="size-3 shrink-0" /> : <ChevronRight className="size-3 shrink-0" />}
               <span className={cn("min-w-0 flex-1 truncate font-medium", headerStyles.title)}>{project.project.name}</span><span data-ui="count" className="rounded-full px-1 font-mono text-[10px]">{count}</span>
             </button>
-            {projectExpanded && <SidebarRunList className={runRowGapClassName} count={rows.length}
-              renderRow={(index) => renderRun(project, rows[index]!, false)} />}
+            {projectExpanded && <SidebarRunList className={runRowGapClassName} rows={rows} runId={(row) => row.run.id}
+              renderRow={(row) => renderRun(project, row, false)} />}
           </div>;
-        }) : <SidebarRunList className={runRowGapClassName} count={section.flatRows.length} renderRow={(index) => {
-          const { project, row } = section.flatRows[index]!;
-          return renderRun(project, row, true);
-        }} />)}
+        }) : <SidebarRunList className={runRowGapClassName} rows={section.flatRows} runId={({ row }) => row.run.id}
+          renderRow={({ project, row }) => renderRun(project, row, true)} />)}
         {!collapsed && section.id === UNCATEGORIZED_RUN_SECTION_ID && (section.hiddenOlderRunCount > 0 || preferences.includeOlderRuns) &&
           <button type="button" className="mt-1 w-full rounded px-2 py-1 text-left text-[10px] text-[var(--ec-muted)] hover:bg-[var(--ec-hover)] hover:text-[var(--ec-text)]"
             onClick={() => updatePreferences({ includeOlderRuns: !preferences.includeOlderRuns })}>

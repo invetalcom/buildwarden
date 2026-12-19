@@ -109,6 +109,17 @@ const renderSidebar = async (runs: RunListItem[], orchestratedRuns: RunListItem[
 };
 
 describe("sidebar run sections", () => {
+  it.each([22, 23])("keeps focus on run %i when a newer run is prepended", async (index) => {
+    const runs = Array.from({ length: 121 }, (_, i) => run(`root-${i}`, "completed"));
+    await renderSidebar(runs);
+    const trigger = () => container.querySelector<HTMLButtonElement>(`[data-run-hierarchy-run="root-${index}"] button[draggable]`)!;
+    const original = trigger();
+    await act(async () => original.focus());
+    await renderSidebar([run("new", "completed", { createdAt: "2026-01-01T12:00:00.000Z" }), ...runs]);
+    expect(trigger() === original).toBe(true);
+    expect(document.activeElement === original).toBe(true);
+  });
+
   it("keeps variable-height rows in flow while a theme supplies custom CSS", async () => {
     const base = DESIGN_SCHEME_PRESETS[0]!;
     const runs = Array.from({ length: 150 }, (_, i) => run(`root-${i}`, "completed", {
@@ -158,15 +169,15 @@ describe("sidebar run sections", () => {
       expect(button("item-0")).toBeDefined();
       expect(button("item-499")).toBeDefined();
       const page = container.querySelector('[data-run-page="5"]')!;
-      expect(page.childElementCount).toBe(0);
+      expect(button("item-120")).toBeUndefined();
       await act(async () => notify([{ target: page, isIntersecting: true }]));
-      const row = page.querySelector("button")!;
+      const row = button("item-120");
       await act(async () => row.focus());
       await act(async () => notify([{ target: page, isIntersecting: false }]));
       expect(document.activeElement).toBe(row);
-      expect(page.nextElementSibling?.childElementCount).toBeGreaterThan(0);
+      expect(button("item-144")).toBeDefined();
       await act(async () => row.blur());
-      expect(page.childElementCount).toBe(0);
+      expect(button("item-120")).toBeUndefined();
       await click(section("uncategorized").querySelector("button")!);
       expect(rendered()).toHaveLength(0);
       expect(disconnect).toHaveBeenCalled();
