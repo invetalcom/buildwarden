@@ -371,8 +371,9 @@ const detectProjectBaseBranchFromRefs = (
 ): string => {
   const localBranches: string[] = [];
   const localSet = new Set<string>();
-  const remoteBranchesByRemote = new Map<string, Set<string>>();
-  const remoteHeadSymrefByRemote = new Map<string, string>();
+  const remotePrefix = preferredRemote ? `refs/remotes/${preferredRemote}/` : null;
+  const remoteBranches = new Set<string>();
+  let symrefBranch: string | undefined;
 
   for (const line of refsRaw.split(/\r?\n/)) {
     if (!line) continue;
@@ -387,36 +388,24 @@ const detectProjectBaseBranchFromRefs = (
       }
       continue;
     }
-    if (refName.startsWith("refs/remotes/")) {
-      const rest = refName.slice("refs/remotes/".length);
-      const slash = rest.indexOf("/");
-      if (slash <= 0) continue;
-      const remote = rest.slice(0, slash);
-      const branch = rest.slice(slash + 1);
+    if (remotePrefix && refName.startsWith(remotePrefix)) {
+      const branch = refName.slice(remotePrefix.length);
       if (!branch) continue;
       if (branch === "HEAD") {
-        if (symref.startsWith(`refs/remotes/${remote}/`)) {
-          remoteHeadSymrefByRemote.set(remote, symref.slice(`refs/remotes/${remote}/`.length));
+        if (symref.startsWith(remotePrefix)) {
+          symrefBranch = symref.slice(remotePrefix.length);
         }
         continue;
       }
-      let set = remoteBranchesByRemote.get(remote);
-      if (!set) {
-        set = new Set<string>();
-        remoteBranchesByRemote.set(remote, set);
-      }
-      set.add(branch);
+      remoteBranches.add(branch);
     }
   }
 
-  const remoteName = preferredRemote;
-  const remoteBranches = remoteName ? remoteBranchesByRemote.get(remoteName) : undefined;
-  const symrefBranch = remoteName ? remoteHeadSymrefByRemote.get(remoteName) : undefined;
-  if (symrefBranch && remoteBranches?.has(symrefBranch)) {
+  if (symrefBranch && remoteBranches.has(symrefBranch)) {
     return symrefBranch;
   }
   for (const candidate of ["main", "master", "develop"]) {
-    if (remoteBranches?.has(candidate)) {
+    if (remoteBranches.has(candidate)) {
       return candidate;
     }
   }
@@ -2680,7 +2669,6 @@ export class GitService {
   async listTargetBranches(worktreePath: string): Promise<string[]> {
     const git = createLocalGit(worktreePath);
     const branches = new Set<string>();
-    const remoteBranchesByRemote = new Map<string, string[]>();
 
     // Run `for-each-ref` and `getDefaultRemote` in parallel so configured remotes without fetched
     // refs (e.g. `origin`) still match `getDefaultRemote` without adding a sequential wave.
@@ -2688,6 +2676,7 @@ export class GitService {
       git.raw(["for-each-ref", "--format=%(refname)", "refs/heads", "refs/remotes"]),
       this.getDefaultRemote(worktreePath).catch(() => null),
     ]);
+    const remotePrefix = targetRemote ? `refs/remotes/${targetRemote}/` : null;
     for (const rawLine of refsRaw.split(/\r?\n/)) {
       const refName = rawLine.trim();
       if (!refName) continue;
@@ -2696,22 +2685,9 @@ export class GitService {
         if (localName) branches.add(localName);
         continue;
       }
-      if (refName.startsWith("refs/remotes/")) {
-        const rest = refName.slice("refs/remotes/".length);
-        const slash = rest.indexOf("/");
-        if (slash <= 0) continue;
-        const remote = rest.slice(0, slash);
-        const name = rest.slice(slash + 1);
-        if (!name || name === "HEAD") continue;
-        const list = remoteBranchesByRemote.get(remote);
-        if (list) list.push(name);
-        else remoteBranchesByRemote.set(remote, [name]);
-      }
-    }
-
-    if (targetRemote) {
-      for (const name of remoteBranchesByRemote.get(targetRemote) ?? []) {
-        branches.add(name);
+      if (remotePrefix && refName.startsWith(remotePrefix)) {
+        const name = refName.slice(remotePrefix.length);
+        if (name && name !== "HEAD") branches.add(name);
       }
     }
 
