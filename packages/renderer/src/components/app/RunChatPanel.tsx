@@ -296,6 +296,7 @@ export const RunChatPanel = ({ runId, projectId, defaultModelId, modelOptions, k
         </div>
       ) : (
         <ChatTranscript
+          virtualized
           readOnly={readOnly}
           onCiteResponse={citeResponse}
           chatId={detail?.chat.id}

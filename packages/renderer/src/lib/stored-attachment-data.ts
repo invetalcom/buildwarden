@@ -108,6 +108,7 @@ const inlineDataUrl = (attachment: ChatAttachmentPayload) =>
 export const useStoredAttachmentPayloads = (
   attachments: readonly StoredChatAttachment[],
   client: AttachmentBlobClient | null | undefined,
+  enabled = true,
 ): DisplayAttachment[] => {
   const [version, settle] = useReducer((value: number) => value + 1, 0);
   const blobKeys = attachments
@@ -115,13 +116,13 @@ export const useStoredAttachmentPayloads = (
     .join("\n");
 
   useEffect(() => {
-    if (!client || !blobKeys) return;
+    if (!enabled || !client || !blobKeys) return;
     const acquired = blobKeys.split("\n").map((key) => {
       const [blobId = "", mimeType = ""] = key.split("\u0000");
       return acquire(client, blobId, mimeType, settle);
     });
     return () => acquired.forEach(release);
-  }, [blobKeys, client]);
+  }, [blobKeys, client, enabled]);
 
   return useMemo(() => attachments.map((attachment): DisplayAttachment => {
     if (attachment.dataBase64 !== undefined) {

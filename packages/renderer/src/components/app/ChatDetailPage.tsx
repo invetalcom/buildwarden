@@ -332,6 +332,7 @@ export const ChatDetailPage = ({
         ) : null}
         <div className="relative min-h-0 flex-1">
           <ChatTranscript
+            virtualized
             onCiteResponse={citeResponse}
             chatId={chat.id}
             active={["queued", "preparing", "running"].includes(chat.status)}
