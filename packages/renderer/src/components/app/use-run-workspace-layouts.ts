@@ -57,10 +57,12 @@ export const useRunWorkspaceLayouts = ({ buildwarden, selectedRunId, setError, e
     persistLayoutRef.current = persistLayout;
   }, [persistLayout]);
 
+  const initializedClientRef = useRef<DesktopApi | undefined>(undefined);
   const loadedClientRef = useRef<DesktopApi | undefined>(undefined);
 
   useEffect(() => {
-    if (loadedClientRef.current !== buildwarden) {
+    if (initializedClientRef.current !== buildwarden) {
+      initializedClientRef.current = buildwarden;
       loadedClientRef.current = undefined;
       runWorkspaceLayoutsByRunIdRef.current = {};
       setRunWorkspaceLayoutsByRunId({});
