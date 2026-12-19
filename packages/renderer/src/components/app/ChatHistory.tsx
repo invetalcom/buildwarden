@@ -1,3 +1,5 @@
+import { useRef } from "react";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import { SessionTitleActions } from "./SessionTitleActions";
 import { sessionTitle } from "@buildwarden/shared";
 import type { ChatRecord } from "@buildwarden/shared";
@@ -72,8 +74,21 @@ const ChatHistoryRow = ({ chat, modelName, readOnly, onSelectChat, onDeleteChat 
   );
 };
 
+const CHAT_HISTORY_VIRTUALIZE_THRESHOLD = 40;
+
 export const ChatHistory = ({ chats, totalCount, loading, readOnly, searchQuery, onSearchChange, searchIncomplete = false, onRetrySearch, modelNameById, onSelectChat, onDeleteChat }: ChatHistoryProps) => {
   const hasSearch = Boolean(searchQuery.trim());
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const shouldVirtualize = chats.length > CHAT_HISTORY_VIRTUALIZE_THRESHOLD;
+  const rowVirtualizer = useVirtualizer({
+    count: shouldVirtualize ? chats.length : 0,
+    getScrollElement: () => scrollContainerRef.current,
+    estimateSize: () => 56,
+    overscan: 8,
+    getItemKey: (index) => chats[index]?.id ?? index,
+  });
+  const virtualItems = shouldVirtualize ? rowVirtualizer.getVirtualItems() : [];
+  const renderVirtualized = shouldVirtualize && virtualItems.length > 0;
   return (
     <Card className="flex min-h-0 min-w-0 flex-1 flex-col rounded-xl shadow-none">
       <CardHeader className="shrink-0 flex-row flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-[var(--ec-border)] px-4 py-3">
@@ -93,7 +108,8 @@ export const ChatHistory = ({ chats, totalCount, loading, readOnly, searchQuery,
           </Button> : null}
         </span>
       </CardHeader>
-      <CardContent className="app-scrollbar min-h-0 flex-1 overflow-y-auto rounded-b-xl p-1.5" aria-busy={loading}>
+      <CardContent className="flex min-h-0 flex-1 flex-col rounded-b-xl p-0" aria-busy={loading}>
+        <div ref={scrollContainerRef} className="app-scrollbar min-h-0 flex-1 overflow-y-auto p-1.5">
         {loading ? (
           <Empty><p role="status" className="text-sm text-[var(--ec-muted)]">Loading chats…</p></Empty>
         ) : chats.length === 0 ? (
@@ -102,7 +118,32 @@ export const ChatHistory = ({ chats, totalCount, loading, readOnly, searchQuery,
             <EmptyTitle>{hasSearch ? "No matching chats" : "No chats yet"}</EmptyTitle>
             <EmptyDescription>{hasSearch ? "Try another search. Messages and replies are included." : readOnly ? "No chats are available on the BuildWarden host." : "Start a conversation above, with a message or an attachment."}</EmptyDescription>
           </EmptyHeader></Empty>
+        ) : renderVirtualized ? (
+          <div style={{ height: `${rowVirtualizer.getTotalSize()}px`, width: "100%", position: "relative" }}>
+            {virtualItems.map((virtualRow) => {
+              const chat = chats[virtualRow.index];
+              if (!chat) return null;
+              return (
+                <div
+                  key={chat.id}
+                  data-index={virtualRow.index}
+                  ref={rowVirtualizer.measureElement}
+                  className="pb-0.5"
+                  style={{
+                    position: "absolute",
+                    top: 0,
+                    left: 0,
+                    width: "100%",
+                    transform: `translateY(${virtualRow.start}px)`,
+                  }}
+                >
+                  <ChatHistoryRow chat={chat} modelName={modelNameById.get(chat.modelId)} readOnly={readOnly} onSelectChat={onSelectChat} onDeleteChat={onDeleteChat} />
+                </div>
+              );
+            })}
+          </div>
         ) : <div className="space-y-0.5">{chats.map((chat) => <ChatHistoryRow key={chat.id} chat={chat} modelName={modelNameById.get(chat.modelId)} readOnly={readOnly} onSelectChat={onSelectChat} onDeleteChat={onDeleteChat} />)}</div>}
+        </div>
       </CardContent>
     </Card>
   );

@@ -7,7 +7,7 @@ import {
   readEffortChangeMetadata,
   readModelHandoffMetadata,
 } from "@buildwarden/shared";
-import { memo, useCallback, useRef } from "react";
+import { memo, useCallback, useRef, useState } from "react";
 import { formatTime } from "../../lib/locale-format";
 import { ResponseCitationActions } from "../ui/response-citation-actions";
 import { getResponseSourceText } from "@buildwarden/shared";
@@ -62,20 +62,26 @@ const UserEntry = ({ item, metadata, timestamp, copied, onCopy }: EntryViewProps
   );
 };
 
-const ReasoningEntry = ({ item, timestamp }: EntryViewProps) => (
-  <section className="chat-turn chat-turn--assistant chat-turn--reasoning">
-    <div className="chat-avatar chat-avatar--assistant" aria-hidden>AI</div>
-    <div className="chat-turn-stack chat-turn-stack--reasoning">
-      <details className="chat-bubble chat-bubble--assistant chat-bubble--reasoning">
-        <summary className="chat-reasoning-summary">
-          <span className="flex min-w-0 items-center gap-2"><BrainCircuit className="h-4 w-4 shrink-0 text-[color:var(--ec-reasoning)]" aria-hidden /><span className="truncate text-sm font-semibold text-[color:var(--ec-text)]">{item.title || "Reasoning"}</span></span>
-          <span className="flex shrink-0 items-center gap-2"><span className="chat-message-time">{timestamp}</span><ChevronDown className="chat-reasoning-chevron h-4 w-4 text-[color:var(--ec-faint)]" aria-hidden /></span>
-        </summary>
-        <ActivityMarkdownOrGitDiff content={item.content} className="chat-reasoning-body" />
-      </details>
-    </div>
-  </section>
-);
+const ReasoningEntry = ({ item, timestamp }: EntryViewProps) => {
+  const [expanded, setExpanded] = useState(false);
+  return (
+    <section className="chat-turn chat-turn--assistant chat-turn--reasoning">
+      <div className="chat-avatar chat-avatar--assistant" aria-hidden>AI</div>
+      <div className="chat-turn-stack chat-turn-stack--reasoning">
+        <details
+          className="chat-bubble chat-bubble--assistant chat-bubble--reasoning"
+          onToggle={(event) => setExpanded(event.currentTarget.open)}
+        >
+          <summary className="chat-reasoning-summary">
+            <span className="flex min-w-0 items-center gap-2"><BrainCircuit className="h-4 w-4 shrink-0 text-[color:var(--ec-reasoning)]" aria-hidden /><span className="truncate text-sm font-semibold text-[color:var(--ec-text)]">{item.title || "Reasoning"}</span></span>
+            <span className="flex shrink-0 items-center gap-2"><span className="chat-message-time">{timestamp}</span><ChevronDown className="chat-reasoning-chevron h-4 w-4 text-[color:var(--ec-faint)]" aria-hidden /></span>
+          </summary>
+          {expanded ? <ActivityMarkdownOrGitDiff content={item.content} className="chat-reasoning-body" /> : null}
+        </details>
+      </div>
+    </section>
+  );
+};
 
 type EntryViewProps = { item: ChatTranscriptItem; metadata: Record<string, unknown>; timestamp: string };
 
@@ -98,7 +104,7 @@ const AssistantEntry = ({ item, metadata, timestamp, copied, onCopy, onCiteRespo
             {copied ? <Check className="h-3.5 w-3.5 text-[var(--ec-success)]" /> : <Copy className="h-3.5 w-3.5" />}
           </button></div>}
           <div className="chat-bubble-meta"><span>Assistant</span><span>{timestamp}</span></div>
-          <StoredChatAttachments attachments={attachments} fallbackNames={extractAttachmentNamesFromMetadata(metadata)} prominentMedia={mediaOnly} />
+          <StoredChatAttachments attachments={attachments} fallbackNames={extractAttachmentNamesFromMetadata(metadata)} prominentMedia={mediaOnly} lazyLoad />
           {!mediaOnly && <div ref={contentRef}><ActivityMarkdownOrGitDiff content={item.content} className="chat-message-body chat-message-body--assistant" /></div>}
         </div>
       </div>

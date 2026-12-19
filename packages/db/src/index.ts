@@ -1199,6 +1199,7 @@ export class BuildWardenDatabase {
     if (projectRows.length > 0) {
       const allRuns = this.withDerivedRunStates(
         this.all<RunListItem>(`${runListSelect(true)} order by created_at desc`),
+        true,
       );
       for (const rawRun of allRuns) {
         const orchestrationStatus = orchestrationStatusByCoordinatorRunId.get(rawRun.id);
@@ -1918,7 +1919,11 @@ export class BuildWardenDatabase {
     return { runs, chats, coordinators: new Map(parents.map(({ child, coordinator }) => [child, coordinator])) };
   }
 
-  listAllChats(scope: "all" | "standalone" = "all"): ChatRecord[] {
+  listAllChats(scope: "all" | "standalone" = "all", maxPromptChars?: number): ChatRecord[] {
+    const promptSql =
+      typeof maxPromptChars === "number" && maxPromptChars > 0
+        ? `substr(prompt, 1, ${Math.floor(maxPromptChars)}) as prompt`
+        : "prompt";
     return this.all<ChatRecord>(
       `
       select
@@ -1927,7 +1932,7 @@ export class BuildWardenDatabase {
         model_id as modelId,
         run_id as runId,
         ${SESSION_TITLE_SQL}
-        prompt,
+        ${promptSql},
         status,
         last_provider_response_id as lastProviderResponseId,
         input_tokens as inputTokens,
@@ -4409,34 +4414,51 @@ export class BuildWardenDatabase {
     return summaries;
   }
 
-  private withDerivedRunStates<T extends RunListItem>(runs: T[]): T[] {
+  private withDerivedRunStates<T extends RunListItem>(runs: T[], loadAll = false): T[] {
     if (runs.length === 0) {
       return [];
     }
 
     const derivedByRunId = this.backfillRunListSummaries(runs.filter((run) => run.lastUserInputAt == null));
-    const runIds = runs.map((run) => run.id);
     const forgeByRunId = new Map<string, RunForgeRequestSummary>();
     const watchByRunId = new Map<string, PrWatchView>();
-    for (const batch of chunkValues(runIds)) {
-      const placeholders = batch.map(() => "?").join(", ");
+    if (loadAll || runs.length > 200) {
       for (const row of this.all<{ runId: string; recordJson: string }>(
-        `select run_id as runId, record_json as recordJson from run_pr_watches where run_id in (${placeholders})`,
-        batch,
+        "select run_id as runId, record_json as recordJson from run_pr_watches",
       )) {
         const record = this.parseJsonValue<PrWatchRecord>(row.recordJson);
         if (record) watchByRunId.set(row.runId, toPrWatchView(record));
       }
-      const forgeRows = this.all<{ runId: string; summaryJson: string }>(
+      for (const row of this.all<{ runId: string; summaryJson: string }>(
         `select l.run_id as runId, f.summary_json as summaryJson
          from run_forge_links l
-         join forge_requests f on f.id = l.forge_request_id
-         where l.run_id in (${placeholders})`,
-        batch,
-      );
-      for (const row of forgeRows) {
+         join forge_requests f on f.id = l.forge_request_id`,
+      )) {
         const summary = this.parseJsonValue<RunForgeRequestSummary>(row.summaryJson);
         if (summary) forgeByRunId.set(row.runId, summary);
+      }
+    } else {
+      const runIds = runs.map((run) => run.id);
+      for (const batch of chunkValues(runIds)) {
+        const placeholders = batch.map(() => "?").join(", ");
+        for (const row of this.all<{ runId: string; recordJson: string }>(
+          `select run_id as runId, record_json as recordJson from run_pr_watches where run_id in (${placeholders})`,
+          batch,
+        )) {
+          const record = this.parseJsonValue<PrWatchRecord>(row.recordJson);
+          if (record) watchByRunId.set(row.runId, toPrWatchView(record));
+        }
+        const forgeRows = this.all<{ runId: string; summaryJson: string }>(
+          `select l.run_id as runId, f.summary_json as summaryJson
+           from run_forge_links l
+           join forge_requests f on f.id = l.forge_request_id
+           where l.run_id in (${placeholders})`,
+          batch,
+        );
+        for (const row of forgeRows) {
+          const summary = this.parseJsonValue<RunForgeRequestSummary>(row.summaryJson);
+          if (summary) forgeByRunId.set(row.runId, summary);
+        }
       }
     }
 
@@ -5687,6 +5709,28 @@ export class BuildWardenDatabase {
   }
 
   /**
+   * Fast check for whether a run's branch was promoted to the project. Promotion is only recorded on
+   * status steps, so this uses idx_run_steps_run_event and stops at the first matching row instead
+   * of scanning every tool/output step of a long run.
+   */
+  hasRunPromotedToProject(runId: string): boolean {
+    const row = this.first<{ promoted: number }>(
+      `
+      select 1 as promoted
+      from run_steps
+      where run_id = ?
+        and event_type = 'status'
+        and instr(metadata_json, '"promotedToProject"') > 0
+        and json_valid(metadata_json)
+        and json_extract(metadata_json, '$.promotedToProject') = 1
+      limit 1
+      `,
+      [runId],
+    );
+    return row !== undefined;
+  }
+
+  /**
    * The latest step a user sent with this command type, such as the prompt that starts a turn.
    * Metadata is matched in SQL, so the other steps of a long run are not loaded.
    */
@@ -5742,7 +5786,9 @@ export class BuildWardenDatabase {
       `select (coalesce(json_extract(metadata_json, '$.recoveredInterruptedSession'), 0) = 1
            or coalesce(json_extract(metadata_json, '$.resumedFromCheckpoint'), 0) = 1) as recovered
        from run_steps
-       where run_id = ? and event_type = 'status' and json_valid(metadata_json)
+       where run_id = ? and event_type = 'status'
+         and (instr(metadata_json, 'Interrupted') > 0 or instr(metadata_json, 'resumedFromCheckpoint') > 0)
+         and json_valid(metadata_json)
          and (select status from runs where id = ?) not in ('running', 'completed')
          and (json_extract(metadata_json, '$.sessionInterrupted') = 1
            or json_extract(metadata_json, '$.recoveredInterruptedSession') = 1
@@ -6071,10 +6117,14 @@ export class BuildWardenDatabase {
   /** Reads only checkpoint summary fields without loading or parsing the full checkpoint JSON blob. */
   getRunCheckpointSummary(runId: string): { round: number; memo?: string } | null {
     const row = this.first<{ valid: number; round: number | null; memo: string | null }>(
-      `select json_valid(checkpoint_json) as valid,
-              case when json_valid(checkpoint_json) then json_extract(checkpoint_json, '$.round') end as round,
-              case when json_valid(checkpoint_json) then json_extract(checkpoint_json, '$.memo') end as memo
-       from run_checkpoints where run_id = ?`,
+      `with cp as (
+         select checkpoint_json, json_valid(checkpoint_json) as valid
+         from run_checkpoints where run_id = ?
+       )
+       select valid,
+              case when valid then json_extract(checkpoint_json, '$.round') end as round,
+              case when valid then json_extract(checkpoint_json, '$.memo') end as memo
+       from cp`,
       [runId],
     );
     if (!row) return null;
@@ -7544,6 +7594,7 @@ export class BuildWardenDatabase {
     this.ensureColumn("project_loop_iterations", "ai_review_posted", "integer not null default 0");
     this.ensureColumn("chats", "run_id", "text");
     // Only after run_id exists: chats tables from before run-scoped chats lack it.
+    this.exec("create index if not exists idx_runs_created_at on runs(created_at desc)");
     this.exec("create index if not exists idx_chats_run_created_at on chats(run_id, created_at)");
     this.exec("create index if not exists idx_chats_standalone_updated_at on chats(updated_at desc) where run_id is null");
     // Older databases added run_id without a foreign key. Enforce ownership on insert there too.
@@ -8088,7 +8139,8 @@ export const databaseSchemaSignature = (): string => {
       LEGACY_RUN_CHECKPOINT_SETTING_PREFIX,
       APP_SETTING_KEYS,
     }))
-    .update(BuildWardenDatabase.toString())
+    .update(BuildWardenDatabase.prototype["createInitialSchema"].toString())
+    .update(BuildWardenDatabase.prototype["applySchemaMigrations"].toString())
     .digest("hex");
   return cachedSchemaSignature;
 };

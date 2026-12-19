@@ -9,11 +9,13 @@ import { type ActiveWorker, ActiveWorkerMap } from "./worker-payloads";
 export class ActiveWorkers extends AppService<
   | "automations"
   | "automationWorkflows"
+  | "chatWorkerHost"
   | "processes"
   | "projectLab"
   | "projectLoops"
   | "providerRuntime"
   | "runEvents"
+  | "runWorkerHost"
   | "titles"
 > {
   readonly runWorkers = new ActiveWorkerMap(() => this.handleActiveWorkersChanged());
@@ -82,6 +84,8 @@ export class ActiveWorkers extends AppService<
     }
     this.agentWorkerShutdown = Promise.allSettled([
       titleShutdown ?? Promise.resolve(),
+      this.services.chatWorkerHost.disposeIdleChatWorkers(),
+      this.services.runWorkerHost.disposeIdleRunWorkers(),
       ...runs.map(([, active]) => stopWorkerAfterCleanup(active.worker, () => this.requestRunWorkerStop(active))),
       ...chats.map(([, active]) => stopWorkerAfterCleanup(active.worker, () => active.worker.postMessage({ type: "cancel" }))),
     ]).then((results) => {

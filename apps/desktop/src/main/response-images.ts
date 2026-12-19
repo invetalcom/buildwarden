@@ -34,6 +34,8 @@ const imageMime = (bytes: Buffer, path: string): string | null => {
  */
 export const createWorkspaceImageLoader = (workspacePath: string, baseDirectory = workspacePath): ((source: string) => string) => {
   const cache = new Map<string, string>();
+  const workspaceRoot = resolve(workspacePath);
+  let resolvedRoot: string | null | undefined;
   let totalBytes = 0;
   const embed = (source: string): string => {
     if (/^(?:https?:|data:|blob:|\/\/)/i.test(source)) return source;
@@ -44,13 +46,19 @@ export const createWorkspaceImageLoader = (workspacePath: string, baseDirectory 
       let path = source.startsWith("file:") ? fileURLToPath(source) : decodeURIComponent(source);
       if (path.startsWith("sandbox:")) path = path.slice(8).replace(/^\/+/, "");
       if (/^[a-z][a-z\d+.-]*:/i.test(path) && !/^[a-z]:[\\/]/i.test(path)) return source;
-      const workspaceRoot = resolve(workspacePath);
       const candidate = isAbsolute(path) ? resolve(path) : resolve(workspaceRoot, baseDirectory, path);
       // Reject lexical escapes (including UNC paths) before any filesystem lookup.
       if (!isPathInsideRoot(workspaceRoot, candidate)) return source;
-      const root = realpathSync(workspaceRoot);
+      if (resolvedRoot === undefined) {
+        try {
+          resolvedRoot = realpathSync(workspaceRoot);
+        } catch {
+          resolvedRoot = null;
+        }
+      }
+      if (!resolvedRoot) return source;
       const target = realpathSync(candidate);
-      if (!isPathInsideRoot(root, target)) return source;
+      if (!isPathInsideRoot(resolvedRoot, target)) return source;
       handle = openSync(target, NONBLOCKING_READ_FLAGS);
       const stat = fstatSync(handle);
       if (!stat.isFile() || stat.size > MAX_IMAGE_BYTES || stat.size + totalBytes > MAX_RESPONSE_IMAGE_BYTES) return source;
@@ -101,9 +109,12 @@ export const hydrateResponseImageSteps = <T extends { eventType: string; content
   workspacePath: string,
   steps: T[],
 ): T[] => {
-  const embed = createResponseImageEmbedder(workspacePath);
+  let embed: ((content: string) => string) | null = null;
   return steps.map((step) => {
     if (step.eventType !== "output") return step;
+    // Fast path: skip regex & normalization when no markdown link/image syntax is present.
+    if (!step.content.includes("](") && !step.content.includes("sandbox:")) return step;
+    embed ??= createResponseImageEmbedder(workspacePath);
     const content = embed(step.content);
     if (content === step.content) return step;
     let metadata: Record<string, unknown> = {};

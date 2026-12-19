@@ -346,7 +346,17 @@ export const App = () => {
   const activeProviders = useMemo(() => snapshot.providerAccounts.filter((entry) => belongsToActiveInstance(entry.id)), [snapshot.providerAccounts, belongsToActiveInstance]);
   const [snapshotLoaded, setSnapshotLoaded] = useState(false);
   const [snapshotLoadedSuccessfully, setSnapshotLoadedSuccessfully] = useState(false);
-  const limitsAvailable = useSubscriptionLimitsStartup(buildwarden, subscriptionProviderConfigKey(activeProviders), snapshotLoadedSuccessfully);
+  // Matches main's FIRST_CONTENT_SETTLE_MS so non-critical background probes do not compete with initial hydration.
+  const [startupSettled, setStartupSettled] = useState(false);
+  useEffect(() => {
+    if (!snapshotLoadedSuccessfully) {
+      setStartupSettled(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setStartupSettled(true), 350);
+    return () => window.clearTimeout(timer);
+  }, [snapshotLoadedSuccessfully]);
+  const limitsAvailable = useSubscriptionLimitsStartup(buildwarden, subscriptionProviderConfigKey(activeProviders), startupSettled);
   const [runDetail, setRunDetail] = useState<RunDetail | null>(null);
   const [openRunPanes, setOpenRunPanes] = useState<OpenRunPanes>({});
   const [focusedRunPane, setFocusedRunPane] = useState<RunPaneId>("left");
@@ -362,7 +372,7 @@ export const App = () => {
   const [appWarning, setAppWarning] = useState<AppWarning | null>(null);
   const [automationStartedToasts, setAutomationStartedToasts] = useState<AutomationStartedNotificationPayload[]>([]);
   const [projectForgeRequestToasts, setProjectForgeRequestToasts] = useState<ProjectForgeRequestToast[]>([]);
-  const providerCliUpdateToasts = useProviderCliUpdateToasts(buildwarden, setError);
+  const providerCliUpdateToasts = useProviderCliUpdateToasts(buildwarden, setError, startupSettled);
   const [projectName, setProjectName] = useState("");
   const [projectPath, setProjectPath] = useState("");
   const [projectFolderGitStatus, setProjectFolderGitStatus] = useState<ProjectFolderGitStatus | null>(null);
@@ -517,6 +527,7 @@ export const App = () => {
     buildwarden,
     selectedRunId,
     setError,
+    enabled: Boolean(selectedRunId) || startupSettled,
   });
   const [appLogDirPath, setAppLogDirPath] = useState("");
   const [appLogDirectorySize, setAppLogDirectorySize] = useState(EMPTY_APP_LOG_DIRECTORY_SIZE);
@@ -580,8 +591,9 @@ export const App = () => {
     if (!snapshotResponseOrder.accept(request)) return;
     const localModels = next.models.filter((entry) => belongsToActiveInstance(entry.id));
     const localProviders = next.providerAccounts.filter((entry) => belongsToActiveInstance(entry.id));
-    // Keep unchanged projects, runs and lists, so a refresh re-renders only what changed.
-    setSnapshot((current) => replaceEqualDeep(current, next));
+    // Keep unchanged projects, runs and lists, so a refresh re-renders only what changed;
+    // skip the full tree walk on the initial load against EMPTY_SNAPSHOT.
+    setSnapshot((current) => (current === EMPTY_SNAPSHOT ? next : replaceEqualDeep(current, next)));
     setSnapshotLoaded(true);
     setSnapshotLoadedSuccessfully(true);
     setRunProjectId((current) =>
@@ -781,7 +793,8 @@ export const App = () => {
     });
   }, [gitProjectIdsKey]);
   useEffect(() => {
-    if (!buildwarden || !activeLoopProject) {
+    const projectSurfaceActive = !landingSelected && !chatsSelected && !allRunsSelected && !bookmarksSelected && !settingsOpen;
+    if (!buildwarden || !activeLoopProject || (!startupSettled && !projectSurfaceActive)) {
       return;
     }
     let disposed = false;
@@ -789,7 +802,7 @@ export const App = () => {
     return () => {
       disposed = true;
     };
-  }, [activeLoopProject, buildwarden, refreshProjectLoopAvailability]);
+  }, [activeLoopProject, allRunsSelected, bookmarksSelected, buildwarden, chatsSelected, landingSelected, refreshProjectLoopAvailability, settingsOpen, startupSettled]);
 
   const previousProjectPageTabRef = useRef<ProjectPageTab>(projectPageTab);
   useEffect(() => {
@@ -1761,10 +1774,17 @@ export const App = () => {
   const selectedProjectId = selectedProject?.project.id ?? "";
   const selectedProjectIdRef = useLatestRef(selectedProjectId);
   // Bumped when the window regains focus so Git-derived project state (branches,
-  // folder-to-Git detection) picks up changes made outside the app.
+  // folder-to-Git detection) picks up changes made outside the app, throttled so rapid
+  // focus transitions (Alt-Tab, dialogs, notifications) do not fire repeated Git bursts.
   const [windowFocusToken, setWindowFocusToken] = useState(0);
+  const lastWindowFocusBumpRef = useRef(0);
   useEffect(() => {
-    const handleWindowFocus = () => setWindowFocusToken((current) => current + 1);
+    const handleWindowFocus = () => {
+      const now = Date.now();
+      if (now - lastWindowFocusBumpRef.current < 5_000) return;
+      lastWindowFocusBumpRef.current = now;
+      setWindowFocusToken((current) => current + 1);
+    };
     window.addEventListener("focus", handleWindowFocus);
     return () => window.removeEventListener("focus", handleWindowFocus);
   }, []);
@@ -1779,7 +1799,13 @@ export const App = () => {
     setDetachedCheckoutBranch,
     setRunBaseBranch,
     submitCheckoutDetachedProjectBranch,
-  } = useProjectBranches({ buildwarden, selectedProject, setError, refreshToken: windowFocusToken });
+  } = useProjectBranches({
+    buildwarden,
+    selectedProject,
+    setError,
+    refreshToken: windowFocusToken,
+    enabled: (!landingSelected && !chatsSelected && !allRunsSelected && !bookmarksSelected && !settingsOpen) || startupSettled,
+  });
   const {
     changeRunMode,
     changeRunWorkspaceType,
@@ -1990,7 +2016,7 @@ export const App = () => {
   );
   const configuredChatModelOptions = configuredModelOptions.filter((model) => belongsToActiveInstance(model.id));
 
-  const detectedIdePaths = useDetectedIdePaths(settingsOpen, settingsOpen || !landingSelected);
+  const detectedIdePaths = useDetectedIdePaths(settingsOpen, settingsOpen || (!landingSelected && !chatsSelected));
   const configuredIdeKinds = useMemo(() => {
     const paths = { ...detectedIdePaths, ...parseIdePathConfig(snapshot.settings[APP_SETTING_KEYS.idePaths]) };
     return SUPPORTED_IDE_KINDS.filter((kind) => Boolean(paths[kind]));
@@ -2680,6 +2706,7 @@ export const App = () => {
       delegationEnabled: runDelegationEnabled,
       ...(overrides?.forgeIssue ? { forgeIssue: overrides.forgeIssue } : {}),
     });
+    setSnapshot((current) => applyLiveRunToSnapshot(current, run));
     return run.id;
   };
 
@@ -2713,7 +2740,7 @@ export const App = () => {
           options.onRunStarted?.(request.issue);
         }
       } finally {
-        await loadSnapshot().catch((caught) => setError(caught instanceof Error ? caught.message : "Could not refresh runs."));
+        scheduleSnapshotRefresh();
       }
       if (requests.length === 1 && lastRunId) {
         setLandingSelected(false);
@@ -2746,7 +2773,7 @@ export const App = () => {
     try {
       lastRunId = await startRunBatch(modelIds, (mid) => createRunForModel(mid, prompt, attachments, projectTaskId, skillIds), batch);
     } finally {
-      await loadSnapshot().catch((caught) => setError(caught instanceof Error ? caught.message : "Could not refresh runs."));
+      scheduleSnapshotRefresh();
     }
     setLandingSelected(false);
     if (lastRunId) {
@@ -3179,24 +3206,19 @@ export const App = () => {
 
       let activationError: unknown;
       let activationFailed = false;
-      try {
-        await enqueueNavigationEffects(async () => {
-          await buildwarden.activateRun(runId);
-          await loadSnapshot();
-        });
-      } catch (caught) {
+      const activation = enqueueNavigationEffects(async () => {
+        await buildwarden.activateRun(runId);
+        scheduleSnapshotRefresh();
+      }).catch((caught) => {
         activationError = caught;
         activationFailed = true;
-      }
-      // Outside the queue: the diff summary can be slow and must not hold back later navigation.
-      // Runs after activation settles so checkout/workspace updates are reflected, while still
-      // loading detail if activation failed.
-      await loadRunDetailForRun(runId);
+      });
+      await Promise.all([activation, loadRunDetailForRun(runId)]);
       if (activationFailed) {
         throw activationError;
       }
     },
-    [buildwarden, enqueueNavigationEffects, getCachedRunDetail, loadRunDetailForRun, loadSnapshot, runDetailsByIdRef, selectedRunIdRef, snapshot.projects],
+    [buildwarden, enqueueNavigationEffects, getCachedRunDetail, loadRunDetailForRun, runDetailsByIdRef, scheduleSnapshotRefresh, selectedRunIdRef, snapshot.projects],
   );
 
   const focusRunPane = useCallback(
@@ -3666,7 +3688,22 @@ export const App = () => {
       setChatsSelected(true);
       setBookmarksSelected(false);
       setSelectedChat(chat);
-      seedChatDetail({ chat, steps: [] });
+      const trimmedPrompt = input.prompt.trim();
+      const optimisticStep = {
+        id: `optimistic-initial-${chat.id}`,
+        chatId: chat.id,
+        eventType: "log" as const,
+        title: "Initial message",
+        content: trimmedPrompt || "(no text)",
+        metadataJson: JSON.stringify({
+          source: "user",
+          commandType: "initial",
+          modelId: chat.modelId,
+          ...(input.attachments?.length ? { attachments: input.attachments } : {}),
+        }),
+        createdAt: chat.createdAt,
+      };
+      seedChatDetail({ chat, steps: [optimisticStep] });
       scheduleSnapshotRefresh();
     }, { rethrow: true, ...options });
   };
@@ -4036,7 +4073,7 @@ export const App = () => {
     buildwarden,
     snapshotSettings: snapshot.settings,
     loadSnapshot,
-    enabled: settingsOpen || !landingSelected,
+    enabled: settingsOpen || (!landingSelected && !bookmarksSelected && !allRunsSelected),
   });
 
   const updateShellAllowlistExtra = useCallback(
@@ -5444,7 +5481,7 @@ export const App = () => {
       activeRunCount={activeRunCount}
       onOpenAllRuns={sidebarOnSelectAllRuns}
       trailing={<>
-        {parseAttentionInboxSettings(attentionInboxSetting).enabled ? <AttentionInbox key={attentionInboxSetting} client={buildwarden} triggerVariant="statusbar" onOpenRun={sidebarOnSelectRun} /> : null}
+        {parseAttentionInboxSettings(attentionInboxSetting).enabled ? <AttentionInbox settingsKey={attentionInboxSetting} deferInitialLoad={!snapshotLoaded} client={buildwarden} triggerVariant="statusbar" onOpenRun={sidebarOnSelectRun} /> : null}
         {limitsAvailable ? <TitleBarLimits client={buildwarden} variant="statusbar" onOpenLimits={() => void handleLimitsSelect()} /> : null}
       </>}
     />
@@ -5591,6 +5628,7 @@ export const App = () => {
         uncategorizedSection={sidebarUncategorizedSection}
         attentionInboxSetting={attentionInboxSetting}
         showAttentionInbox={!statusBarVisible}
+        deferAttentionInboxLoad={!snapshotLoaded}
         showCollapseToggle={!showCustomWindowsTitleBar}
         footerAlignsWithStatusBar={statusBarVisible && sidebarFullHeight}
         bookmarksCount={snapshot.bookmarks.length + snapshot.chatBookmarks.length}

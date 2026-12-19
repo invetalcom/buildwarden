@@ -87,7 +87,11 @@ describe("run chats sent to clients", () => {
       chat: { id: "chat" },
       steps: [step("context", { source: RUN_CHAT_CONTEXT_SOURCE, hidden: true }), step("question", { source: "user" })],
     } as unknown as ChatDetail;
-    const db = { getLatestChatForRun: vi.fn(() => ({ id: "chat" })), getChatDetail: vi.fn(() => detail) };
+    const db = {
+      getLatestChatForRun: vi.fn(() => detail.chat),
+      getInitialChatHistory: vi.fn(() => ({ steps: detail.steps, page: { hasMore: false, beforeCursor: null, snapshotRevision: "rev" } })),
+      listQueuedFollowUps: vi.fn(() => []),
+    };
     const service = new ChatService({ db } as unknown as AppServiceContext, {} as never);
     const result = await service.getRunChat("run");
     expect(result?.steps.map((item) => item.id)).toEqual(["question"]);

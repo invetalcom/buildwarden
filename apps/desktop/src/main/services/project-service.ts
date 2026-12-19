@@ -501,10 +501,15 @@ export class ProjectService extends AppService<
     }
 
     const runs = this.db.listRunsForProject(projectId);
+    // Pre-fetch registered worktrees once for Git projects instead of spawning `git worktree list` per run.
+    const hasWorktreeRuns = project.kind === "git" && runs.some((run) => run.workspaceType === "worktree");
+    const knownRegisteredWorktrees = hasWorktreeRuns
+      ? await this.gitService.listWorktrees(project.repoPath).catch(() => undefined)
+      : undefined;
     for (const run of runs) {
       this.terminal.killForRunId(run.id);
       if (run.kind === "council-review" && !existsSync(run.worktreePath)) continue;
-      await this.services.runDeletion.deleteRunResources(project.repoPath, run, "project");
+      await this.services.runDeletion.deleteRunResources(project.repoPath, run, "project", { knownRegisteredWorktrees });
     }
     for (const run of runs) {
       for (const chat of this.db.getChatsForRun(run.id)) {

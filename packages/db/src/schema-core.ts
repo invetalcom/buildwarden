@@ -482,6 +482,7 @@ export const CORE_SCHEMA_SQL = `
       create index if not exists idx_project_lab_threads_review_model_id on project_lab_threads(review_model_id);
       create index if not exists idx_project_lab_events_thread_id on project_lab_events(thread_id);
       create index if not exists idx_runs_project_created_at on runs(project_id, created_at desc);
+      create index if not exists idx_runs_created_at on runs(created_at desc);
       create index if not exists idx_runs_model_id on runs(model_id);
       create index if not exists idx_runs_status on runs(status);
       create index if not exists idx_runs_parent_run_id on runs(parent_run_id);

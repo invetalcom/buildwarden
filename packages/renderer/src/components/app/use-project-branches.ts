@@ -15,6 +15,8 @@ interface UseProjectBranchesInput {
   setError: Dispatch<SetStateAction<string | null>>;
   /** Changing this value reloads branches for the current project. */
   refreshToken?: number;
+  /** Defers Git branch subprocesses until needed (e.g. after startup settles or when a project view is active). */
+  enabled?: boolean;
 }
 
 export type CurrentProjectBranchStatus = "not-applicable" | "loading" | "attached" | "detached" | "unavailable";
@@ -39,7 +41,7 @@ const readCurrentProjectBranch = async (buildwarden: DesktopApi, projectId: stri
 
 const errorMessage = (caught: unknown): string => caught instanceof Error ? caught.message : String(caught) || "Unexpected error";
 
-export const useProjectBranches = ({ buildwarden, selectedProject, setError, refreshToken = 0 }: UseProjectBranchesInput) => {
+export const useProjectBranches = ({ buildwarden, selectedProject, setError, refreshToken = 0, enabled = true }: UseProjectBranchesInput) => {
   const [availableRunBranches, setAvailableRunBranches] = useState<string[]>([]);
   const [currentProjectBranchState, setCurrentProjectBranchState] = useState<CurrentProjectBranchState>({
     projectId: null,
@@ -143,8 +145,9 @@ export const useProjectBranches = ({ buildwarden, selectedProject, setError, ref
   }, [buildwarden, selectedProjectBaseBranch, selectedProjectId, selectedProjectIdRef, selectedProjectKind, setError]);
 
   useEffect(() => {
+    if (!enabled) return;
     void loadProjectBranches();
-  }, [loadProjectBranches, refreshToken]);
+  }, [enabled, loadProjectBranches, refreshToken]);
 
   const submitCheckoutDetachedProjectBranch = useCallback(async () => {
     if (!buildwarden || !selectedProjectId || !detachedCheckoutBranch.trim()) {

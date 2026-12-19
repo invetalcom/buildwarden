@@ -87,6 +87,10 @@ export class RunDetailService extends AppService<"activeWorkers" | "turnState" |
     const canRecoverInterruptedSession =
       providerRecoverySupported && sessionInterrupted && !this.services.activeWorkers.runWorkers.has(runId) && (Boolean(checkpoint) || providerSessionAvailable);
     const recoveryKind = resolveRecoveryKind(true, Boolean(checkpoint), providerSessionAvailable);
+    const councilSettings = parseCouncilSettings(this.db.getSettings()[APP_SETTING_KEYS.council]);
+    const councilAvailable = councilSettings.reviewers.length > 0
+      ? resolveCouncilReviewers(councilSettings, this.db.listModels()).length > 0
+      : false;
     return {
       run,
       steps: previewLargeStepContents(hydrateResponseImageSteps(workspacePath, history.steps)),
@@ -97,7 +101,7 @@ export class RunDetailService extends AppService<"activeWorkers" | "turnState" |
       diff: "",
       orchestration: this.db.getOrchestrationDetailByCoordinatorRunId(runId),
       councilRounds: this.db.listCouncilRounds(runId),
-      councilAvailable: resolveCouncilReviewers(parseCouncilSettings(this.db.getSettings()[APP_SETTING_KEYS.council]), this.db.listModels()).length > 0,
+      councilAvailable,
       workspacePath,
       branchPromotedToProject,
       diffLoaded: false,
