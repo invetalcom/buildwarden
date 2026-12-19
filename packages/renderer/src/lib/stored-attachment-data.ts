@@ -121,6 +121,9 @@ export const useStoredAttachmentPayloads = (
       const [blobId = "", mimeType = ""] = key.split("\u0000");
       return acquire(client, blobId, mimeType, settle);
     });
+    if (acquired.some((key) => entries.get(key)?.settled)) {
+      settle();
+    }
     return () => acquired.forEach(release);
   }, [blobKeys, client, enabled]);
 
@@ -138,9 +141,9 @@ export const useStoredAttachmentPayloads = (
     };
     if (entry?.value) return { ...base, url: entry.value.url, status: "ready" };
     return { ...base, url: "", status: client && (!entry || !entry.settled) ? "loading" : "missing" };
-    // `version` re-reads the cache after a load settles.
+    // `enabled` and `version` re-read the cache when loading turns on or settles.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }), [attachments, client, version]);
+  }), [attachments, client, enabled, version]);
 };
 
 /** Test hook: forget cached files between tests. */
