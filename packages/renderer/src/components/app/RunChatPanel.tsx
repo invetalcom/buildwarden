@@ -70,6 +70,7 @@ export const RunChatPanel = ({ runId, projectId, defaultModelId, modelOptions, k
   const sending = draft.submitting;
   const transcriptRef = useRef<HTMLDivElement>(null);
   const transcriptEndRef = useRef<HTMLDivElement>(null);
+  const revealTranscriptResponseRef = useRef<((stepId: string) => boolean) | null>(null);
   const chatIdRef = useLatestRef<string | null>(detail?.chat.id ?? null);
   const loadRequestRef = useRef(0);
   const historyRequestRef = useRef(0);
@@ -378,6 +379,7 @@ export const RunChatPanel = ({ runId, projectId, defaultModelId, modelOptions, k
           ) : null}
           <ChatTranscript
             virtualized
+            revealResponseRef={revealTranscriptResponseRef}
             readOnly={readOnly}
             onCiteResponse={citeResponse}
             chatId={detail?.chat.id}
@@ -413,7 +415,7 @@ export const RunChatPanel = ({ runId, projectId, defaultModelId, modelOptions, k
           notice={<ComposerDraftStatus draft={draft} />}
           attachments={
             <ChatAttachmentPicker
-              onRevealResponse={(stepId) => revealRenderedResponse(transcriptRef.current, stepId)}
+              onRevealResponse={(stepId) => revealTranscriptResponseRef.current?.(stepId) ?? revealRenderedResponse(transcriptRef.current, stepId)}
               variant="footer"
               files={files}
               onChange={setFiles}

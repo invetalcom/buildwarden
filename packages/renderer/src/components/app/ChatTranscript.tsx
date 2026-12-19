@@ -1,4 +1,4 @@
-import { forwardRef, memo, useCallback, useMemo, useRef, useState, type Ref } from "react";
+import { forwardRef, memo, useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject, type Ref } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { ResponseCitationContext } from "../../lib/response-citation-context";
 import { revealRenderedResponse, type ResponseCitation } from "../../lib/response-citation";
@@ -63,6 +63,7 @@ export const ChatTranscript = memo(forwardRef<
     showLoading?: boolean;
     loadingLabel?: string;
     virtualized?: boolean;
+    revealResponseRef?: MutableRefObject<((stepId: string) => boolean) | null>;
     endRef?: Ref<HTMLDivElement>;
     className?: string;
     onCopyOutput?: (text: string, itemId: string) => void | Promise<void>;
@@ -79,6 +80,7 @@ export const ChatTranscript = memo(forwardRef<
       showLoading = false,
       loadingLabel = "Agent is working...",
       virtualized = false,
+      revealResponseRef,
       endRef,
       className,
       onCopyOutput,
@@ -134,6 +136,16 @@ export const ChatTranscript = memo(forwardRef<
       }
       return revealRenderedResponse(transcriptRef.current, stepId);
     }, [entries, renderVirtualized, rowVirtualizer]);
+
+    useEffect(() => {
+      if (!revealResponseRef) return;
+      revealResponseRef.current = revealResponse;
+      return () => {
+        if (revealResponseRef.current === revealResponse) {
+          revealResponseRef.current = null;
+        }
+      };
+    }, [revealResponse, revealResponseRef]);
 
     const copyOutput = useCallback(
       async (text: string, itemId: string) => {

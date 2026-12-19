@@ -157,6 +157,7 @@ export const ChatDetailPage = ({
   const [loadingEarlier, setLoadingEarlier] = useState(false);
   const activityContainerRef = useRef<HTMLDivElement>(null);
   const activityEndRef = useRef<HTMLDivElement>(null);
+  const revealTranscriptResponseRef = useRef<((stepId: string) => boolean) | null>(null);
   const suppressNextAutoScrollRef = useRef(false);
 
   const buildwarden = useBuildWardenClient();
@@ -335,6 +336,7 @@ export const ChatDetailPage = ({
         <div className="relative min-h-0 flex-1">
           <ChatTranscript
             virtualized
+            revealResponseRef={revealTranscriptResponseRef}
             onCiteResponse={citeResponse}
             chatId={chat.id}
             active={["queued", "preparing", "running"].includes(chat.status)}
@@ -371,7 +373,7 @@ export const ChatDetailPage = ({
         notice={<><ComposerDraftStatus draft={draft} /><ComposerErrorNotice message={submissionError} onDismiss={() => setSubmissionError(null)} /></>}
         attachments={
           <ChatAttachmentPicker
-            onRevealResponse={(stepId) => revealRenderedResponse(activityContainerRef.current, stepId)}
+            onRevealResponse={(stepId) => revealTranscriptResponseRef.current?.(stepId) ?? revealRenderedResponse(activityContainerRef.current, stepId)}
             variant="footer"
             files={followUpFiles}
             onChange={setFollowUpFiles}
