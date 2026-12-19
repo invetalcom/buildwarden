@@ -186,7 +186,10 @@ async function readWorktreeHeadBranchFast(worktreePath: string): Promise<{ found
     } else {
       return { found: false };
     }
-    const headRaw = (await readFile(join(gitDir, "HEAD"), "utf8")).trim();
+    const headPath = join(gitDir, "HEAD");
+    // With `core.preferSymlinkRefs=true`, HEAD can be a filesystem symlink to a branch ref.
+    if ((await lstat(headPath)).isSymbolicLink()) return { found: false };
+    const headRaw = (await readFile(headPath, "utf8")).trim();
     if (headRaw.startsWith("ref: refs/heads/")) {
       const branch = headRaw.slice("ref: refs/heads/".length).trim();
       if (!branch || branch === ".invalid") return { found: false };
@@ -197,8 +200,10 @@ async function readWorktreeHeadBranchFast(worktreePath: string): Promise<{ found
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== "ENOENT") return { found: false };
       }
+      const refPath = join(commonDir, "refs", "heads", ...branch.split("/"));
       try {
-        const refRaw = (await readFile(join(commonDir, "refs", "heads", ...branch.split("/")), "utf8")).trim();
+        if ((await lstat(refPath)).isSymbolicLink()) return { found: false };
+        const refRaw = (await readFile(refPath, "utf8")).trim();
         // Symbolic branch refs (e.g. HEAD -> refs/heads/alias -> refs/heads/run) delegate to Git.
         if (refRaw.startsWith("ref:")) return { found: false };
       } catch (error) {
