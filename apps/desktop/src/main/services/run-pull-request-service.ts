@@ -119,26 +119,29 @@ export class RunPullRequestService extends AppService<
     }
 
     // Commit on the run branch before branching off, so rolling back a failed custom branch keeps the commit.
-    if (await this.gitService.hasChanges(run.worktreePath)) {
+    let didCommit = false;
+    if (prospectiveContext.hasOpenChanges || (await this.gitService.hasChanges(run.worktreePath))) {
       await this.services.runBranches.commitRunUnlocked(run.id, commitMessage?.trim() || trimmedTitle);
       run = this.db.getRun(run.id);
+      didCommit = true;
     }
 
     const originalRunBranch = run.branchName;
     const previousCheckout = createdCustomSourceBranch ? await this.gitService.getCurrentBranch(run.worktreePath).catch(() => null) : null;
     if (createdCustomSourceBranch) {
-      await this.gitService.createPublishBranchFromHead(run.worktreePath, trimmedSourceBranch);
+      await this.gitService.createPublishBranchFromHead(run.worktreePath, trimmedSourceBranch, { skipAvailabilityCheck: true });
     }
 
     let result: Awaited<ReturnType<GitService["createPullRequest"]>>;
     try {
       if (createdCustomSourceBranch) run = this.db.updateRunBranchName(run.id, trimmedSourceBranch);
-      const publishContext = await this.gitService.getPullRequestContext(run.worktreePath, trimmedTargetBranch);
-      if (!publishContext.diff.trim()) {
-        throw new Error(`The source branch has no changes against "${trimmedTargetBranch}".`);
+      if (didCommit || createdCustomSourceBranch) {
+        const publishContext = await this.gitService.getPullRequestContext(run.worktreePath, trimmedTargetBranch, { skipFetch: true });
+        if (!publishContext.diff.trim()) {
+          throw new Error(`The source branch has no changes against "${trimmedTargetBranch}".`);
+        }
+        await this.services.verification.requireVerifiedRevision(runId);
       }
-
-      await this.services.verification.requireVerifiedRevision(runId);
       result = await this.gitService.createPullRequest(
         run.worktreePath,
         trimmedSourceBranch,

@@ -2331,10 +2331,16 @@ export class GitService {
     }
   }
 
-  async removeWorktree(repoPath: string, worktreePath: string, branchName?: string, configuredWorktreeRoot?: string | null): Promise<void> {
+  async removeWorktree(
+    repoPath: string,
+    worktreePath: string,
+    branchName?: string,
+    configuredWorktreeRoot?: string | null,
+    options?: { knownRegisteredWorktrees?: WorktreeInfo[] },
+  ): Promise<void> {
     const git = createLocalGit(repoPath);
     const cleanupErrors: string[] = [];
-    const registeredWorktrees = await this.listWorktrees(repoPath);
+    const registeredWorktrees = options?.knownRegisteredWorktrees ?? (await this.listWorktrees(repoPath));
     // The first entry is the main working tree, which is never a removable worktree.
     const isRegisteredWorktree = registeredWorktrees
       .slice(1)
@@ -2470,7 +2476,11 @@ export class GitService {
    * The comparison includes committed, staged, unstaged, and untracked changes relative to the
    * merge base with the selected target branch.
    */
-  async getPullRequestContext(worktreePath: string, targetBranch: string): Promise<GitPullRequestContext> {
+  async getPullRequestContext(
+    worktreePath: string,
+    targetBranch: string,
+    options?: { skipFetch?: boolean },
+  ): Promise<GitPullRequestContext> {
     const git = createWorktreeDiffGit(worktreePath);
     const trimmedTargetBranch = targetBranch.trim();
     if (!trimmedTargetBranch) {
@@ -2483,10 +2493,12 @@ export class GitService {
       throw new Error(`"${trimmedTargetBranch}" is not a valid target branch name.`);
     }
 
-    try {
-      await this.fetchProjectBranches(worktreePath);
-    } catch {
-      // Keep local-only and temporarily offline repositories usable with their existing refs.
+    if (!options?.skipFetch) {
+      try {
+        await this.fetchProjectBranches(worktreePath);
+      } catch {
+        // Keep local-only and temporarily offline repositories usable with their existing refs.
+      }
     }
 
     const remoteName = (await this.getDefaultRemote(worktreePath)) ?? "origin";
@@ -2739,8 +2751,14 @@ export class GitService {
     return trimmedBranchName;
   }
 
-  async createPublishBranchFromHead(worktreePath: string, branchName: string): Promise<void> {
-    const trimmedBranchName = await this.assertPublishBranchAvailable(worktreePath, branchName);
+  async createPublishBranchFromHead(
+    worktreePath: string,
+    branchName: string,
+    options?: { skipAvailabilityCheck?: boolean },
+  ): Promise<void> {
+    const trimmedBranchName = options?.skipAvailabilityCheck
+      ? assertRefArgument(branchName, "Branch name")
+      : await this.assertPublishBranchAvailable(worktreePath, branchName);
     const git = createLocalGit(worktreePath);
     await runGitRaw(git, ["checkout", "-b", trimmedBranchName, "HEAD"]);
   }

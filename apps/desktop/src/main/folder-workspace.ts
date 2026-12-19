@@ -27,35 +27,57 @@ const isPathWithin = (candidate: string, parent: string): boolean => {
   return resolvedCandidate === resolvedParent || resolvedCandidate.startsWith(`${resolvedParent}${sep}`);
 };
 
-const copyDirectoryContents = async (sourcePath: string, targetPath: string): Promise<void> => {
-  await mkdir(targetPath, { recursive: true });
-  const entries = await readdir(sourcePath, { withFileTypes: true });
-  for (const entry of entries) {
-    if (FOLDER_WORKSPACE_IGNORED_NAMES.has(entry.name)) {
-      continue;
-    }
+const COPY_CONCURRENCY = 24;
 
-    const sourceEntryPath = join(sourcePath, entry.name);
-    const targetEntryPath = join(targetPath, entry.name);
-    const sourceStats = await lstat(sourceEntryPath);
-    if (sourceStats.isSymbolicLink()) {
-      try {
-        const linkTarget = await readlink(sourceEntryPath);
-        await symlink(linkTarget, targetEntryPath);
-      } catch {
-        // Symlink creation can require extra Windows privileges; skipping is safer than following outside the project.
-      }
-      continue;
-    }
+const copyDirectoryContents = async (sourceRoot: string, targetRoot: string): Promise<void> => {
+  const directories: Array<{ source: string; target: string }> = [{ source: sourceRoot, target: targetRoot }];
+  const files: Array<{ source: string; target: string }> = [];
+  const symlinks: Array<{ source: string; target: string }> = [];
 
-    if (sourceStats.isDirectory()) {
-      await copyDirectoryContents(sourceEntryPath, targetEntryPath);
-      continue;
-    }
+  while (directories.length > 0) {
+    const batch = directories.splice(0, COPY_CONCURRENCY);
+    await Promise.all(
+      batch.map(async ({ source, target }) => {
+        await mkdir(target, { recursive: true });
+        const entries = await readdir(source, { withFileTypes: true });
+        for (const entry of entries) {
+          if (FOLDER_WORKSPACE_IGNORED_NAMES.has(entry.name)) {
+            continue;
+          }
+          const sourceEntryPath = join(source, entry.name);
+          const targetEntryPath = join(target, entry.name);
+          if (entry.isSymbolicLink()) {
+            symlinks.push({ source: sourceEntryPath, target: targetEntryPath });
+          } else if (entry.isDirectory()) {
+            directories.push({ source: sourceEntryPath, target: targetEntryPath });
+          } else if (entry.isFile()) {
+            files.push({ source: sourceEntryPath, target: targetEntryPath });
+          } else {
+            const stats = await lstat(sourceEntryPath);
+            if (stats.isSymbolicLink()) symlinks.push({ source: sourceEntryPath, target: targetEntryPath });
+            else if (stats.isDirectory()) directories.push({ source: sourceEntryPath, target: targetEntryPath });
+            else if (stats.isFile()) files.push({ source: sourceEntryPath, target: targetEntryPath });
+          }
+        }
+      }),
+    );
+  }
 
-    if (sourceStats.isFile()) {
-      await mkdir(dirname(targetEntryPath), { recursive: true });
-      await copyFile(sourceEntryPath, targetEntryPath);
+  let fileIdx = 0;
+  const copyFileWorker = async (): Promise<void> => {
+    while (fileIdx < files.length) {
+      const current = files[fileIdx++]!;
+      await copyFile(current.source, current.target);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(COPY_CONCURRENCY, Math.max(1, files.length)) }, () => copyFileWorker()));
+
+  for (const link of symlinks) {
+    try {
+      const linkTarget = await readlink(link.source);
+      await symlink(linkTarget, link.target);
+    } catch {
+      // Symlink creation can require extra Windows privileges; skipping is safer than following outside the project.
     }
   }
 };

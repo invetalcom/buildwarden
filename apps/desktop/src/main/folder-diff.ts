@@ -96,30 +96,61 @@ const readCurrentFile = async (rootPath: string, absolutePath: string, stats: St
   };
 };
 
+const FOLDER_SCAN_CONCURRENCY = 24;
+const MAX_CACHED_MANIFESTS = 64;
+const manifestCache = new Map<string, { stamp: string; manifest: FolderSnapshotManifest }>();
+
+const runBounded = async <T>(items: readonly T[], concurrency: number, worker: (item: T) => Promise<void>): Promise<void> => {
+  if (items.length === 0) return;
+  let nextIndex = 0;
+  const run = async (): Promise<void> => {
+    while (nextIndex < items.length) {
+      const current = items[nextIndex++]!;
+      await worker(current);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(concurrency, items.length) }, () => run()));
+};
+
 const scanFiles = async (
   rootPath: string,
   baseline?: SnapshotBaseline,
-  currentPath = rootPath,
-  files: CurrentFile[] = [],
 ): Promise<CurrentFile[]> => {
-  const entries = await readdir(currentPath, { withFileTypes: true });
-  for (const entry of entries) {
-    if (FOLDER_WORKSPACE_IGNORED_NAMES.has(entry.name)) {
-      continue;
-    }
-    const absolutePath = join(currentPath, entry.name);
-    const stats = await lstat(absolutePath);
-    if (stats.isSymbolicLink()) {
-      continue;
-    }
-    if (stats.isDirectory()) {
-      await scanFiles(rootPath, baseline, absolutePath, files);
-      continue;
-    }
-    if (stats.isFile()) {
-      files.push(await readCurrentFile(rootPath, absolutePath, stats, baseline));
-    }
+  const filePaths: string[] = [];
+  const directories: string[] = [rootPath];
+  while (directories.length > 0) {
+    const batch = directories.splice(0, FOLDER_SCAN_CONCURRENCY);
+    await Promise.all(
+      batch.map(async (currentPath) => {
+        const entries = await readdir(currentPath, { withFileTypes: true });
+        for (const entry of entries) {
+          if (FOLDER_WORKSPACE_IGNORED_NAMES.has(entry.name)) {
+            continue;
+          }
+          if (entry.isSymbolicLink()) {
+            continue;
+          }
+          const absolutePath = join(currentPath, entry.name);
+          if (entry.isDirectory()) {
+            directories.push(absolutePath);
+          } else if (entry.isFile()) {
+            filePaths.push(absolutePath);
+          } else {
+            const stats = await lstat(absolutePath);
+            if (stats.isSymbolicLink()) continue;
+            if (stats.isDirectory()) directories.push(absolutePath);
+            else if (stats.isFile()) filePaths.push(absolutePath);
+          }
+        }
+      }),
+    );
   }
+  const files: CurrentFile[] = [];
+  await runBounded(filePaths, FOLDER_SCAN_CONCURRENCY, async (absolutePath) => {
+    const stats = await lstat(absolutePath);
+    if (!stats.isFile()) return;
+    files.push(await readCurrentFile(rootPath, absolutePath, stats, baseline));
+  });
   return files;
 };
 
@@ -132,27 +163,35 @@ export const createFolderSnapshot = async (input: {
 }): Promise<void> => {
   const rootPath = resolve(input.workspacePath);
   const runSnapshotDir = snapshotDir(input.snapshotsRoot, input.runId);
+  manifestCache.delete(manifestPath(input.snapshotsRoot, input.runId));
   await rm(runSnapshotDir, { recursive: true, force: true });
   await mkdir(join(runSnapshotDir, FILES_DIR), { recursive: true });
 
   const files = await scanFiles(rootPath);
-  const entries: SnapshotEntry[] = [];
-  for (const file of files) {
-    const textSnapshotPath = file.kind === "text" ? join(FILES_DIR, ...splitRelativePath(file.path)) : undefined;
-    if (file.kind === "text") {
-      const targetPath = snapshotFilePath(input.snapshotsRoot, input.runId, file.path);
-      await mkdir(dirname(targetPath), { recursive: true });
+  const createdDirs = new Set<string>([join(runSnapshotDir, FILES_DIR)]);
+  const entries: SnapshotEntry[] = files.map((file) => ({
+    path: file.path,
+    size: file.size,
+    mtimeMs: file.mtimeMs,
+    hash: file.hash,
+    textSnapshotPath: file.kind === "text" ? join(FILES_DIR, ...splitRelativePath(file.path)) : undefined,
+    kind: file.kind,
+  }));
+
+  const textFiles = files.filter((file) => file.kind === "text");
+  await runBounded(textFiles, FOLDER_SCAN_CONCURRENCY, async (file) => {
+    const targetPath = snapshotFilePath(input.snapshotsRoot, input.runId, file.path);
+    const parentDir = dirname(targetPath);
+    if (!createdDirs.has(parentDir)) {
+      await mkdir(parentDir, { recursive: true });
+      createdDirs.add(parentDir);
+    }
+    if (file.text !== undefined) {
+      await writeFile(targetPath, file.text, "utf8");
+    } else {
       await copyFile(file.absolutePath, targetPath);
     }
-    entries.push({
-      path: file.path,
-      size: file.size,
-      mtimeMs: file.mtimeMs,
-      hash: file.hash,
-      textSnapshotPath,
-      kind: file.kind,
-    });
-  }
+  });
 
   const manifest: FolderSnapshotManifest = {
     rootPath,
@@ -165,10 +204,23 @@ export const createFolderSnapshot = async (input: {
 const readManifest = async (snapshotsRoot: string, runId: string): Promise<FolderSnapshotManifest | null> => {
   const path = manifestPath(snapshotsRoot, runId);
   if (!existsSync(path)) {
+    manifestCache.delete(path);
     return null;
   }
+  const info = await lstat(path);
+  const stamp = `${info.size}:${info.mtimeMs}`;
+  const cached = manifestCache.get(path);
+  if (cached && cached.stamp === stamp) {
+    return cached.manifest;
+  }
   const parsed = JSON.parse(await readFile(path, "utf8")) as FolderSnapshotManifest;
-  return parsed && Array.isArray(parsed.entries) ? parsed : null;
+  if (!parsed || !Array.isArray(parsed.entries)) return null;
+  if (manifestCache.size >= MAX_CACHED_MANIFESTS) {
+    const oldest = manifestCache.keys().next().value;
+    if (oldest !== undefined) manifestCache.delete(oldest);
+  }
+  manifestCache.set(path, { stamp, manifest: parsed });
+  return parsed;
 };
 
 const hasNonTextChange = (entry: SnapshotEntry, current: CurrentFile): boolean => {
