@@ -1,5 +1,5 @@
 import { APP_LOCALE } from "@buildwarden/shared";
-import { Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Suspense, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import {
   APP_SETTING_KEYS,
   DEFAULT_HOME_LAYOUT,
@@ -16,6 +16,7 @@ import { CircleDollarSign, Gauge, LayoutGrid } from "lucide-react";
 import { LiveDot, Spinner, StatusDot } from "../ui/motion";
 import { Button } from "../ui/button";
 import { useBuildWardenClient } from "../../lib/buildwarden-client";
+import { attentionInboxStore } from "../../lib/attention-inbox-store";
 import { cn } from "../../lib/cn";
 import { HomeActivityChart } from "./HomeActivityChart";
 import { pickRandomLandingJoke } from "./landing-page-jokes";
@@ -215,40 +216,20 @@ const useCostSummary = (enabled: boolean, usageSignal: string): CostSummary | nu
   return enabled ? summary : null;
 };
 
-const WAITING_EVENTS = new Set(["status", "approval-requested", "approval-resolved", "user-input-requested", "user-input-resolved"]);
-
 /**
- * Number of approvals and questions that wait for the user, from the attention inbox. Null while
- * it is unknown: the inbox is off or leaves these kinds out, the count has not loaded, or it failed.
+ * Number of approvals and questions that wait for the user, from the shared attention inbox store.
+ * Null while it is unknown: the inbox is off or leaves these kinds out, the count has not loaded, or it failed.
  */
 const useWaitingRequests = (enabled: boolean): number | null => {
   const buildwarden = useBuildWardenClient();
-  const [count, setCount] = useState<number | null>(null);
+  const store = attentionInboxStore(buildwarden);
+  const state = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
   useEffect(() => {
     if (!enabled) return;
-    let alive = true;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    // Only the latest request counts: a remote client can answer an older one after a newer one.
-    let generation = 0;
-    const refresh = () => {
-      const current = ++generation;
-      // Wrapped so a client without an inbox ends up in the same "unknown" state as a failed request.
-      Promise.resolve().then(() => buildwarden.getAttentionInbox()).then(
-        (items) => { if (alive && current === generation) setCount(items.filter((item) => item.kind === "approval" || item.kind === "input").length); },
-        () => { if (alive && current === generation) setCount(null); },
-      );
-    };
-    const schedule = () => { timer ??= setTimeout(() => { timer = undefined; refresh(); }, 1_000); };
-    refresh();
-    let dispose: (() => void) | undefined;
-    try {
-      dispose = buildwarden.onRunEvent((event) => { if (WAITING_EVENTS.has(event.type)) schedule(); });
-    } catch {
-      // No live events on this client: the count is the one from when the page opened.
-    }
-    return () => { alive = false; dispose?.(); clearTimeout(timer); };
-  }, [buildwarden, enabled]);
-  return enabled ? count : null;
+    return store.retain();
+  }, [store, enabled]);
+  if (!enabled || !state.loaded || state.error) return null;
+  return state.items.filter((item) => item.kind === "approval" || item.kind === "input").length;
 };
 
 const SectionHeading = ({ children }: { children: ReactNode }) => (

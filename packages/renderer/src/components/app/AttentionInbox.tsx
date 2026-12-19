@@ -1,9 +1,10 @@
 import { APP_LOCALE } from "@buildwarden/shared";
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { Ban, Bell, Check, CheckCheck, CircleArrowUp, CircleCheck, CircleX, Inbox, MessageCircleQuestion, RefreshCw, Search, ShieldAlert, X, type LucideIcon } from "lucide-react";
 import { ATTENTION_ACKNOWLEDGEMENT_BATCH_LIMIT, ATTENTION_KIND_LABELS, filterAttentionItems, type AttentionItem, type AttentionKind } from "@buildwarden/shared";
 import type { BuildWardenClient } from "../../lib/buildwarden-client-core";
+import { attentionInboxStore } from "../../lib/attention-inbox-store";
 import { formatAppErrorMessage } from "../../lib/app-error-message";
 import { cn } from "../../lib/cn";
 import { StatusBarItem } from "../../lib/status-bar";
@@ -25,17 +26,23 @@ const KIND_STYLES: Record<AttentionKind, { icon: LucideIcon; tile: string; text:
   update: { icon: CircleArrowUp, tile: "bg-[var(--ec-accent-soft)] text-[var(--ec-accent)]", text: "text-[var(--ec-accent)]" },
 };
 
-export const AttentionInbox = ({ client, onOpenRun, compact = false, triggerVariant = "default" }: {
+export const AttentionInbox = ({ client, onOpenRun, compact = false, triggerVariant = "default", settingsKey, deferInitialLoad = false }: {
   client: BuildWardenClient;
   onOpenRun: (projectId: string, runId: string) => void;
   compact?: boolean;
   triggerVariant?: "default" | "sidebar" | "titlebar" | "statusbar";
+  settingsKey?: string;
+  deferInitialLoad?: boolean;
 }) => {
-  const [items, setItems] = useState<AttentionItem[]>([]);
+  const store = attentionInboxStore(client);
+  const storeState = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
+  const items = storeState.items;
+  const loading = storeState.loading;
   const instances = useInstanceContext();
   const [open, setOpen] = useState(false);
-  const [error, setError] = useState("");
-  const [loading, setLoading] = useState(true);
+  const [actionError, setActionError] = useState("");
+  const error = actionError || storeState.error || "";
+  const setError = setActionError;
   const [pendingId, setPendingId] = useState<string | null>(null);
   const [kind, setKind] = useState("");
   const [projectId, setProjectId] = useState("");
@@ -44,28 +51,20 @@ export const AttentionInbox = ({ client, onOpenRun, compact = false, triggerVari
   const dialog = useRef<HTMLDialogElement>(null);
   const backdropPress = useRef(false);
   const projectNames = useRef(new Map<string, string>());
-  const alive = useRef(false);
-  const generation = useRef(0);
+  const previousSettingsKey = useRef<string | undefined>(settingsKey);
   const titleId = useId();
   const refresh = useCallback(async () => {
-    const current = ++generation.current;
-    try {
-      const next = await client.getAttentionInbox();
-      if (alive.current && current === generation.current) { setItems(next); setError(""); }
-    } catch (e) { if (alive.current && current === generation.current) setError(String(e)); }
-    finally { if (alive.current && current === generation.current) setLoading(false); }
-  }, [client]);
+    setActionError("");
+    await store.refresh(true);
+  }, [store]);
+  useEffect(() => store.retain({ deferInitialLoad }), [store, deferInitialLoad]);
   useEffect(() => {
-    alive.current = true;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const schedule = () => { timer ??= setTimeout(() => { timer = undefined; void refresh(); }, 1_000); };
-    void refresh();
-    const subscriptions = [client.onRunEvent((event) => { if (["status", "error", "approval-requested", "approval-resolved", "user-input-requested", "user-input-resolved"].includes(event.type)) schedule(); }), client.onOrchestrationChanged(schedule), client.onRunForgeRequestChanged(schedule), client.onProviderCliUpdatesChanged(schedule), client.onAutomationWorkflowChanged(schedule)];
-    const interval = setInterval(() => { if (!document.hidden) void refresh(); }, 30_000);
-    const focus = () => { if (!document.hidden) void refresh(); };
-    document.addEventListener("visibilitychange", focus);
-    return () => { alive.current = false; subscriptions.forEach((dispose) => dispose()); clearTimeout(timer); clearInterval(interval); document.removeEventListener("visibilitychange", focus); };
-  }, [client, refresh]);
+    const previous = previousSettingsKey.current;
+    previousSettingsKey.current = settingsKey;
+    if (previous !== undefined && settingsKey !== previous) {
+      void store.refresh(true);
+    }
+  }, [settingsKey, store]);
   useEffect(() => {
     if (open) { dialog.current?.showModal(); void refresh(); }
   }, [open, refresh]);

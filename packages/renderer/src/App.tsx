@@ -346,7 +346,17 @@ export const App = () => {
   const activeProviders = useMemo(() => snapshot.providerAccounts.filter((entry) => belongsToActiveInstance(entry.id)), [snapshot.providerAccounts, belongsToActiveInstance]);
   const [snapshotLoaded, setSnapshotLoaded] = useState(false);
   const [snapshotLoadedSuccessfully, setSnapshotLoadedSuccessfully] = useState(false);
-  const limitsAvailable = useSubscriptionLimitsStartup(buildwarden, subscriptionProviderConfigKey(activeProviders), snapshotLoadedSuccessfully);
+  // Matches main's FIRST_CONTENT_SETTLE_MS so non-critical background probes do not compete with initial hydration.
+  const [startupSettled, setStartupSettled] = useState(false);
+  useEffect(() => {
+    if (!snapshotLoadedSuccessfully) {
+      setStartupSettled(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setStartupSettled(true), 350);
+    return () => window.clearTimeout(timer);
+  }, [snapshotLoadedSuccessfully]);
+  const limitsAvailable = useSubscriptionLimitsStartup(buildwarden, subscriptionProviderConfigKey(activeProviders), startupSettled);
   const [runDetail, setRunDetail] = useState<RunDetail | null>(null);
   const [openRunPanes, setOpenRunPanes] = useState<OpenRunPanes>({});
   const [focusedRunPane, setFocusedRunPane] = useState<RunPaneId>("left");
@@ -362,7 +372,7 @@ export const App = () => {
   const [appWarning, setAppWarning] = useState<AppWarning | null>(null);
   const [automationStartedToasts, setAutomationStartedToasts] = useState<AutomationStartedNotificationPayload[]>([]);
   const [projectForgeRequestToasts, setProjectForgeRequestToasts] = useState<ProjectForgeRequestToast[]>([]);
-  const providerCliUpdateToasts = useProviderCliUpdateToasts(buildwarden, setError);
+  const providerCliUpdateToasts = useProviderCliUpdateToasts(buildwarden, setError, startupSettled);
   const [projectName, setProjectName] = useState("");
   const [projectPath, setProjectPath] = useState("");
   const [projectFolderGitStatus, setProjectFolderGitStatus] = useState<ProjectFolderGitStatus | null>(null);
@@ -517,6 +527,7 @@ export const App = () => {
     buildwarden,
     selectedRunId,
     setError,
+    enabled: Boolean(selectedRunId) || startupSettled,
   });
   const [appLogDirPath, setAppLogDirPath] = useState("");
   const [appLogDirectorySize, setAppLogDirectorySize] = useState(EMPTY_APP_LOG_DIRECTORY_SIZE);
@@ -781,7 +792,8 @@ export const App = () => {
     });
   }, [gitProjectIdsKey]);
   useEffect(() => {
-    if (!buildwarden || !activeLoopProject) {
+    const projectSurfaceActive = !landingSelected && !chatsSelected && !allRunsSelected && !bookmarksSelected && !settingsOpen;
+    if (!buildwarden || !activeLoopProject || (!startupSettled && !projectSurfaceActive)) {
       return;
     }
     let disposed = false;
@@ -789,7 +801,7 @@ export const App = () => {
     return () => {
       disposed = true;
     };
-  }, [activeLoopProject, buildwarden, refreshProjectLoopAvailability]);
+  }, [activeLoopProject, allRunsSelected, bookmarksSelected, buildwarden, chatsSelected, landingSelected, refreshProjectLoopAvailability, settingsOpen, startupSettled]);
 
   const previousProjectPageTabRef = useRef<ProjectPageTab>(projectPageTab);
   useEffect(() => {
@@ -1779,7 +1791,13 @@ export const App = () => {
     setDetachedCheckoutBranch,
     setRunBaseBranch,
     submitCheckoutDetachedProjectBranch,
-  } = useProjectBranches({ buildwarden, selectedProject, setError, refreshToken: windowFocusToken });
+  } = useProjectBranches({
+    buildwarden,
+    selectedProject,
+    setError,
+    refreshToken: windowFocusToken,
+    enabled: (!landingSelected && !chatsSelected && !allRunsSelected && !bookmarksSelected && !settingsOpen) || startupSettled,
+  });
   const {
     changeRunMode,
     changeRunWorkspaceType,
@@ -1990,7 +2008,7 @@ export const App = () => {
   );
   const configuredChatModelOptions = configuredModelOptions.filter((model) => belongsToActiveInstance(model.id));
 
-  const detectedIdePaths = useDetectedIdePaths(settingsOpen, settingsOpen || !landingSelected);
+  const detectedIdePaths = useDetectedIdePaths(settingsOpen, settingsOpen || (!landingSelected && !chatsSelected));
   const configuredIdeKinds = useMemo(() => {
     const paths = { ...detectedIdePaths, ...parseIdePathConfig(snapshot.settings[APP_SETTING_KEYS.idePaths]) };
     return SUPPORTED_IDE_KINDS.filter((kind) => Boolean(paths[kind]));
@@ -4036,7 +4054,7 @@ export const App = () => {
     buildwarden,
     snapshotSettings: snapshot.settings,
     loadSnapshot,
-    enabled: settingsOpen || !landingSelected,
+    enabled: settingsOpen || (!landingSelected && !bookmarksSelected && !allRunsSelected),
   });
 
   const updateShellAllowlistExtra = useCallback(
@@ -5444,7 +5462,7 @@ export const App = () => {
       activeRunCount={activeRunCount}
       onOpenAllRuns={sidebarOnSelectAllRuns}
       trailing={<>
-        {parseAttentionInboxSettings(attentionInboxSetting).enabled ? <AttentionInbox key={attentionInboxSetting} client={buildwarden} triggerVariant="statusbar" onOpenRun={sidebarOnSelectRun} /> : null}
+        {parseAttentionInboxSettings(attentionInboxSetting).enabled ? <AttentionInbox settingsKey={attentionInboxSetting} deferInitialLoad={!snapshotLoaded} client={buildwarden} triggerVariant="statusbar" onOpenRun={sidebarOnSelectRun} /> : null}
         {limitsAvailable ? <TitleBarLimits client={buildwarden} variant="statusbar" onOpenLimits={() => void handleLimitsSelect()} /> : null}
       </>}
     />
@@ -5591,6 +5609,7 @@ export const App = () => {
         uncategorizedSection={sidebarUncategorizedSection}
         attentionInboxSetting={attentionInboxSetting}
         showAttentionInbox={!statusBarVisible}
+        deferAttentionInboxLoad={!snapshotLoaded}
         showCollapseToggle={!showCustomWindowsTitleBar}
         footerAlignsWithStatusBar={statusBarVisible && sidebarFullHeight}
         bookmarksCount={snapshot.bookmarks.length + snapshot.chatBookmarks.length}
