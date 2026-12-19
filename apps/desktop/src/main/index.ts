@@ -582,11 +582,18 @@ const bootstrap = async (): Promise<void> => {
     return JSON.stringify(snapshot);
   });
   // Protect any legacy plaintext secrets after first paint (immediately in headless mode) so
-  // synchronous OS keyring/DPAPI probes do not stall the first snapshot.
-  if (headless) {
+  // synchronous OS keyring/DPAPI probes do not stall the first snapshot; also flush on quit
+  // if the app exits before first content settles.
+  let plaintextSecretsProtected = false;
+  const ensurePlaintextSecretsProtected = (): void => {
+    if (plaintextSecretsProtected) return;
+    plaintextSecretsProtected = true;
     secretStore.protectPlaintextEntries();
+  };
+  if (headless) {
+    ensurePlaintextSecretsProtected();
   } else {
-    void afterFirstContent.then(() => secretStore.protectPlaintextEntries());
+    void afterFirstContent.then(ensurePlaintextSecretsProtected);
   }
   // Writing V8 bytecode to disk is synchronous. Let the first page render first.
   void afterFirstContent.then(flushCompileCacheSafely);
@@ -1573,6 +1580,11 @@ const bootstrap = async (): Promise<void> => {
           clearInterval(state.timer);
         }
         projectForgeMonitorStates.clear();
+        try {
+          ensurePlaintextSecretsProtected();
+        } catch (error) {
+          logError("Failed to protect legacy plaintext secrets during shutdown.", { error });
+        }
         try {
           db.flushToDiskSync();
         } catch (error) {
