@@ -115,7 +115,11 @@ const runChatTurn = (request: RunExecutionRequest, acknowledgeChunks?: boolean):
     });
   };
 
-  const postChunk = (chunk: HarnessRunChunk) => chunks.post(chunk);
+  let turnClosed = false;
+  const postChunk = (chunk: HarnessRunChunk) => {
+    if (turnClosed || activeTurn !== turn) return;
+    chunks.post(chunk);
+  };
   const chatToolContext = createUserInputToolContext(requestUserInput);
 
   /** Theme tools change the app itself, so the main process runs them, as it does for runs. */
@@ -180,12 +184,14 @@ const runChatTurn = (request: RunExecutionRequest, acknowledgeChunks?: boolean):
         postChunk,
         controller.signal,
       );
+      turnClosed = true;
       await chunks.drain();
       flushCompileCacheSafely();
       if (activeTurn === turn) activeTurn = null;
       activeHarness = null;
       port.postMessage({ type: "done", result });
     } catch (error) {
+      turnClosed = true;
       await chunks.drain();
       logError("Chat worker failed.", {
         runId: request.runId,

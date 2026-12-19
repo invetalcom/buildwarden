@@ -156,7 +156,11 @@ const runExecutionTurn = (request: RunExecutionRequest, acknowledgeChunks?: bool
   };
   activeTurn = turn;
 
-  const postChunk = (chunk: HarnessRunChunk) => chunks.post(chunk);
+  let turnClosed = false;
+  const postChunk = (chunk: HarnessRunChunk) => {
+    if (turnClosed || activeTurn !== turn) return;
+    chunks.post(chunk);
+  };
 
   const requestShellApproval = async (command: string, options?: { approvalKey?: string; onceOnly?: boolean }): Promise<ShellApprovalDecision> => {
     // A tool approval is remembered by its identity, never by the text shown to the user. An
@@ -338,12 +342,14 @@ const runExecutionTurn = (request: RunExecutionRequest, acknowledgeChunks?: bool
       } finally {
         await bridgedMcp?.close();
       }
+      turnClosed = true;
       await chunks.drain();
       flushCompileCacheSafely();
       if (activeTurn === turn) activeTurn = null;
       activeHarness = null;
       port.postMessage({ type: "done", result });
     } catch (error) {
+      turnClosed = true;
       await chunks.drain();
       logError("Run worker failed.", {
         runId: request.runId,

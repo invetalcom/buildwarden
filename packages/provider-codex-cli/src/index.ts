@@ -1438,6 +1438,7 @@ export class CodexAppServerSession {
   private readonly planMessages = new Map<string, string>();
   private readonly commandExecutions = new Map<string, CommandExecutionContext>();
   private readonly fileChangeSnapshots = new Map<string, FileChangeSnapshot>();
+  private readonly pendingFileChangeEmissions = new Set<Promise<void>>();
   private readonly serverRequestHandler: CodexServerRequestHandler;
   // Collab subagents keyed by their child thread id. All notifications on this
   // connection that carry a thread id other than the session's own thread
@@ -1741,11 +1742,19 @@ export class CodexAppServerSession {
       const finish = (error?: Error) => {
         clearTimeout(this.turnIdleTimer);
         input.signal.removeEventListener("abort", abortListener);
-        if (error) {
-          reject(error);
+        const pendingEmissions = [...this.pendingFileChangeEmissions];
+        const settle = () => {
+          if (error) {
+            reject(error);
+            return;
+          }
+          resolve(this.getResult());
+        };
+        if (pendingEmissions.length === 0) {
+          settle();
           return;
         }
-        resolve(this.getResult());
+        void Promise.allSettled(pendingEmissions).then(settle);
       };
 
       this.pending.set("__turn_complete__", {
@@ -2349,7 +2358,12 @@ export class CodexAppServerSession {
   ): void {
     const filePaths = extractPathCandidates(this.cwd, item);
     if (method === "item/completed") {
-      void this.emitFileChangeResults({ item, itemId, filePaths, subagentId: this.activeSubagentId ?? undefined });
+      const emission = this.emitFileChangeResults({ item, itemId, filePaths, subagentId: this.activeSubagentId ?? undefined })
+        .catch(() => undefined)
+        .finally(() => {
+          this.pendingFileChangeEmissions.delete(emission);
+        });
+      this.pendingFileChangeEmissions.add(emission);
       return;
     }
     if (itemId) {
