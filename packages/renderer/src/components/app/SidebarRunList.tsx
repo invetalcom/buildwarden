@@ -1,6 +1,8 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { getAppliedDesignScheme, subscribeAppliedDesignScheme } from "../../lib/design-scheme";
 
 const PAGE_SIZE = 24;
+const hasCustomCss = () => Boolean(getAppliedDesignScheme()?.customization?.css?.trim());
 
 interface SidebarRunListProps {
   count: number;
@@ -10,7 +12,11 @@ interface SidebarRunListProps {
 
 /** Keep the same row parents when expanding a hierarchy crosses the windowing threshold. */
 export const SidebarRunList = ({ count, className, renderRow }: SidebarRunListProps) => {
-  const windowed = count > PAGE_SIZE * 4 && typeof IntersectionObserver !== "undefined" && typeof ResizeObserver !== "undefined";
+  // Custom CSS can wrap titles or vary row sizes. In that case the first page
+  // cannot predict the others, so let the browser lay out every row.
+  const customCss = useSyncExternalStore(subscribeAppliedDesignScheme, hasCustomCss, hasCustomCss);
+  const windowed = count > PAGE_SIZE * 4 && !customCss
+    && typeof IntersectionObserver !== "undefined" && typeof ResizeObserver !== "undefined";
   const list = useRef<HTMLDivElement>(null);
   const pages = Math.ceil(count / PAGE_SIZE);
   const [visible, setVisible] = useState<ReadonlySet<number>>(new Set());

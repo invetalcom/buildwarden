@@ -2,7 +2,8 @@
 import { act, StrictMode, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import type { AppSnapshot, RunListItem, RunOrganizationSnapshot, RunRecord, UpdateRunOrganizationInput } from "@buildwarden/shared";
+import { DESIGN_SCHEME_PRESETS, type AppSnapshot, type RunListItem, type RunOrganizationSnapshot, type RunRecord, type UpdateRunOrganizationInput } from "@buildwarden/shared";
+import { applyDesignSchemeToDocument } from "../../lib/design-scheme";
 import { SidebarRunSections } from "./SidebarRunSections";
 import { Sidebar } from "./Sidebar";
 import { RUN_DRAG_MIME_TYPE } from "./app-model";
@@ -108,6 +109,25 @@ const renderSidebar = async (runs: RunListItem[], orchestratedRuns: RunListItem[
 };
 
 describe("sidebar run sections", () => {
+  it("keeps variable-height rows in flow while a theme supplies custom CSS", async () => {
+    const base = DESIGN_SCHEME_PRESETS[0]!;
+    const runs = Array.from({ length: 150 }, (_, i) => run(`root-${i}`, "completed", {
+      prompt: i >= 120 ? "A long title with spaces ".repeat(10) : "Short",
+    }));
+    await renderSidebar(runs);
+    const mounted = () => container.querySelectorAll("[data-run-hierarchy-run]").length;
+    expect(mounted()).toBeLessThan(runs.length);
+    try {
+      await act(async () => applyDesignSchemeToDocument({
+        ...base, id: "custom", customization: { css: '[data-ui="sidebar-item"] .truncate { white-space: normal }' },
+      }, false));
+      expect(mounted()).toBe(runs.length);
+    } finally {
+      await act(async () => applyDesignSchemeToDocument(base, false));
+    }
+    expect(mounted()).toBeLessThan(runs.length);
+  });
+
   it("keeps the focused hierarchy toggle when expanding from 96 to 97 rows and back", async () => {
     const runs = Array.from({ length: 96 }, (_, i) => run(`root-${i}`, "completed"));
     const child = run("child", "completed", { kind: "orchestration-task", parentRunId: "root-50", rootRunId: "root-50" });
