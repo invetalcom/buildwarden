@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createRendererRequestHandler, isRendererUrl, RENDERER_BLANK_URL, RENDERER_INDEX_URL, RENDERER_ORIGIN } from "./renderer-protocol";
-import { migrateFileOriginRendererStorage } from "./renderer-storage-migration";
+import { prepareRendererStorageMigration, type RendererStorageMigrationOptions } from "./renderer-storage-migration";
 
 const dirs: string[] = [];
 afterEach(async () => {
@@ -70,7 +70,18 @@ const fakeWindow = (exported: unknown, { failAttachments = false, skippedKeys = 
 const importScripts = (window: ReturnType<typeof fakeWindow>) =>
   window.webContents.executeJavaScript.mock.calls.map(([code]) => code).filter((code) => !code.includes("localStorage.key("));
 
+const migrateFileOriginRendererStorage = (options: RendererStorageMigrationOptions) => prepareRendererStorageMigration(options)?.();
+
 describe("renderer storage migration", () => {
+  it("ignores empty storage created by the first window after the profile check", async () => {
+    const userDataPath = await tempDir("bw-userdata-");
+    const options = { userDataPath, createWindow: vi.fn(), log: vi.fn(), warn: vi.fn() };
+    expect(prepareRendererStorageMigration(options)).toBeUndefined();
+    mkdirSync(join(userDataPath, "Local Storage"));
+    expect(prepareRendererStorageMigration(options)).toBeUndefined();
+    expect(existsSync(join(userDataPath, "renderer-origin-migrated"))).toBe(true);
+  });
+
   it("continues when a fresh profile cannot write its marker", async () => {
     const userDataPath = join(await tempDir("bw-userdata-"), "missing");
     const warn = vi.fn();

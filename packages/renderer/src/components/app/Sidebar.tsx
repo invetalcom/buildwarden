@@ -759,7 +759,7 @@ const SidebarComponent = ({
         </nav>
       ) : null}
 
-      <div className="app-scrollbar min-h-0 flex-1 overflow-y-auto pb-1.5 pt-2">
+      <div data-run-scroll="" className="app-scrollbar min-h-0 flex-1 overflow-y-auto pb-1.5 pt-2">
         <SidebarRunSections projects={projects} organization={runOrganization} onOrganizationChange={onRunOrganizationChange}
           recentRunDays={recentRunDays} hideActiveRuns={hideActiveRuns} groupRunsByProject={groupRunsByProject}
           uncategorizedFirst={uncategorizedFirst}

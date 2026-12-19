@@ -5815,6 +5815,13 @@ export interface RunBrowserInputEnvelope {
   input: RunBrowserInput;
 }
 
+/** The isolated Electron bridge transfers snapshots as JSON. The renderer adapter
+ * decodes them once, after crossing both IPC and the context bridge. */
+export type ElectronPreloadApi = Omit<DesktopApi, "getSnapshot" | "refreshSnapshot"> & {
+  getSnapshot(): Promise<string>;
+  refreshSnapshot(): Promise<string>;
+};
+
 export interface DesktopApi {
   getAttentionInbox(): Promise<AttentionItem[]>;
   acknowledgeAttentionItem(itemId: string): Promise<void>;

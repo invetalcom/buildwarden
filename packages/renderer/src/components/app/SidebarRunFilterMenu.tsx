@@ -1,12 +1,13 @@
-import { useId, useRef, useState } from "react";
+import { useId, useMemo, useRef, useState } from "react";
 import { Check, type LucideIcon } from "lucide-react";
 import { cn } from "../../lib/cn";
 import { Button } from "../ui/button";
 import { AnchorDropdownPortal } from "../ui/dropdown-portal";
 
-export const SidebarRunFilterMenu = <Value extends string,>({ value, options, onChange, icon: Icon, label, menuLabel, active, width = 180, toggle }: {
+export const SidebarRunFilterMenu = <Value extends string,>({ value, options, getCounts, onChange, icon: Icon, label, menuLabel, active, width = 180, toggle }: {
   value: Value;
-  options: { id: Value; label: string; count?: number; title?: string }[];
+  options: { id: Value; label: string; title?: string }[];
+  getCounts?: () => Record<string, number>;
   onChange: (value: Value) => void;
   icon: LucideIcon;
   label: string;
@@ -16,6 +17,7 @@ export const SidebarRunFilterMenu = <Value extends string,>({ value, options, on
   toggle?: { label: string; checked: boolean; onChange: (checked: boolean) => void };
 }) => {
   const [open, setOpen] = useState(false);
+  const counts = useMemo(() => open ? getCounts?.() : undefined, [open, getCounts]);
   const anchor = useRef<HTMLButtonElement>(null);
   const menuId = useId();
   const selectedLabel = options.find((option) => option.id === value)?.label;
@@ -49,7 +51,7 @@ export const SidebarRunFilterMenu = <Value extends string,>({ value, options, on
           onClick={() => { onChange(option.id); closeAndFocus(); }}>
           <Check className={cn("size-3.5 shrink-0 text-[var(--ec-accent)]", value !== option.id && "invisible")} />
           <span className="min-w-0 flex-1 truncate">{option.label}</span>
-          {option.count !== undefined && <span className="font-mono text-[var(--ec-muted)]">{option.count}</span>}
+          {counts && <span className="font-mono text-[var(--ec-muted)]">{counts[option.id] ?? 0}</span>}
         </button>)}
         {toggle && <>
           <div role="separator" className="my-1 border-t border-[var(--ec-border)]" />

@@ -111,7 +111,8 @@ import { RESTART_EXIT_CODE, SUPERVISED_ENV } from "./headless/systemd-unit";
 import { SecretKeyFile } from "./secret-key-file";
 import { createRendererCrashRecovery } from "./renderer-crash-recovery";
 import { createRendererRequestHandler, RENDERER_INDEX_URL, RENDERER_SCHEME } from "./renderer-protocol";
-import { migrateFileOriginRendererStorage } from "./renderer-storage-migration";
+import { prepareRendererStorageMigration } from "./renderer-storage-migration";
+import { flushCompileCacheSafely } from "./compile-cache";
 import {
   applyPendingDataRestore,
   DataBackupService,
@@ -477,10 +478,19 @@ const bootstrap = async (): Promise<void> => {
   const themeCache = new WindowThemeCache(join(userDataPath, "window-theme.json"));
   currentDesignScheme = themeCache.read();
   if (!headless) {
+    const migrate = process.env.ELECTRON_RENDERER_URL ? undefined : prepareRendererStorageMigration({
+      userDataPath,
+      createWindow: () => new BrowserWindow({
+        show: false,
+        webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false },
+      }),
+      log: (message, metadata) => logInfo(message, metadata),
+      warn: (message, metadata) => logWarn(message, metadata),
+    });
     registerRendererProtocol();
     // The main window exists first, so the short-lived migration window can neither be taken for
     // the first application window nor close the last one.
-    createMainWindow(currentDesignScheme, process.env.ELECTRON_RENDERER_URL ? undefined : migrateRendererStorage);
+    createMainWindow(currentDesignScheme, migrate);
     mainWindowBootstrapped = true;
   }
   const windowCreatedAt = Date.now();
@@ -570,6 +580,8 @@ const bootstrap = async (): Promise<void> => {
   // Only critical orphan-status reconciliation blocks the first snapshot; heavier orchestration,
   // WAL checkpoint, backfill, council, and loop recovery run after first content is served.
   const criticalStartupReconciliation = reconcileCriticalStartupState(controller, logError);
+  // Writing V8 bytecode to disk is synchronous. Let the first page render first.
+  void afterFirstContent.then(flushCompileCacheSafely);
   let orchestrationStartupReconciliation: Promise<void> | null = null;
   const ensureOrchestrationStartupReconciliation = (runsReconciled: boolean): Promise<void> => {
     if (!runsReconciled) return Promise.resolve();
@@ -1812,7 +1824,8 @@ const bootstrap = async (): Promise<void> => {
   };
   ipcMain.handle(IPC_CHANNELS.getAttentionInbox, () => controller.getAttentionInbox());
   registerAttentionInboxIpc(ipcMain, controller);
-  ipcMain.handle(IPC_CHANNELS.getSnapshot, () => remoteOperations.invoke("getSnapshot", []));
+  // Avoid recursively cloning thousands of records twice on the way to React.
+  ipcMain.handle(IPC_CHANNELS.getSnapshot, async () => JSON.stringify(await remoteOperations.invoke("getSnapshot", [])));
   const getLoopbackUrl = (): string | null => remoteAccessServer?.getInfo()?.baseUrl ?? null;
   const getRemoteAccessStatus = async (): Promise<RemoteAccessStatus> => {
     const info = remoteAccessServer?.getInfo() ?? null;
@@ -1946,7 +1959,7 @@ const bootstrap = async (): Promise<void> => {
   ipcMain.handle(IPC_CHANNELS.deleteProjectRemoteBranch, (_, projectId: string, input) =>
     controller.deleteProjectRemoteBranch(projectId, input),
   );
-  ipcMain.handle(IPC_CHANNELS.refreshSnapshot, () => remoteOperations.invoke("refreshSnapshot", []));
+  ipcMain.handle(IPC_CHANNELS.refreshSnapshot, async () => JSON.stringify(await remoteOperations.invoke("refreshSnapshot", [])));
   ipcMain.handle(IPC_CHANNELS.getAppPaths, () => controller.getAppPaths());
   ipcMain.handle(IPC_CHANNELS.getDetectedCodexInstallation, () => controller.getDetectedCodexInstallation());
   ipcMain.handle(IPC_CHANNELS.getDetectedClaudeInstallation, () => controller.getDetectedClaudeInstallation());
@@ -2666,8 +2679,8 @@ const createMainWindow = (scheme: DesignScheme, beforeRendererLoad?: () => Promi
   // A page load starts at the stored zoom of its origin; bring it to the theme's interface size.
   mainWindow.webContents.on("did-finish-load", () => applyWindowTheme(currentDesignScheme));
 
-  if (process.env.ELECTRON_RENDERER_URL) {
-    void loadRenderer();
+  if (!beforeRendererLoad) {
+    void loadRenderer().catch((error: unknown) => logError("Could not load the renderer.", { error }));
   } else {
     // The window paints its background meanwhile; the renderer loads once its storage is in place.
     void Promise.resolve()
@@ -2685,16 +2698,6 @@ const registerRendererProtocol = (): void => {
   protocol.handle(RENDERER_SCHEME, createRendererRequestHandler(join(mainDir, "../renderer")));
   rendererProtocolRegistered = true;
 };
-
-const migrateRendererStorage = (): Promise<void> => migrateFileOriginRendererStorage({
-  userDataPath: app.getPath("userData"),
-  createWindow: () => new BrowserWindow({
-    show: false,
-    webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false },
-  }),
-  log: (message, metadata) => logInfo(message, metadata),
-  warn: (message, metadata) => logWarn(message, metadata),
-});
 
 app.whenReady().then(async () => {
   try {

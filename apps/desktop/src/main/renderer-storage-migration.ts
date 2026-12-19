@@ -143,19 +143,28 @@ const isExportedStorage = (value: unknown): value is ExportedRendererStorage => 
   return Boolean(candidate && Array.isArray(candidate.localStorage) && Array.isArray(candidate.attachments));
 };
 
-/** Resolves once the renderer origin holds the earlier file:// storage, or the attempt failed (it retries next launch). */
-export const migrateFileOriginRendererStorage = async (options: RendererStorageMigrationOptions): Promise<void> => {
+/** Check before Electron initializes the default session, which creates Local Storage even on a fresh install. */
+export const prepareRendererStorageMigration = (options: RendererStorageMigrationOptions): (() => Promise<void>) | undefined => {
   const markerPath = join(options.userDataPath, MARKER_FILE_NAME);
-  const localStorageMarkerPath = join(options.userDataPath, LOCAL_STORAGE_MARKER_FILE_NAME);
   if (existsSync(markerPath)) return;
+  if (existsSync(join(options.userDataPath, "Local Storage")) || existsSync(join(options.userDataPath, "IndexedDB"))) {
+    // Create the migration window only after the main window and protocol are ready.
+    return () => migrateFileOriginRendererStorage(options, markerPath);
+  }
+  try {
+    writeFileSync(markerPath, "");
+  } catch (error) {
+    options.warn("Could not mark the fresh renderer profile; migration will be checked again next launch.", { error });
+  }
+};
+
+/** Resolves once the renderer origin holds the earlier file:// storage, or the attempt failed (it retries next launch). */
+const migrateFileOriginRendererStorage = async (options: RendererStorageMigrationOptions, markerPath: string): Promise<void> => {
+  const localStorageMarkerPath = join(options.userDataPath, LOCAL_STORAGE_MARKER_FILE_NAME);
   // Every file:// URL shares one storage origin, so any local page can read it.
   const exportPagePath = join(options.userDataPath, EXPORT_PAGE_FILE_NAME);
   let window: MigrationWindow | null = null;
   try {
-    if (!existsSync(join(options.userDataPath, "Local Storage")) && !existsSync(join(options.userDataPath, "IndexedDB"))) {
-      writeFileSync(markerPath, "");
-      return;
-    }
     writeFileSync(exportPagePath, "<!doctype html><html><head><meta charset=\"utf-8\"></head><body></body></html>");
     window = options.createWindow();
     await withTimeout(window.loadFile(exportPagePath), "Opening the earlier renderer storage");

@@ -20,12 +20,25 @@ Each run starts the packaged archive with a fresh profile and prints, in millise
 | `windowMs` | first window paint from `ready-to-show` or browser paint timing when available |
 | `contentMs` | the first page committed to the DOM after hydration, independent of paint |
 | `interactiveMs` | the page answers within 50 ms, so typing is not held up by startup work |
+| `refreshMs` | median time for one of five consecutive snapshot reads after startup, including Electron transfer and decoding, excluding the React update (populated profile only) |
 
 The scenarios are a fresh profile without the compile cache (`disabled`), the same profile again (`disabled-warm-profile`), and a fresh profile that fills the compile cache (`cold`) before a second start reuses it (`warm`). With `--runs=N` each line is the median of N runs.
 
 The window stays hidden during the benchmark. Process creation and the time before the main process runs its first module are not included; see [Slow first launch on Windows](#slow-first-launch-on-windows) for why that matters.
 
-Figures on a Windows 11 development machine (December 2026, medians of 5 runs): ready about 55–105 ms, window painted 255–410 ms, content and typing 360–485 ms.
+### Windows comparison, December 2026
+
+Five alternating runs per build on the same machine, using the packaged archives with Electron's executable as described below. The baseline was `630ace6d`. Both builds used the same benchmark script, which suppresses registration of the installed app's deep links.
+
+| Median elapsed time | Baseline | Updated |
+| --- | ---: | ---: |
+| Fresh profile to interactive | 469 ms | 337 ms |
+| Empty warm profile to interactive | 244 ms | 244 ms |
+| Populated profile to first page | 480 ms | 368 ms |
+| Populated profile to interactive | 1,178 ms | 380 ms |
+| Populated snapshot read | 71 ms | 62 ms |
+
+The fixture puts all 5,000 completed runs in the sidebar's recent window. The largest gain came from mounting only nearby pages of a long list. Profiles with fewer recent runs should see a smaller gain. The benchmark does not measure Git operations, provider response time or sustained streaming.
 
 ## Check bundle sizes
 

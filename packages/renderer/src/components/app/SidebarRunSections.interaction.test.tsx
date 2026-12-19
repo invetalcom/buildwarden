@@ -94,6 +94,39 @@ const drop = async (id: string, runId: string, mime = RUN_DRAG_MIME_TYPE, projec
 };
 
 describe("sidebar run sections", () => {
+  it.each([false, true])("windows long lists and keeps keyboard focus when grouped=%s", async (grouped) => {
+    const runs = Array.from({ length: 500 }, (_, i) => run(`item-${i}`, "completed"));
+    let notify!: (entries: Partial<IntersectionObserverEntry>[]) => void;
+    const disconnect = vi.fn();
+    vi.stubGlobal("IntersectionObserver", class {
+      constructor(callback: typeof notify) { notify = callback; }
+      observe() {}
+      disconnect = disconnect;
+    });
+    try {
+      await mount(null, [{ ...projects[0]!, runs }], grouped);
+      const rendered = () => container.querySelectorAll("[data-test-run]");
+      expect(rendered().length).toBeLessThan(100);
+      expect(button("item-0")).toBeDefined();
+      expect(button("item-499")).toBeDefined();
+      const page = container.querySelector('[data-run-page="5"]')!;
+      expect(page.childElementCount).toBe(0);
+      await act(async () => notify([{ target: page, isIntersecting: true }]));
+      const row = page.querySelector("button")!;
+      await act(async () => row.focus());
+      await act(async () => notify([{ target: page, isIntersecting: false }]));
+      expect(document.activeElement).toBe(row);
+      expect(page.nextElementSibling?.childElementCount).toBeGreaterThan(0);
+      await act(async () => row.blur());
+      expect(page.childElementCount).toBe(0);
+      await click(section("uncategorized").querySelector("button")!);
+      expect(rendered()).toHaveLength(0);
+      expect(disconnect).toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("organizes writable instances while the selected instance is read-only", async () => {
     client.capabilities.runListVisibilityMutations = false;
     state = { sections: [

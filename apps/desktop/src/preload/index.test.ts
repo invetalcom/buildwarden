@@ -1,8 +1,8 @@
-import { IPC_CHANNELS, type DesktopApi } from "@buildwarden/shared";
+import { IPC_CHANNELS, type ElectronPreloadApi } from "@buildwarden/shared";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const electronMocks = vi.hoisted(() => ({
-  exposedApi: null as DesktopApi | null,
+  exposedApi: null as ElectronPreloadApi | null,
   invoke: vi.fn(() => Promise.resolve({ ok: true })),
   on: vi.fn(),
   removeListener: vi.fn(),
@@ -10,7 +10,7 @@ const electronMocks = vi.hoisted(() => ({
 
 vi.mock("electron", () => ({
   contextBridge: {
-    exposeInMainWorld: (_name: string, api: DesktopApi) => {
+    exposeInMainWorld: (_name: string, api: ElectronPreloadApi) => {
       electronMocks.exposedApi = api;
     },
   },
@@ -129,14 +129,14 @@ describe("preload DesktopApi bridge", () => {
       if (channel === IPC_CHANNELS.getSnapshot && !handlersRegistered) {
         return Promise.reject(new Error(`No handler registered for '${channel}'`));
       }
-      return Promise.resolve({ ok: true });
+      return Promise.resolve('{"projects":[]}');
     });
     try {
       const snapshot = api.getSnapshot();
       await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith(IPC_CHANNELS.handlersReady));
       releaseHandlers();
 
-      await expect(snapshot).resolves.toEqual({ ok: true });
+      await expect(snapshot).resolves.toBe('{"projects":[]}');
       expect(invoke.mock.calls.map(([channel]) => channel)).toEqual([
         IPC_CHANNELS.getSnapshot,
         IPC_CHANNELS.handlersReady,

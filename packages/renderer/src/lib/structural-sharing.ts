@@ -31,22 +31,21 @@ export const replaceEqualDeep = <T>(previous: unknown, next: T): T => {
   if (isPlainObject(previous) && isPlainObject(next)) {
     const nextKeys = Object.keys(next);
     let equal = Object.keys(previous).length === nextKeys.length;
-    let reused = false;
-    const merged: Record<string, unknown> = {};
+    let merged: Record<string, unknown> | undefined;
     for (const key of nextKeys) {
-      const shared = replaceEqualDeep(previous[key], next[key]);
-      // An own "__proto__" key (JSON.parse creates one) would hit the inherited setter on assignment.
-      if (key === "__proto__") {
-        Object.defineProperty(merged, key, { value: shared, enumerable: true, writable: true, configurable: true });
-      } else {
+      const before = previous[key];
+      const after = next[key];
+      const shared = Object.is(before, after) ? after : replaceEqualDeep(before, after);
+      if (equal && (shared !== before || !Object.hasOwn(previous, key))) equal = false;
+      // Flat run records have no child references to reuse. Only copy when we
+      // actually share a branch. Spread also creates an own "__proto__" data property.
+      if (shared !== after) {
+        merged ??= { ...next };
         merged[key] = shared;
       }
-      if (shared !== previous[key] || !Object.prototype.hasOwnProperty.call(previous, key)) equal = false;
-      if (shared !== next[key]) reused = true;
     }
     if (equal) return previous as T;
-    // Without a reused branch, `next` already is the result and needs no copy.
-    return (reused ? merged : next) as T;
+    return (merged ?? next) as T;
   }
 
   return next;
