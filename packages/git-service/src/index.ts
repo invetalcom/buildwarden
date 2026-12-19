@@ -371,7 +371,6 @@ const detectProjectBaseBranchFromRefs = (
 ): string => {
   const localBranches: string[] = [];
   const localSet = new Set<string>();
-  const remotesSeen = new Set<string>();
   const remoteBranchesByRemote = new Map<string, Set<string>>();
   const remoteHeadSymrefByRemote = new Map<string, string>();
 
@@ -395,7 +394,6 @@ const detectProjectBaseBranchFromRefs = (
       const remote = rest.slice(0, slash);
       const branch = rest.slice(slash + 1);
       if (!branch) continue;
-      remotesSeen.add(remote);
       if (branch === "HEAD") {
         if (symref.startsWith(`refs/remotes/${remote}/`)) {
           remoteHeadSymrefByRemote.set(remote, symref.slice(`refs/remotes/${remote}/`.length));
@@ -411,9 +409,9 @@ const detectProjectBaseBranchFromRefs = (
     }
   }
 
-  const remoteName = preferredRemote ?? (remotesSeen.has("origin") ? "origin" : [...remotesSeen][0] ?? "origin");
-  const remoteBranches = remoteBranchesByRemote.get(remoteName);
-  const symrefBranch = remoteHeadSymrefByRemote.get(remoteName);
+  const remoteName = preferredRemote;
+  const remoteBranches = remoteName ? remoteBranchesByRemote.get(remoteName) : undefined;
+  const symrefBranch = remoteName ? remoteHeadSymrefByRemote.get(remoteName) : undefined;
   if (symrefBranch && remoteBranches?.has(symrefBranch)) {
     return symrefBranch;
   }
@@ -1668,15 +1666,16 @@ export class GitService {
       };
     }
 
-    const [fastHead, status, refsRaw] = await Promise.all([
+    const [fastHead, status, refsRaw, defaultRemote] = await Promise.all([
       readWorktreeHeadBranchFast(repoPath),
       createReadOnlyGit(repoPath).status(),
       git.raw(["for-each-ref", "--format=%(refname)%09%(symref)", "refs/heads", "refs/remotes"]).catch(() => ""),
+      this.getDefaultRemote(repoPath).catch(() => null),
     ]);
     const currentBranch = fastHead.found
       ? fastHead.branch
       : (await git.branch(["--show-current"]).catch(() => ({ current: "" }))).current;
-    const baseBranch = detectProjectBaseBranchFromRefs(refsRaw, currentBranch, null);
+    const baseBranch = detectProjectBaseBranchFromRefs(refsRaw, currentBranch, defaultRemote);
 
     return {
       repoPath,
@@ -2683,8 +2682,12 @@ export class GitService {
     const branches = new Set<string>();
     const remoteBranchesByRemote = new Map<string, string[]>();
 
-    // Single `for-each-ref` call replaces sequential `git remote` + `for-each-ref` + `git branch -v`.
-    const refsRaw = await git.raw(["for-each-ref", "--format=%(refname)", "refs/heads", "refs/remotes"]);
+    // Run `for-each-ref` and `getDefaultRemote` in parallel so configured remotes without fetched
+    // refs (e.g. `origin`) still match `getDefaultRemote` without adding a sequential wave.
+    const [refsRaw, targetRemote] = await Promise.all([
+      git.raw(["for-each-ref", "--format=%(refname)", "refs/heads", "refs/remotes"]),
+      this.getDefaultRemote(worktreePath).catch(() => null),
+    ]);
     for (const rawLine of refsRaw.split(/\r?\n/)) {
       const refName = rawLine.trim();
       if (!refName) continue;
@@ -2704,15 +2707,6 @@ export class GitService {
         if (list) list.push(name);
         else remoteBranchesByRemote.set(remote, [name]);
       }
-    }
-
-    let targetRemote: string | null = null;
-    if (remoteBranchesByRemote.has("origin")) {
-      targetRemote = "origin";
-    } else if (remoteBranchesByRemote.size === 1) {
-      targetRemote = remoteBranchesByRemote.keys().next().value ?? null;
-    } else if (remoteBranchesByRemote.size > 1) {
-      targetRemote = await this.getDefaultRemote(worktreePath).catch(() => null);
     }
 
     if (targetRemote) {
