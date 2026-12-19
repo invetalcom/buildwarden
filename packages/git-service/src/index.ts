@@ -248,7 +248,9 @@ async function readWorktreeHeadShaFast(worktreePath: string): Promise<{ found: t
     }
     if (!headRaw.startsWith("ref: ")) return { found: false };
     const refName = headRaw.slice("ref: ".length).trim();
-    if (!refName || refName.includes("..")) return { found: false };
+    // Only branch refs under refs/heads/ are guaranteed to live in commonDir; per-worktree refs
+    // such as refs/worktree/*, refs/bisect/*, or refs/rewritten/* live in gitDir and defer to Git.
+    if (!refName.startsWith("refs/heads/") || refName.includes("..")) return { found: false };
     let commonDir = gitDir;
     try {
       const commondirRaw = (await readFile(join(gitDir, "commondir"), "utf8")).trim();
