@@ -26,11 +26,14 @@ export async function resolveRunForgeSourceRepository(
       const raw = await git.raw(["config", "--list", "--null"]);
       listedConfig = true;
       for (const entry of raw.split("\0")) {
+        if (!entry) continue;
         const separator = entry.indexOf("\n");
-        if (separator <= 0) continue;
-        const key = normalizeGitConfigKey(entry.slice(0, separator));
-        const value = entry.slice(separator + 1).trim();
-        if (value) configValues.set(key, value);
+        const rawKey = separator < 0 ? entry : entry.slice(0, separator);
+        if (!rawKey) continue;
+        const key = normalizeGitConfigKey(rawKey);
+        const value = separator < 0 ? "" : entry.slice(separator + 1).trim();
+        // Retain empty/valueless overrides so they clear earlier values and fall through below.
+        configValues.set(key, value);
       }
     } catch {
       listedConfig = false;
@@ -40,9 +43,9 @@ export async function resolveRunForgeSourceRepository(
   let remoteName: string;
   if (listedConfig) {
     remoteName = configValues.get(`branch.${branch}.pushremote`)
-      ?? configValues.get("remote.pushdefault")
-      ?? configValues.get(`branch.${branch}.remote`)
-      ?? "origin";
+      || configValues.get("remote.pushdefault")
+      || configValues.get(`branch.${branch}.remote`)
+      || "origin";
   } else {
     const config = async (key: string) => (await git.getConfig(key)).value?.trim() || null;
     remoteName = await config(`branch.${branch}.pushRemote`)
