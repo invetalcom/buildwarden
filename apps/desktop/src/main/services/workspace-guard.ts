@@ -148,28 +148,21 @@ export class WorkspaceGuard extends AppService<"activeWorkers"> {
     });
   }
 
-  private readonly promotedRunIds = new Set<string>();
-
   wasRunPromotedToProject(runId: string): boolean {
-    if (this.promotedRunIds.has(runId)) return true;
-    const promoted =
-      typeof this.db.hasRunPromotedToProject === "function"
-        ? this.db.hasRunPromotedToProject(runId)
-        : (typeof this.db.listRunStepMetadataWithKey === "function"
-            ? this.db.listRunStepMetadataWithKey(runId, "promotedToProject")
-            : this.db.getRunSteps(runId).map((step) => step.metadataJson || "{}")
-          ).some((metadataJson) => {
-            try {
-              const metadata = JSON.parse(metadataJson) as Record<string, unknown>;
-              return metadata.promotedToProject === true;
-            } catch {
-              return false;
-            }
-          });
-    if (promoted) {
-      if (this.promotedRunIds.size >= 1000) this.promotedRunIds.clear();
-      this.promotedRunIds.add(runId);
+    if (typeof this.db.hasRunPromotedToProject === "function") {
+      return this.db.hasRunPromotedToProject(runId);
     }
-    return promoted;
+    const metadataList =
+      typeof this.db.listRunStepMetadataWithKey === "function"
+        ? this.db.listRunStepMetadataWithKey(runId, "promotedToProject")
+        : this.db.getRunSteps(runId).map((step) => step.metadataJson || "{}");
+    return metadataList.some((metadataJson) => {
+      try {
+        const metadata = JSON.parse(metadataJson) as Record<string, unknown>;
+        return metadata.promotedToProject === true;
+      } catch {
+        return false;
+      }
+    });
   }
 }

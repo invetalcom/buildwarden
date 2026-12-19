@@ -5727,7 +5727,7 @@ export class BuildWardenDatabase {
       `,
       [runId],
     );
-    return row !== undefined;
+    return row !== null;
   }
 
   /**
