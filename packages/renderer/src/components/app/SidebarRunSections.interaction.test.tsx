@@ -2,7 +2,7 @@
 import { act, StrictMode, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import type { AppSnapshot, RunOrganizationSnapshot, RunRecord, UpdateRunOrganizationInput } from "@buildwarden/shared";
+import type { AppSnapshot, RunListItem, RunOrganizationSnapshot, RunRecord, UpdateRunOrganizationInput } from "@buildwarden/shared";
 import { SidebarRunSections } from "./SidebarRunSections";
 import { Sidebar } from "./Sidebar";
 import { RUN_DRAG_MIME_TYPE } from "./app-model";
@@ -93,7 +93,35 @@ const drop = async (id: string, runId: string, mime = RUN_DRAG_MIME_TYPE, projec
   return { over, event, transfer };
 };
 
+const renderSidebar = async (runs: RunListItem[], orchestratedRuns: RunListItem[] = []) => {
+  const entries = [{ ...projects[0]!, runs, orchestratedRuns, activeRuns: [], tasks: [], labThreads: [], loops: [] }];
+  await act(async () => root.render(<Sidebar projects={entries} runOrganization={state}
+    landingSelected={false} allRunsSelected={false} bookmarksSelected={false} chatsSelected={false} settingsSelected={false}
+    selectedProjectId="p1" currentProjectBranch="main" currentProjectBranchStatus="attached" projectView="overview"
+    highlightedRunId={null} collapsed={false} width={312} recentRunDays={2} runEntrySize="medium" groupRunsByProject={false}
+    bookmarksCount={0} chatsCount={0} bookmarkedRunIds={new Set()} pendingDeleteRunIds={{}} loopEnabledProjectIds={new Set()}
+    attentionInboxSetting={'{"enabled":false}'}
+    onSelectLanding={vi.fn()} onSelectAllRuns={vi.fn()} onSelectBookmarks={vi.fn()} onSelectChats={vi.fn()}
+    onSelectProject={vi.fn()} onSelectProjectFeature={vi.fn()} onSelectRun={vi.fn()} onRunDragStart={vi.fn()} onReorderProjects={vi.fn()}
+    onAddRunToBookmarks={vi.fn()} onRemoveRunFromBookmarks={vi.fn()} onContinueRun={vi.fn()} onDeleteRun={vi.fn()}
+    onSetRunForLater={vi.fn()} onOpenSettings={vi.fn()} onWidthCommit={vi.fn()} onToggleCollapsed={vi.fn()} />));
+};
+
 describe("sidebar run sections", () => {
+  it("keeps the focused hierarchy toggle when expanding from 96 to 97 rows and back", async () => {
+    const runs = Array.from({ length: 96 }, (_, i) => run(`root-${i}`, "completed"));
+    const child = run("child", "completed", { kind: "orchestration-task", parentRunId: "root-50", rootRunId: "root-50" });
+    await renderSidebar(runs, [child]);
+    const toggle = container.querySelector<HTMLButtonElement>('[data-run-hierarchy-toggle="root-50"]')!;
+    await act(async () => toggle.focus());
+    for (const expanded of [true, false]) {
+      await click(toggle);
+      expect(document.activeElement === toggle).toBe(true);
+      expect(toggle.getAttribute("aria-expanded")).toBe(String(expanded));
+      expect(Boolean(container.querySelector('[data-run-hierarchy-run="child"]'))).toBe(expanded);
+    }
+  });
+
   it.each([false, true])("windows long lists and keeps keyboard focus when grouped=%s", async (grouped) => {
     const runs = Array.from({ length: 500 }, (_, i) => run(`item-${i}`, "completed"));
     let notify!: (entries: Partial<IntersectionObserverEntry>[]) => void;
@@ -396,17 +424,7 @@ describe("sidebar run sections", () => {
       return this === button("Move to section / edit tags")?.parentElement
         ? new DOMRect(0, 0, 240, 200) : getRect.call(this);
     });
-    const entries = projects.map((entry) => ({ ...entry, activeRuns: [], tasks: [], labThreads: [], loops: [] }));
-    await act(async () => root.render(<Sidebar projects={entries} runOrganization={state}
-      landingSelected={false} allRunsSelected={false} bookmarksSelected={false} chatsSelected={false} settingsSelected={false}
-      selectedProjectId="p1" currentProjectBranch="main" currentProjectBranchStatus="attached" projectView="overview"
-      highlightedRunId={null} collapsed={false} width={312} recentRunDays={2} runEntrySize="medium" groupRunsByProject={false}
-      bookmarksCount={0} chatsCount={0} bookmarkedRunIds={new Set()} pendingDeleteRunIds={{}} loopEnabledProjectIds={new Set()}
-      attentionInboxSetting={'{"enabled":false}'}
-      onSelectLanding={vi.fn()} onSelectAllRuns={vi.fn()} onSelectBookmarks={vi.fn()} onSelectChats={vi.fn()}
-      onSelectProject={vi.fn()} onSelectProjectFeature={vi.fn()} onSelectRun={vi.fn()} onRunDragStart={vi.fn()} onReorderProjects={vi.fn()}
-      onAddRunToBookmarks={vi.fn()} onRemoveRunFromBookmarks={vi.fn()} onContinueRun={vi.fn()} onDeleteRun={vi.fn()}
-      onSetRunForLater={vi.fn()} onOpenSettings={vi.fn()} onWidthCommit={vi.fn()} onToggleCollapsed={vi.fn()} />));
+    await renderSidebar(projects[0]!.runs);
     const trigger = container.querySelector<HTMLButtonElement>(`[data-run-hierarchy-run="${failed.id}"] button[draggable]`)!;
     trigger.focus();
     await act(async () => { trigger.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: x, clientY: y })); });
