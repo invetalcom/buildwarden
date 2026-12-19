@@ -1774,10 +1774,17 @@ export const App = () => {
   const selectedProjectId = selectedProject?.project.id ?? "";
   const selectedProjectIdRef = useLatestRef(selectedProjectId);
   // Bumped when the window regains focus so Git-derived project state (branches,
-  // folder-to-Git detection) picks up changes made outside the app.
+  // folder-to-Git detection) picks up changes made outside the app, throttled so rapid
+  // focus transitions (Alt-Tab, dialogs, notifications) do not fire repeated Git bursts.
   const [windowFocusToken, setWindowFocusToken] = useState(0);
+  const lastWindowFocusBumpRef = useRef(0);
   useEffect(() => {
-    const handleWindowFocus = () => setWindowFocusToken((current) => current + 1);
+    const handleWindowFocus = () => {
+      const now = Date.now();
+      if (now - lastWindowFocusBumpRef.current < 5_000) return;
+      lastWindowFocusBumpRef.current = now;
+      setWindowFocusToken((current) => current + 1);
+    };
     window.addEventListener("focus", handleWindowFocus);
     return () => window.removeEventListener("focus", handleWindowFocus);
   }, []);

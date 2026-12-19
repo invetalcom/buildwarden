@@ -362,34 +362,70 @@ const fitForgeCliDescription = (body: string): string =>
     ? body
     : `${body.slice(0, MAX_FORGE_CLI_DESCRIPTION_CHARS)}\n\n_(Description shortened to fit the GitLab CLI.)_`;
 
-const detectProjectBaseBranch = async (git: SimpleGit, repoPath: string, currentBranch: string, remoteName: string): Promise<string> => {
-  const remoteRefPrefix = `refs/remotes/${remoteName}/`;
-  try {
-    const symbolicRef = (await git.raw(["symbolic-ref", "-q", `${remoteRefPrefix}HEAD`])).trim();
-    const branchName = symbolicRef.startsWith(remoteRefPrefix) ? symbolicRef.slice(remoteRefPrefix.length) : "";
-    if (branchName) {
-      await git.raw(["show-ref", "--verify", `${remoteRefPrefix}${branchName}`]);
-      return branchName;
+const detectProjectBaseBranchFromRefs = (
+  refsRaw: string,
+  currentBranch: string,
+  preferredRemote: string | null,
+): string => {
+  const localBranches: string[] = [];
+  const localSet = new Set<string>();
+  const remotesSeen = new Set<string>();
+  const remoteBranchesByRemote = new Map<string, Set<string>>();
+  const remoteHeadSymrefByRemote = new Map<string, string>();
+
+  for (const line of refsRaw.split(/\r?\n/)) {
+    if (!line) continue;
+    const tabIdx = line.indexOf("\t");
+    const refName = (tabIdx >= 0 ? line.slice(0, tabIdx) : line).trim();
+    const symref = (tabIdx >= 0 ? line.slice(tabIdx + 1) : "").trim();
+    if (refName.startsWith("refs/heads/")) {
+      const name = refName.slice("refs/heads/".length);
+      if (name) {
+        localBranches.push(name);
+        localSet.add(name);
+      }
+      continue;
     }
-  } catch {
-    // Repositories without a valid <remote>/HEAD still get deterministic fallbacks below.
+    if (refName.startsWith("refs/remotes/")) {
+      const rest = refName.slice("refs/remotes/".length);
+      const slash = rest.indexOf("/");
+      if (slash <= 0) continue;
+      const remote = rest.slice(0, slash);
+      const branch = rest.slice(slash + 1);
+      if (!branch) continue;
+      remotesSeen.add(remote);
+      if (branch === "HEAD") {
+        if (symref.startsWith(`refs/remotes/${remote}/`)) {
+          remoteHeadSymrefByRemote.set(remote, symref.slice(`refs/remotes/${remote}/`.length));
+        }
+        continue;
+      }
+      let set = remoteBranchesByRemote.get(remote);
+      if (!set) {
+        set = new Set<string>();
+        remoteBranchesByRemote.set(remote, set);
+      }
+      set.add(branch);
+    }
   }
 
+  const remoteName = preferredRemote ?? (remotesSeen.has("origin") ? "origin" : [...remotesSeen][0] ?? "origin");
+  const remoteBranches = remoteBranchesByRemote.get(remoteName);
+  const symrefBranch = remoteHeadSymrefByRemote.get(remoteName);
+  if (symrefBranch && remoteBranches?.has(symrefBranch)) {
+    return symrefBranch;
+  }
   for (const candidate of ["main", "master", "develop"]) {
-    // A failed `--quiet` probe resolves in simple-git, which used to make every repository detect "main".
-    if (await runGitProbe(repoPath, ["show-ref", "--verify", "--quiet", `${remoteRefPrefix}${candidate}`]).catch(() => false)) {
+    if (remoteBranches?.has(candidate)) {
       return candidate;
     }
   }
-
-  const localBranches = await git.branchLocal().catch(() => null);
   for (const candidate of ["main", "master", "develop"]) {
-    if (localBranches?.all.includes(candidate)) {
+    if (localSet.has(candidate)) {
       return candidate;
     }
   }
-
-  return currentBranch || localBranches?.current || localBranches?.all[0] || "main";
+  return currentBranch || localBranches[0] || "main";
 };
 
 export const readRecentCommitLog = async (repoPath: string, limit: number, ref?: string): Promise<string> => {
@@ -1345,8 +1381,14 @@ export class GitService {
 
   /** A released worktree is detached on purpose, so sitting on the branch's commit counts as being on it. */
   async isWorktreeOnBranch(worktreePath: string, branchName: string): Promise<boolean> {
-    const currentBranch = (await createLocalGit(worktreePath).branch(["--show-current"])).current?.trim();
-    if (currentBranch) return currentBranch === branchName;
+    const fast = await readWorktreeHeadBranchFast(worktreePath);
+    if (fast.found && fast.branch) {
+      return fast.branch === branchName;
+    }
+    if (!fast.found) {
+      const currentBranch = (await createLocalGit(worktreePath).branch(["--show-current"])).current?.trim();
+      if (currentBranch) return currentBranch === branchName;
+    }
     const [head, branchHead] = await Promise.all([
       this.getHeadCommitSha(worktreePath),
       this.getBranchCommitSha(worktreePath, branchName).catch(() => null),
@@ -1606,9 +1648,13 @@ export class GitService {
 
   async validateProject(repoPath: string): Promise<GitProjectValidation> {
     const git = createLocalGit(repoPath);
-    const isRepo = await git.checkIsRepo();
+    // Combine checkIsRepo with rev-parse flags to avoid an extra wave and spawn.
+    const revParseRaw = await git
+      .raw(["rev-parse", "--is-inside-work-tree", "--show-toplevel", "--git-dir", "--git-common-dir"])
+      .catch(() => "");
+    const [insideWorkTree, topLevel, gitDir, commonDir] = revParseRaw.split(/\r?\n/).map((line) => line.trim());
 
-    if (!isRepo) {
+    if (insideWorkTree !== "true") {
       return {
         repoPath,
         repoRoot: repoPath,
@@ -1620,16 +1666,15 @@ export class GitService {
       };
     }
 
-    const [branchSummary, status, revParseRaw, defaultRemote] = await Promise.all([
-      git.branch(["--show-current"]),
+    const [fastHead, status, refsRaw] = await Promise.all([
+      readWorktreeHeadBranchFast(repoPath),
       createReadOnlyGit(repoPath).status(),
-      // `--git-common-dir` alone is relative to the selected folder, so a subfolder looked like a worktree.
-      git.raw(["rev-parse", "--show-toplevel", "--git-dir", "--git-common-dir"]),
-      this.getDefaultRemote(repoPath),
+      git.raw(["for-each-ref", "--format=%(refname)%09%(symref)", "refs/heads", "refs/remotes"]).catch(() => ""),
     ]);
-    const [topLevel, gitDir, commonDir] = revParseRaw.split(/\r?\n/).map((line) => line.trim());
-
-    const baseBranch = await detectProjectBaseBranch(git, repoPath, branchSummary.current, defaultRemote ?? "origin");
+    const currentBranch = fastHead.found
+      ? fastHead.branch
+      : (await git.branch(["--show-current"]).catch(() => ({ current: "" }))).current;
+    const baseBranch = detectProjectBaseBranchFromRefs(refsRaw, currentBranch, null);
 
     return {
       repoPath,
@@ -1887,11 +1932,41 @@ export class GitService {
    */
   async getPushRemote(repoPath: string, branchName: string): Promise<string> {
     const git = createLocalGit(repoPath);
-    for (const key of [`branch.${branchName}.pushRemote`, "remote.pushDefault", `branch.${branchName}.remote`]) {
-      const value = (await runGitRaw(git, ["config", "--get", key]).catch(() => "")).trim();
-      if (value && value !== ".") {
-        return value;
+    // Read all config keys in one git call instead of up to 4 sequential config/remote spawns.
+    const rawConfig = await runGitRaw(git, ["config", "--list", "--null"]).catch(() => null);
+    if (rawConfig !== null) {
+      const values = new Map<string, string>();
+      const remotes = new Set<string>();
+      for (const entry of rawConfig.split("\0")) {
+        if (!entry) continue;
+        const sep = entry.indexOf("\n");
+        const rawKey = sep < 0 ? entry : entry.slice(0, sep);
+        if (!rawKey) continue;
+        const firstDot = rawKey.indexOf(".");
+        const lastDot = rawKey.lastIndexOf(".");
+        const normalizedKey =
+          firstDot > 0 && firstDot !== lastDot
+            ? `${rawKey.slice(0, firstDot).toLowerCase()}.${rawKey.slice(firstDot + 1, lastDot)}.${rawKey.slice(lastDot + 1).toLowerCase()}`
+            : rawKey.toLowerCase();
+        const value = sep < 0 ? "" : entry.slice(sep + 1).trim();
+        values.set(normalizedKey, value);
+        if (firstDot > 0 && lastDot > firstDot && rawKey.slice(0, firstDot).toLowerCase() === "remote") {
+          const prop = rawKey.slice(lastDot + 1).toLowerCase();
+          if (prop === "url" || prop === "pushurl") {
+            const name = rawKey.slice(firstDot + 1, lastDot);
+            if (name) remotes.add(name);
+          }
+        }
       }
+      for (const key of [`branch.${branchName}.pushremote`, "remote.pushdefault", `branch.${branchName}.remote`]) {
+        const value = values.get(key);
+        if (value && value !== ".") {
+          return value;
+        }
+      }
+      if (remotes.has("origin")) return "origin";
+      const firstRemote = [...remotes][0];
+      if (firstRemote) return firstRemote;
     }
     const defaultRemote = await this.getDefaultRemote(repoPath);
     if (!defaultRemote) {
@@ -2592,26 +2667,44 @@ export class GitService {
   async listTargetBranches(worktreePath: string): Promise<string[]> {
     const git = createLocalGit(worktreePath);
     const branches = new Set<string>();
+    const remoteBranchesByRemote = new Map<string, string[]>();
 
-    try {
-      const remoteName = (await this.getDefaultRemote(worktreePath)) ?? "origin";
-      const remoteRefPrefix = `refs/remotes/${remoteName}/`;
-      const remoteRefs = await git.raw(["for-each-ref", "--format=%(refname)", `refs/remotes/${remoteName}`]);
-      for (const line of remoteRefs.split(/\r?\n/).map((entry) => entry.trim()).filter(Boolean)) {
-        const name = line.startsWith(remoteRefPrefix) ? line.slice(remoteRefPrefix.length) : "";
-        if (!name || name === "HEAD") {
-          continue;
-        }
-
-        branches.add(name);
+    // Single `for-each-ref` call replaces sequential `git remote` + `for-each-ref` + `git branch -v`.
+    const refsRaw = await git.raw(["for-each-ref", "--format=%(refname)", "refs/heads", "refs/remotes"]);
+    for (const rawLine of refsRaw.split(/\r?\n/)) {
+      const refName = rawLine.trim();
+      if (!refName) continue;
+      if (refName.startsWith("refs/heads/")) {
+        const localName = refName.slice("refs/heads/".length);
+        if (localName) branches.add(localName);
+        continue;
       }
-    } catch {
-      // Fall back to local branches below.
+      if (refName.startsWith("refs/remotes/")) {
+        const rest = refName.slice("refs/remotes/".length);
+        const slash = rest.indexOf("/");
+        if (slash <= 0) continue;
+        const remote = rest.slice(0, slash);
+        const name = rest.slice(slash + 1);
+        if (!name || name === "HEAD") continue;
+        const list = remoteBranchesByRemote.get(remote);
+        if (list) list.push(name);
+        else remoteBranchesByRemote.set(remote, [name]);
+      }
     }
 
-    const local = await git.branchLocal();
-    for (const branch of local.all) {
-      branches.add(branch);
+    let targetRemote: string | null = null;
+    if (remoteBranchesByRemote.has("origin")) {
+      targetRemote = "origin";
+    } else if (remoteBranchesByRemote.size === 1) {
+      targetRemote = remoteBranchesByRemote.keys().next().value ?? null;
+    } else if (remoteBranchesByRemote.size > 1) {
+      targetRemote = await this.getDefaultRemote(worktreePath).catch(() => null);
+    }
+
+    if (targetRemote) {
+      for (const name of remoteBranchesByRemote.get(targetRemote) ?? []) {
+        branches.add(name);
+      }
     }
 
     return [...branches].sort((left, right) => left.localeCompare(right));
