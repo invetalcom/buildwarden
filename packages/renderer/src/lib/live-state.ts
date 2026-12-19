@@ -17,6 +17,9 @@ export const readQueuedFollowUpsFromEvent = (event: Pick<RunEvent, "metadata">):
     ? event.metadata.queuedFollowUps as QueuedFollowUpRecord[]
     : null;
 
+const compareIsoTimestamps = (left: string, right: string): number =>
+  left < right ? -1 : left > right ? 1 : 0;
+
 const upsertOrderedRecord = <RecordType extends { id: string; createdAt: string }>(
   records: readonly RecordType[],
   record: RecordType,
@@ -27,7 +30,11 @@ const upsertOrderedRecord = <RecordType extends { id: string; createdAt: string 
     next[index] = record;
     return next;
   }
-  return [...records, record].sort((left, right) => left.createdAt.localeCompare(right.createdAt));
+  const last = records[records.length - 1];
+  if (!last || last.createdAt <= record.createdAt) {
+    return [...records, record];
+  }
+  return [...records, record].sort((left, right) => compareIsoTimestamps(left.createdAt, right.createdAt));
 };
 
 /** The first collection wins ID conflicts and must contain the freshest records. */
@@ -38,7 +45,7 @@ export const mergeOrderedRecords = <RecordType extends { id: string; createdAt: 
   const byId = new Map(others.map((record) => [record.id, record]));
   for (const record of freshest) byId.set(record.id, record);
   // Array.sort is stable: equal timestamps retain the DB page/insertion order.
-  return [...byId.values()].sort((left, right) => left.createdAt.localeCompare(right.createdAt));
+  return [...byId.values()].sort((left, right) => compareIsoTimestamps(left.createdAt, right.createdAt));
 };
 
 /**

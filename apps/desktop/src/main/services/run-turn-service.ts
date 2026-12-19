@@ -138,7 +138,7 @@ export class RunTurnService extends AppService<
     const resumableSession = this.services.turnState.resolveRunNativeSession(run, provider).session;
     // Hand over the conversation the target provider has not seen: everything for a fresh
     // session, or only the turns it missed since its last delivered turn.
-    const historySteps = this.db.getRunSteps(run.id);
+    const historySteps = this.db.getStoredRunSteps(run.id);
     const contextHandoff = planContextHandoff({
       steps: historySteps,
       targetProviderType: provider.providerType,
@@ -184,7 +184,7 @@ export class RunTurnService extends AppService<
     const followUpPromptForHarness = sendVerbatim
       ? turnText.trim()
       : [
-        this.services.turnState.buildRunFollowUpMemo(run.id, { sessionHoldsHistory }),
+        this.services.turnState.buildRunFollowUpMemo(run.id, { sessionHoldsHistory, steps: historySteps }),
         withContextHandoff(
           buildContextHandoffBlock(historySteps, contextHandoff, { attachments: handoffAttachments.note }),
           buildPromptWithRunGoal(turnText, run.goalText, isOrchestrationUpdate ? "Update:" : undefined),

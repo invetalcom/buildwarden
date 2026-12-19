@@ -757,16 +757,16 @@ export const App = () => {
     },
     [buildwarden],
   );
-  const loopAvailabilityProjectsKey = useMemo(
-    () => snapshot.projects.map((entry) => `${entry.project.id}:${entry.project.kind}`).join("|"),
+  const activeLoopProject = useMemo(() => {
+    const active = snapshot.projects.find((entry) => entry.project.id === runProjectId) ?? snapshot.projects[0];
+    return active?.project.kind === "git" ? active.project.id : null;
+  }, [runProjectId, snapshot.projects]);
+  const gitProjectIdsKey = useMemo(
+    () => snapshot.projects.filter((entry) => entry.project.kind === "git").map((entry) => entry.project.id).join("|"),
     [snapshot.projects],
   );
   useEffect(() => {
-    if (!buildwarden) {
-      return;
-    }
-    const gitProjects = snapshotProjectsRef.current.filter((entry) => entry.project.kind === "git");
-    const gitProjectIds = new Set(gitProjects.map((entry) => entry.project.id));
+    const gitProjectIds = new Set(gitProjectIdsKey ? gitProjectIdsKey.split("|") : []);
     setLoopAvailabilityByProjectId((current) => {
       let pruned = false;
       const next: Record<string, ProjectLoopAvailability> = {};
@@ -779,26 +779,17 @@ export const App = () => {
       }
       return pruned ? next : current;
     });
+  }, [gitProjectIdsKey]);
+  useEffect(() => {
+    if (!buildwarden || !activeLoopProject) {
+      return;
+    }
     let disposed = false;
-    void (async () => {
-      const concurrency = 4;
-      let cursor = 0;
-      await Promise.all(
-        Array.from({ length: Math.min(concurrency, gitProjects.length) }, async () => {
-          while (!disposed) {
-            const index = cursor;
-            cursor += 1;
-            const entry = gitProjects[index];
-            if (!entry) break;
-            await refreshProjectLoopAvailability(entry.project.id, () => disposed);
-          }
-        }),
-      );
-    })();
+    void refreshProjectLoopAvailability(activeLoopProject, () => disposed);
     return () => {
       disposed = true;
     };
-  }, [buildwarden, loopAvailabilityProjectsKey, refreshProjectLoopAvailability, snapshotProjectsRef]);
+  }, [activeLoopProject, buildwarden, refreshProjectLoopAvailability]);
 
   const previousProjectPageTabRef = useRef<ProjectPageTab>(projectPageTab);
   useEffect(() => {
@@ -1465,7 +1456,6 @@ export const App = () => {
       setError(caught instanceof Error ? caught.message : "Could not load the app snapshot.");
       setSnapshotLoaded(true);
     });
-    void loadNetworkProxySettings();
 
     const unsubscribe = buildwarden.onRunEvent((event) => {
       if (event.metadata?.conversationRewound === true) {
@@ -1590,7 +1580,7 @@ export const App = () => {
       unsubscribeOrchestrationChanged();
       unsubscribeForgeChanged();
     };
-  }, [buildwarden, loadNetworkProxySettings, loadRunDetailForRun, loadSnapshot, mergeRunDetailForRun, enqueueShellApproval, refreshRunDetailForActiveRunEvent, removeShellApprovalByRequestId, removeShellApprovalsByRunId, purgeDeletedRunState, scheduleSnapshotRefresh, runDetailsByIdRef, openRunPanesRef, selectedRunIdRef]);
+  }, [buildwarden, loadRunDetailForRun, loadSnapshot, mergeRunDetailForRun, enqueueShellApproval, refreshRunDetailForActiveRunEvent, removeShellApprovalByRequestId, removeShellApprovalsByRunId, purgeDeletedRunState, scheduleSnapshotRefresh, runDetailsByIdRef, openRunPanesRef, selectedRunIdRef]);
 
   useEffect(() => {
     const oldest = automationStartedToasts.at(-1);
@@ -1665,8 +1655,11 @@ export const App = () => {
   }, [openRunPanesRef, refreshRunForgeRequestForView, runWorkspaceSelected, selectedRunIdRef, runDetailsByIdRef]);
 
   useEffect(() => {
-    if (settingsOpen) void loadAppPaths();
-  }, [loadAppPaths, settingsOpen]);
+    if (settingsOpen) {
+      void loadAppPaths();
+      void loadNetworkProxySettings();
+    }
+  }, [loadAppPaths, loadNetworkProxySettings, settingsOpen]);
 
   // Finding the provider CLIs starts processes and searches the disk. Only the provider forms in
   // Settings and in the setup wizard show the result, so it runs when one of them opens, not at launch.
@@ -1727,7 +1720,7 @@ export const App = () => {
   }, [buildwarden, projectPath, shouldCheckProjectFolderGitStatus]);
 
   useEffect(() => {
-    if (!selectedRunId) {
+    if (!selectedRunId || !runWorkspaceSelected) {
       handledSelectedRunLoadRef.current = null;
       return;
     }
@@ -1736,7 +1729,7 @@ export const App = () => {
       return;
     }
     void loadRunDetail(selectedRunId).catch(() => undefined);
-  }, [loadRunDetail, selectedRunId]);
+  }, [loadRunDetail, runWorkspaceSelected, selectedRunId]);
 
   useEffect(() => {
     if (!selectedRunId || typeof selectedRunId !== "string") {
@@ -1988,7 +1981,7 @@ export const App = () => {
   );
   const configuredChatModelOptions = configuredModelOptions.filter((model) => belongsToActiveInstance(model.id));
 
-  const detectedIdePaths = useDetectedIdePaths(settingsOpen);
+  const detectedIdePaths = useDetectedIdePaths(settingsOpen, settingsOpen || !landingSelected);
   const configuredIdeKinds = useMemo(() => {
     const paths = { ...detectedIdePaths, ...parseIdePathConfig(snapshot.settings[APP_SETTING_KEYS.idePaths]) };
     return SUPPORTED_IDE_KINDS.filter((kind) => Boolean(paths[kind]));
@@ -3642,8 +3635,11 @@ export const App = () => {
       if (!buildwarden) {
         throw new Error("The Electron desktop bridge is unavailable.");
       }
-      const next = await buildwarden.refreshSnapshot();
-      const model = next.models.find((m) => m.id === input.modelId);
+      let model = snapshot.models.find((m) => m.id === input.modelId);
+      if (!model) {
+        const next = await buildwarden.refreshSnapshot();
+        model = next.models.find((m) => m.id === input.modelId);
+      }
       if (!model) {
         throw new Error("Select a model in Settings before starting a chat.");
       }
@@ -3657,11 +3653,12 @@ export const App = () => {
         executionOptions: input.executionOptions,
         ...(input.forgeIssue ? { forgeIssue: input.forgeIssue } : {}),
       });
-      await loadSnapshot().catch((caught) => setError(caught instanceof Error ? caught.message : "Could not refresh chats."));
+      setSnapshot((current) => applyLiveChatToSnapshot(current, chat));
       setChatsSelected(true);
       setBookmarksSelected(false);
       setSelectedChat(chat);
       seedChatDetail({ chat, steps: [] });
+      scheduleSnapshotRefresh();
     }, { rethrow: true, ...options });
   };
 
@@ -3684,7 +3681,8 @@ export const App = () => {
     }, { rethrow: true, quiet: true });
     // A refresh failure does not mean the message failed to send.
     await handleAction(async () => {
-      await Promise.all([loadSnapshot(), refreshChatDetail(chatId)]);
+      scheduleSnapshotRefresh();
+      await refreshChatDetail(chatId);
     });
   };
 
@@ -3734,14 +3732,12 @@ export const App = () => {
         await leaveSelectedRun();
       }
       await buildwarden.activateRun(runId);
-      // Coalesces with the snapshot refresh triggered by the run's forge sync.
-      scheduleSnapshotRefresh();
     };
 
     Promise.all([enqueueNavigationEffects(runActivateAndSnapshot), loadRunDetail(runId)]).catch((caught) => {
       setError(caught instanceof Error ? caught.message : "Unexpected error");
     });
-  }, [buildwarden, enqueueNavigationEffects, getCachedRunDetail, leaveSelectedRun, loadRunDetail, openRunPanesRef, scheduleSnapshotRefresh, selectedRunId, selectedRunIdRef]);
+  }, [buildwarden, enqueueNavigationEffects, getCachedRunDetail, leaveSelectedRun, loadRunDetail, openRunPanesRef, selectedRunId, selectedRunIdRef]);
 
   const reviewChildRun = useCallback((projectId: string, childRunId: string) => {
     updateRunWorkspaceLayout(childRunId, (current) => ({
@@ -4027,7 +4023,12 @@ export const App = () => {
     updateGloballyDisabledIntegratedSkills,
     updateProjectActiveSkills,
     updateProjectLabSettings,
-  } = useSkillsSettings({ buildwarden, snapshotSettings: snapshot.settings, loadSnapshot });
+  } = useSkillsSettings({
+    buildwarden,
+    snapshotSettings: snapshot.settings,
+    loadSnapshot,
+    enabled: settingsOpen || !landingSelected,
+  });
 
   const updateShellAllowlistExtra = useCallback(
     async (text: string) => {

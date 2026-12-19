@@ -29,7 +29,8 @@ import { useBuildWardenClient } from "../../lib/buildwarden-client";
 import { ForgeIssueBackLink } from "../../lib/forge-issue-links-context";
 import { buildRunReasoningInput } from "./app-model";
 import { formatTokenCount } from "./usage-analytics";
-import { useComposerDraft } from "../../lib/use-composer-draft";
+import { useComposerDraftControls } from "../../lib/use-composer-draft";
+import { ComposerDraftPrompt } from "./ComposerDraftPrompt";
 import { useResponseCitation } from "../../lib/use-response-citation";
 import { formatAppErrorMessage } from "../../lib/app-error-message";
 import { ComposerDraftStatus } from "./ComposerDraftStatus";
@@ -146,8 +147,8 @@ export const ChatDetailPage = ({
 }: ChatDetailPageProps) => {
   const detail = chatDetail;
   const { chat, steps } = detail;
-  const draft = useComposerDraft("chat", chat.id);
-  const { prompt: followUpPrompt, setPrompt: setFollowUpPrompt, files: followUpFiles, setFiles: setFollowUpFiles } = draft;
+  const draft = useComposerDraftControls("chat", chat.id);
+  const { setPrompt: setFollowUpPrompt, files: followUpFiles, setFiles: setFollowUpFiles } = draft;
   const [submissionError, setSubmissionError] = useState<string | null>(null);
   const [selectedModelId, setSelectedModelId] = useState(chat.modelId);
   const [selectedReasoningEffort, setSelectedReasoningEffort] = useState("auto");
@@ -257,12 +258,13 @@ export const ChatDetailPage = ({
   }, [latestUserMessageOptions.anthropicEffort, latestUserMessageOptions.executionMode, latestUserMessageOptions.reasoningEffort]);
 
   const handleSubmit = async (delivery: FollowUpDelivery = followUpQueue.primaryDelivery) => {
-    const prompt = followUpPrompt.trim();
-    if ((!prompt && followUpFiles.length === 0) || busy || readOnly || draft.blocked || draft.submitting) return;
+    const submitted = draft.currentSnapshot();
+    const prompt = submitted.prompt.trim();
+    if ((!prompt && submitted.files.length === 0) || busy || readOnly || draft.blocked || draft.submitting) return;
     const selectedModel = modelOptions.find((option) => option.id === selectedModelId);
     if (!selectedModel) return;
-    const submittedFiles = followUpFiles;
-    const releaseSubmission = draft.beginSubmission();
+    const submittedFiles = submitted.files;
+    const releaseSubmission = draft.beginSubmission(submitted);
     if (!releaseSubmission) return;
     setSubmissionError(null);
     try {
@@ -287,13 +289,25 @@ export const ChatDetailPage = ({
         pinnedToBottomRef.current = true;
         await onFollowUp(input);
       }
-      draft.clearSubmitted(draft);
+      draft.clearSubmitted(submitted);
     } catch (caught) {
       setSubmissionError(formatAppErrorMessage(caught, "Could not send the message. Your draft has been kept."));
     } finally {
       releaseSubmission();
     }
   };
+
+  const composerModelOptions = useMemo(
+    () => modelOptions.map((opt) => ({
+      value: opt.id,
+      label: opt.label,
+      contextModelId: opt.modelId,
+      providerType: opt.providerType,
+      providerFamily: opt.providerFamily,
+      executionProfile: opt.executionProfile,
+    })),
+    [modelOptions],
+  );
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3">
@@ -347,7 +361,7 @@ export const ChatDetailPage = ({
           onAction={followUpQueue.updateQueue}
         />
       ) : null}
-      {!readOnly ? <RunComposer
+      {!readOnly ? <ComposerDraftPrompt kind="chat" entityId={chat.id}>{(followUpPrompt) => <RunComposer
         promptInputRef={promptInputRef}
         variant="chat"
         skillSession={{ kind: "chat", id: chat.id }}
@@ -367,14 +381,7 @@ export const ChatDetailPage = ({
         onModeChange={() => {}}
         selectedModelId={selectedModelId}
         onModelChange={setSelectedModelId}
-        modelOptions={modelOptions.map((opt) => ({
-          value: opt.id,
-          label: opt.label,
-          contextModelId: opt.modelId,
-          providerType: opt.providerType,
-          providerFamily: opt.providerFamily,
-          executionProfile: opt.executionProfile,
-        }))}
+        modelOptions={composerModelOptions}
         busy={busy || draft.submitting}
         readOnly={draft.readOnly}
         isRunActive={isChatActive}
@@ -399,7 +406,7 @@ export const ChatDetailPage = ({
         executionMode={selectedExecutionMode}
         onExecutionModeChange={setSelectedExecutionMode}
         dense
-      /> : null}
+      />}</ComposerDraftPrompt> : null}
     </div>
   );
 };

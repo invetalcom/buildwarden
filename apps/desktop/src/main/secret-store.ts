@@ -1,5 +1,5 @@
 import { isUtf8 } from "node:buffer";
-import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { safeStorage } from "electron";
 import type { SecretStore } from "@buildwarden/shared";
@@ -31,6 +31,9 @@ export interface SecretStoreOptions {
 }
 
 export class ElectronSecretStore implements SecretStore {
+  private cachedMap: { mtimeMs: number; size: number; map: EncryptedMap } | null = null;
+  private readonly decryptedCache = new Map<string, string>();
+
   constructor(private readonly filePath: string, private readonly options: SecretStoreOptions) {}
 
   describeProtection(): string {
@@ -122,16 +125,31 @@ export class ElectronSecretStore implements SecretStore {
   }
 
   private readMap(): EncryptedMap {
-    if (!existsSync(this.filePath)) {
+    let stats: { mtimeMs: number; size: number };
+    try {
+      const st = statSync(this.filePath);
+      stats = { mtimeMs: st.mtimeMs, size: st.size };
+    } catch {
+      this.cachedMap = null;
+      this.decryptedCache.clear();
       return {};
     }
 
+    if (this.cachedMap && this.cachedMap.mtimeMs === stats.mtimeMs && this.cachedMap.size === stats.size) {
+      return { ...this.cachedMap.map };
+    }
+
     const content = readFileSync(this.filePath, "utf8");
-    return content ? (JSON.parse(content) as EncryptedMap) : {};
+    const parsed = content ? (JSON.parse(content) as EncryptedMap) : {};
+    this.cachedMap = { mtimeMs: stats.mtimeMs, size: stats.size, map: parsed };
+    this.decryptedCache.clear();
+    return { ...parsed };
   }
 
   private writeMap(map: EncryptedMap): void {
     this.writeMapTo(this.filePath, map);
+    this.cachedMap = null;
+    this.decryptedCache.clear();
   }
 
   private encryptValue(value: string): string {
@@ -141,17 +159,28 @@ export class ElectronSecretStore implements SecretStore {
   }
 
   private decryptValue(encrypted: string): string {
+    const keyring = this.keyringAvailable();
+    const cacheKey = `${keyring ? "k" : "f"}:${encrypted}`;
+    const cached = this.decryptedCache.get(cacheKey);
+    if (cached !== undefined) {
+      return cached;
+    }
+
+    let plain: string;
     if (SecretKeyFile.isEntry(encrypted)) {
       try {
-        return this.options.keyFile.decrypt(encrypted);
+        plain = this.options.keyFile.decrypt(encrypted);
       } catch (error) {
         throw new Error("The secret key file cannot decrypt this entry.", { cause: error });
       }
+    } else {
+      const buffer = Buffer.from(encrypted, "base64");
+      if (keyring) plain = safeStorage.decryptString(buffer);
+      else if (mayBeOsCiphertext(buffer)) throw new Error("This entry was encrypted by a keyring that is not available.");
+      else plain = buffer.toString("utf8");
     }
-    const buffer = Buffer.from(encrypted, "base64");
-    if (this.keyringAvailable()) return safeStorage.decryptString(buffer);
-    if (mayBeOsCiphertext(buffer)) throw new Error("This entry was encrypted by a keyring that is not available.");
-    return buffer.toString("utf8");
+    this.decryptedCache.set(cacheKey, plain);
+    return plain;
   }
 
   private keyringAvailable(): boolean {

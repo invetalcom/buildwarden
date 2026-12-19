@@ -31,20 +31,34 @@ export const captureWorkspaceRevision = async (cwd: string, vcs: "git" | "folder
     return { fingerprint: `folder:${hash.digest("hex")}`, head: null };
   }
   const temporary = await mkdtemp(join(tmpdir(), "buildwarden-revision-"));
-  const git = async (...args: string[]) => (await exec("git", args, {
-    cwd, env: { ...process.env, GIT_INDEX_FILE: join(temporary, "index") },
+  const longPathsArgs = process.platform === "win32" ? ["-c", "core.longpaths=true"] : [];
+  const baseEnv = { ...process.env, GIT_OPTIONAL_LOCKS: "0" };
+  const git = async (...args: string[]) => (await exec("git", [...longPathsArgs, ...args], {
+    cwd, env: { ...baseEnv, GIT_INDEX_FILE: join(temporary, "index") },
     windowsHide: true, maxBuffer: 64 * 1024 * 1024, timeout: 60_000,
   })).stdout.trim();
+  const original = async (...args: string[]) => (await exec("git", [...longPathsArgs, ...args], {
+    cwd, env: baseEnv, windowsHide: true, maxBuffer: 64 * 1024 * 1024, timeout: 60_000,
+  })).stdout;
   try {
-    const head = await git("rev-parse", "HEAD");
-    const original = async (...args: string[]) => (await exec("git", args, { cwd, windowsHide: true, maxBuffer: 64 * 1024 * 1024, timeout: 60_000 })).stdout;
-    const flagged = await original("ls-files", "-v", "-z");
+    const [revParseOutput, flagged, status] = await Promise.all([
+      original("rev-parse", "HEAD", "HEAD^{tree}", "--git-path", "index"),
+      original("ls-files", "-v", "-z"),
+      original("status", "--porcelain=v2", "--untracked-files=all", "--ignore-submodules=none"),
+    ]);
+    const [head = "", headTree = "", indexPath = ""] = revParseOutput.trim().split(/\r?\n/);
     if (flagged.split("\0").some((entry) => /^[a-zS]/.test(entry))) {
       throw new Error("Verification requires a full checkout without skip-worktree or assume-unchanged files.");
     }
-    const indexPath = (await original("rev-parse", "--git-path", "index")).trim();
+    if (status.split("\n").some((line) => /^1 |^2 /.test(line) && /^S.(?:M.|.U)/.test(line.split(" ")[2] ?? ""))) {
+      throw new Error("Commit or clean nested submodule changes before verifying this revision.");
+    }
+    // Clean worktree: `git add --all && git write-tree` always produces `HEAD^{tree}`.
+    if (head && headTree && status.trim() === "") {
+      return { fingerprint: `git:${headTree}`, head };
+    }
     try {
-      const sourceIndex = resolve(cwd, indexPath);
+      const sourceIndex = resolve(cwd, indexPath.trim());
       const privateIndex = join(temporary, "index");
       // Git re-hashes "racily clean" entries (file mtime >= index mtime) because a
       // same-size rewrite within the index's timestamp granularity looks unchanged
@@ -58,10 +72,6 @@ export const captureWorkspaceRevision = async (cwd: string, vcs: "git" | "folder
     catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
       await git("read-tree", head);
-    }
-    const status = await git("status", "--porcelain=v2", "--untracked-files=all", "--ignore-submodules=none");
-    if (status.split("\n").some((line) => /^1 |^2 /.test(line) && /^S.(?:M.|.U)/.test(line.split(" ")[2] ?? ""))) {
-      throw new Error("Commit or clean nested submodule changes before verifying this revision.");
     }
     // Include staged ignored files too. add --all replaces partial staging only in this private index.
     await git("add", "--all", "--", ".");

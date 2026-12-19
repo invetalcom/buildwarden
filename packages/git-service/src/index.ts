@@ -139,6 +139,7 @@ const BASE_BRANCH_REFRESH_TIMEOUT_MS = 20_000;
 const execForgeCli = (command: string, args: string[], cwd: string) =>
   execFileAsync(command, args, {
     cwd,
+    windowsHide: true,
     maxBuffer: 1024 * 1024,
     timeout: NETWORK_COMMAND_INACTIVITY_TIMEOUT_MS,
     env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GH_PROMPT_DISABLED: "1" },
@@ -150,7 +151,12 @@ const execForgeCli = (command: string, args: string[], cwd: string) =>
  */
 const runGitProbe = async (cwd: string, args: string[]): Promise<boolean> => {
   try {
-    await execFileAsync("git", withLongPathSupport(args), { cwd, timeout: LOCAL_GIT_INACTIVITY_TIMEOUT_MS });
+    await execFileAsync("git", withLongPathSupport(args), {
+      cwd,
+      windowsHide: true,
+      env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" },
+      timeout: LOCAL_GIT_INACTIVITY_TIMEOUT_MS,
+    });
     return true;
   } catch (error) {
     if (typeof error === "object" && error !== null && typeof (error as { code?: unknown }).code === "number") {
@@ -159,6 +165,41 @@ const runGitProbe = async (cwd: string, args: string[]): Promise<boolean> => {
     throw error;
   }
 };
+
+/**
+ * Fast-path reader for the current checked-out branch via `<worktree>/.git/HEAD` without spawning `git`.
+ * Returns `{ found: false }` for unusual layouts (e.g. reftable `.invalid` or nested subdirectory) so
+ * callers fall back to `git branch --show-current`.
+ */
+async function readWorktreeHeadBranchFast(worktreePath: string): Promise<{ found: true; branch: string } | { found: false }> {
+  try {
+    const dotGitPath = join(worktreePath, ".git");
+    const dotGitStat = await stat(dotGitPath);
+    let gitDir: string;
+    if (dotGitStat.isDirectory()) {
+      gitDir = dotGitPath;
+    } else if (dotGitStat.isFile()) {
+      const pointer = await readFile(dotGitPath, "utf8");
+      const match = /^gitdir:\s*(.+)$/m.exec(pointer);
+      if (!match?.[1]) return { found: false };
+      gitDir = resolve(worktreePath, match[1].trim());
+    } else {
+      return { found: false };
+    }
+    const headRaw = (await readFile(join(gitDir, "HEAD"), "utf8")).trim();
+    if (headRaw.startsWith("ref: refs/heads/")) {
+      const branch = headRaw.slice("ref: refs/heads/".length).trim();
+      if (!branch || branch === ".invalid") return { found: false };
+      return { found: true, branch };
+    }
+    if (/^[0-9a-f]{40,64}$/i.test(headRaw) || headRaw.startsWith("ref: ")) {
+      return { found: true, branch: "" };
+    }
+    return { found: false };
+  } catch {
+    return { found: false };
+  }
+}
 
 /**
  * Git reads a leading `-` as an option, so ref names from the UI or the agent must never start with one.
@@ -826,13 +867,19 @@ const renderUntrackedDiffSections = async (worktreePath: string, filePaths: read
  * GIT_OPTIONAL_LOCKS=0. `diff-files` covers unstaged changes and `diff-index --cached` staged ones.
  */
 const unstagedDiffArgs = (...options: string[]): string[] => ["diff-files", ...options];
-/** The last commit, or the empty tree in a repository without commits. */
-const diffBase = async (git: SimpleGit): Promise<string> => {
-  const hasHead = Boolean((await runGitRaw(git, ["rev-parse", "--verify", "--quiet", "HEAD"]).catch(() => "")).trim());
-  return hasHead ? "HEAD" : (await runGitRaw(git, ["hash-object", "-t", "tree", "/dev/null"])).trim();
+/** The empty tree hash in a repository without commits. */
+const emptyTreeSha = async (git: SimpleGit): Promise<string> =>
+  (await runGitRaw(git, ["hash-object", "-t", "tree", "/dev/null"])).trim();
+
+/** Runs `diff-index` against `HEAD`, falling back to the empty tree only in unborn repositories. */
+const runDiffIndexAgainstHead = async (git: SimpleGit, prefixArgs: readonly string[], suffixArgs: readonly string[] = []): Promise<string> => {
+  try {
+    return await runGitRaw(git, ["diff-index", ...prefixArgs, "HEAD", "--", ...suffixArgs]);
+  } catch {
+    const emptyTree = await emptyTreeSha(git);
+    return runGitRaw(git, ["diff-index", ...prefixArgs, emptyTree, "--", ...suffixArgs]);
+  }
 };
-const stagedDiffArgs = async (git: SimpleGit, ...options: string[]): Promise<string[]> =>
-  ["diff-index", "--cached", ...options, await diffBase(git), "--"];
 
 const parseNumstatValue = (value: string): number | null => (value === "-" ? null : Number.parseInt(value, 10) || 0);
 
@@ -893,15 +940,16 @@ export const isDependencyLinkPath = (dependencyLinks: readonly string[]) => (pat
  */
 export async function computeWorktreeDiffSummary(worktreePath: string): Promise<RunWorktreeDiffSummary> {
   const git = createWorktreeDiffGit(worktreePath);
-  const [status, dependencyLinks, trackedOutput] = await Promise.all([
-    git.status(),
+  const [untrackedRaw, dependencyLinks, trackedOutput] = await Promise.all([
+    runGitRaw(git, ["ls-files", "--others", "--exclude-standard", "-z"]),
     listWorktreeDependencyLinks(worktreePath),
-    diffBase(git).then((base) => runGitRaw(git, ["diff-index", "--numstat", "-z", "--find-renames", base, "--"])),
+    runDiffIndexAgainstHead(git, ["--numstat", "-z", "--find-renames"]),
   ]);
-  const untracked = (await mapWithConcurrency(status.not_added, 16, (filePath) => summarizeUntrackedFile(worktreePath, filePath)))
-    .filter((stat): stat is RunWorktreeDiffFileStat => stat !== null);
   const isDependencyLink = isDependencyLinkPath(dependencyLinks);
-  return mergeNumstatFiles([parseNumstat(trackedOutput), untracked].map((files) => files.filter((file) => !isDependencyLink(file.path))));
+  const untrackedPaths = untrackedRaw.split("\0").filter((filePath) => Boolean(filePath) && !isDependencyLink(filePath));
+  const untracked = (await mapWithConcurrency(untrackedPaths, 16, (filePath) => summarizeUntrackedFile(worktreePath, filePath)))
+    .filter((stat): stat is RunWorktreeDiffFileStat => stat !== null);
+  return mergeNumstatFiles([parseNumstat(trackedOutput).filter((file) => !isDependencyLink(file.path)), untracked]);
 }
 
 /**
@@ -918,7 +966,7 @@ export async function computeWorktreeDiff(worktreePath: string): Promise<string>
   const [status, unstagedOutput, stagedOutput] = await Promise.all([
     git.status(),
     runGitRaw(git, withoutLinks.length > 0 ? [...unstagedDiffArgs("-p"), "--", ...withoutLinks] : unstagedDiffArgs("-p")),
-    stagedDiffArgs(git, "-p").then((args) => runGitRaw(git, [...args, ...withoutLinks])),
+    runDiffIndexAgainstHead(git, ["--cached", "-p"], withoutLinks),
   ]);
   const unstaged = unstagedOutput.trim();
   if (unstaged) {
@@ -983,15 +1031,21 @@ async function withRestoreIndex<T>(
 
 async function computeWorktreeRestorePatch(worktreePath: string): Promise<string> {
   const original = createReadOnlyGit(worktreePath);
-  const flags = await runGitRaw(original, ["ls-files", "-v", "-z"]);
+  const [flags, status, head] = await Promise.all([
+    runGitRaw(original, ["ls-files", "-v", "-z"]),
+    runGitRaw(original, ["status", "--porcelain=v2", "--ignore-submodules=none"]),
+    runGitRaw(original, ["rev-parse", "--verify", "--quiet", "HEAD"]).then((v) => v.trim()).catch(() => ""),
+  ]);
   if (flags.split("\0").some((entry) => /^[a-zS]/.test(entry))) {
     throw new Error("Restore snapshots require a full checkout without skip-worktree or assume-unchanged files.");
   }
-  const status = await runGitRaw(original, ["status", "--porcelain=v2", "--ignore-submodules=none"]);
   if (status.split("\n").some((line) => /^1 |^2 /.test(line) && /^S.(?:M.|.U)/.test(line.split(" ")[2] ?? ""))) {
     throw new Error("Commit or clean nested submodule changes before capturing a restore snapshot.");
   }
-  const head = (await runGitRaw(original, ["rev-parse", "--verify", "--quiet", "HEAD"]).catch(() => "")).trim();
+  // Clean worktree with a valid HEAD has an empty restore patch; skip temp index copy & `git add --all`.
+  if (head && status.trim() === "") {
+    return "";
+  }
   return withRestoreIndex(worktreePath, async (git, directory) => {
     const sourceIndex = resolve(worktreePath, (await runGitRaw(original, ["rev-parse", "--git-path", "index"])).trim());
     try {
@@ -1032,6 +1086,7 @@ async function applyWorktreePatch(worktreePath: string, patchText: string, optio
     try {
       await execFileAsync("git", withLongPathSupport(["apply", "--binary", "--whitespace=nowarn", tempPatchPath]), {
         cwd: worktreePath,
+        windowsHide: true,
         timeout: LONG_LOCAL_GIT_INACTIVITY_TIMEOUT_MS,
       });
     } catch (error) {
@@ -1041,9 +1096,14 @@ async function applyWorktreePatch(worktreePath: string, patchText: string, optio
       const threeWayArgs = ["apply", "--3way", "--binary", "--whitespace=nowarn", tempPatchPath];
       await execFileAsync("git", withLongPathSupport(["apply", "--check", "--3way", "--binary", "--whitespace=nowarn", tempPatchPath]), {
         cwd: worktreePath,
+        windowsHide: true,
         timeout: LONG_LOCAL_GIT_INACTIVITY_TIMEOUT_MS,
       });
-      await execFileAsync("git", withLongPathSupport(threeWayArgs), { cwd: worktreePath, timeout: LONG_LOCAL_GIT_INACTIVITY_TIMEOUT_MS });
+      await execFileAsync("git", withLongPathSupport(threeWayArgs), {
+        cwd: worktreePath,
+        windowsHide: true,
+        timeout: LONG_LOCAL_GIT_INACTIVITY_TIMEOUT_MS,
+      });
     }
   } finally {
     await unlink(tempPatchPath).catch(() => {});
@@ -1213,6 +1273,13 @@ export class GitService {
   }
 
   async getCurrentBranch(repoPath: string): Promise<string> {
+    const fast = await readWorktreeHeadBranchFast(repoPath);
+    if (fast.found) {
+      if (!fast.branch) {
+        throw new Error(GIT_PROJECT_NOT_ON_NAMED_BRANCH_MESSAGE);
+      }
+      return fast.branch;
+    }
     const git = createLocalGit(repoPath);
     const branchName = (await git.branch(["--show-current"])).current?.trim();
 
@@ -1221,6 +1288,10 @@ export class GitService {
     }
 
     return branchName;
+  }
+
+  async isGitWorkTree(repoPath: string): Promise<boolean> {
+    return runGitProbe(repoPath, ["rev-parse", "--is-inside-work-tree"]);
   }
 
   async checkoutProjectBranch(repoPath: string, branchName: string): Promise<void> {
@@ -1246,30 +1317,51 @@ export class GitService {
   }
 
   async getProjectBranchOverview(repoPath: string, baseBranch: string): Promise<ProjectGitBranchOverview> {
-    const git = createLocalGit(repoPath);
+    const git = createReadOnlyGit(repoPath);
 
-    let currentBranch = "";
-    try {
-      currentBranch = await this.getCurrentBranch(repoPath);
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      if (!message.includes(GIT_PROJECT_NOT_ON_NAMED_BRANCH_MESSAGE)) {
-        throw error;
+    // Wave 1: run independent read-only probes in parallel instead of serially.
+    const [currentBranch, remoteVerbose, localRefs, allRemoteRefs, statusPorcelain, operation] = await Promise.all([
+      this.getCurrentBranch(repoPath).catch((error) => {
+        const message = error instanceof Error ? error.message : String(error);
+        if (!message.includes(GIT_PROJECT_NOT_ON_NAMED_BRANCH_MESSAGE)) {
+          throw error;
+        }
+        return "";
+      }),
+      runGitRaw(git, ["remote", "-v"]).catch(() => ""),
+      // The subject comes last because it is the only field that may contain a tab.
+      runGitRaw(git, [
+        "for-each-ref",
+        "--format=%(refname)%09%(upstream:short)%09%(objectname:short)%09%(committerdate:iso8601)%09%(upstream:track,nobracket)%09%(authorname)%09%(worktreepath)%09%(subject)",
+        "refs/heads",
+      ]),
+      runGitRaw(git, [
+        "for-each-ref",
+        "--format=%(refname)%09%(objectname:short)%09%(committerdate:iso8601)%09%(authorname)%09%(subject)",
+        "refs/remotes",
+      ]).catch(() => ""),
+      runGitRaw(git, ["status", "--porcelain=v1", "-z"]).catch(() => ""),
+      this.getInProgressOperation(repoPath).catch(() => null),
+    ]);
+
+    const remoteUrlByName = new Map<string, string>();
+    const remoteOrder: string[] = [];
+    for (const line of remoteVerbose.split(/\r?\n/)) {
+      const match = /^(\S+)\s+(.+?)\s+\((fetch|push)\)$/.exec(line.trim());
+      if (!match) continue;
+      const [, name = "", url = "", kind = ""] = match;
+      if (!remoteUrlByName.has(name)) {
+        remoteOrder.push(name);
+        remoteUrlByName.set(name, url);
+      } else if (kind === "fetch") {
+        remoteUrlByName.set(name, url);
       }
     }
-
-    const defaultRemote = await this.getDefaultRemote(repoPath);
+    const defaultRemote = remoteOrder.includes("origin") ? "origin" : (remoteOrder[0] ?? null);
     const remoteName = defaultRemote ?? "origin";
-    let provider: ProjectGitBranchOverview["provider"] = "unknown";
-    let webBaseUrl: string | null = null;
-    try {
-      const remoteOutput = await git.remote(["get-url", remoteName]);
-      const remote = parseGitRemoteToWebBase(String(remoteOutput ?? ""));
-      provider = remote?.provider ?? "unknown";
-      webBaseUrl = remote?.webBaseUrl ?? null;
-    } catch {
-      // Repositories without origin still support local branch management.
-    }
+    const remoteParsed = defaultRemote ? parseGitRemoteToWebBase(remoteUrlByName.get(defaultRemote) ?? "") : null;
+    const provider: ProjectGitBranchOverview["provider"] = remoteParsed?.provider ?? "unknown";
+    const webBaseUrl: string | null = remoteParsed?.webBaseUrl ?? null;
 
     const branches = new Map<string, ProjectGitBranchInfo>();
     const ensureBranch = (name: string): ProjectGitBranchInfo => {
@@ -1302,12 +1394,6 @@ export class GitService {
     // Full ref per branch for base comparison: the local branch when present, otherwise the remote one.
     const comparisonRefs = new Map<string, string>();
 
-    // The subject comes last because it is the only field that may contain a tab.
-    const localRefs = await runGitRaw(git, [
-      "for-each-ref",
-      "--format=%(refname)%09%(upstream:short)%09%(objectname:short)%09%(committerdate:iso8601)%09%(upstream:track,nobracket)%09%(authorname)%09%(worktreepath)%09%(subject)",
-      "refs/heads",
-    ]);
     for (const line of localRefs.split(/\r?\n/).filter((entry) => entry.trim())) {
       const [refName = "", upstream = "", commitSha = "", updatedAt = "", track = "", authorName = "", worktreePath = "", ...subjectParts] = line.split("\t");
       const name = refName.startsWith("refs/heads/") ? refName.slice("refs/heads/".length) : "";
@@ -1330,36 +1416,37 @@ export class GitService {
       comparisonRefs.set(name, refName);
     }
 
+    const remoteRefNames = new Set<string>();
     if (defaultRemote) {
-      try {
-        const remoteRefs = await runGitRaw(git, [
-          "for-each-ref",
-          "--format=%(refname)%09%(objectname:short)%09%(committerdate:iso8601)%09%(authorname)%09%(subject)",
-          `refs/remotes/${remoteName}`,
-        ]);
-        const remoteRefPrefix = `refs/remotes/${remoteName}/`;
-        for (const line of remoteRefs.split(/\r?\n/).filter((entry) => entry.trim())) {
-          const [refName = "", commitSha = "", updatedAt = "", authorName = "", ...subjectParts] = line.split("\t");
-          const name = refName.startsWith(remoteRefPrefix) ? refName.slice(remoteRefPrefix.length) : "";
-          if (!name || name === "HEAD") {
-            continue;
-          }
-          const branch = ensureBranch(name);
-          branch.hasRemote = true;
-          branch.commitSha = branch.commitSha ?? (commitSha || null);
-          branch.updatedAt = branch.updatedAt ?? normalizeGitDate(updatedAt);
-          branch.subject = branch.subject ?? (subjectParts.join("\t").trim() || null);
-          branch.authorName = branch.authorName ?? (authorName.trim() || null);
-          if (!comparisonRefs.has(name)) {
-            comparisonRefs.set(name, refName);
-          }
+      const remoteRefPrefix = `refs/remotes/${remoteName}/`;
+      for (const line of allRemoteRefs.split(/\r?\n/).filter((entry) => entry.trim())) {
+        const [refName = "", commitSha = "", updatedAt = "", authorName = "", ...subjectParts] = line.split("\t");
+        if (!refName.startsWith(remoteRefPrefix)) continue;
+        const name = refName.slice(remoteRefPrefix.length);
+        if (!name || name === "HEAD") {
+          continue;
         }
-      } catch {
-        // Remote refs are optional; local-only repositories are valid.
+        remoteRefNames.add(refName);
+        const branch = ensureBranch(name);
+        branch.hasRemote = true;
+        branch.commitSha = branch.commitSha ?? (commitSha || null);
+        branch.updatedAt = branch.updatedAt ?? normalizeGitDate(updatedAt);
+        branch.subject = branch.subject ?? (subjectParts.join("\t").trim() || null);
+        branch.authorName = branch.authorName ?? (authorName.trim() || null);
+        if (!comparisonRefs.has(name)) {
+          comparisonRefs.set(name, refName);
+        }
       }
     }
 
-    const baseCompareRef = await this.resolveBaseCompareRef(repoPath, baseBranch, defaultRemote);
+    const trimmedBase = baseBranch.trim();
+    const remoteBaseRef = defaultRemote && trimmedBase ? `refs/remotes/${defaultRemote}/${trimmedBase}` : null;
+    const localBaseRef = trimmedBase ? `refs/heads/${trimmedBase}` : null;
+    const baseCompareRef = remoteBaseRef && remoteRefNames.has(remoteBaseRef)
+      ? remoteBaseRef
+      : localBaseRef && branches.get(trimmedBase)?.hasLocal
+        ? localBaseRef
+        : null;
     if (baseCompareRef) {
       const candidates = [...comparisonRefs].filter(([name]) => name !== baseBranch);
       const namespaces = defaultRemote ? ["refs/heads", `refs/remotes/${defaultRemote}`] : ["refs/heads"];
@@ -1381,11 +1468,24 @@ export class GitService {
       }
     }
 
-    const [changedFileCount, operation] = await Promise.all([
-      this.countChangedFiles(repoPath).catch(() => 0),
-      this.getInProgressOperation(repoPath).catch(() => null),
-    ]);
-    const conflictedFiles = await this.listConflictedFiles(repoPath).catch(() => []);
+    // Parse changedFileCount and conflictedFiles from the single `status --porcelain=v1 -z` output.
+    const unmergedCodes = new Set(["DD", "AU", "UD", "UA", "DU", "AA", "UU"]);
+    let changedFileCount = 0;
+    const conflictedFiles: string[] = [];
+    const statusParts = statusPorcelain.split("\0");
+    for (let index = 0; index < statusParts.length; index += 1) {
+      const entry = statusParts[index];
+      if (!entry || entry.length < 4) continue;
+      changedFileCount += 1;
+      const xy = entry.slice(0, 2);
+      const filePath = entry.slice(3);
+      if (unmergedCodes.has(xy) && filePath) {
+        conflictedFiles.push(filePath);
+      }
+      if (xy.includes("R") || xy.includes("C")) {
+        index += 1;
+      }
+    }
 
     return {
       repoPath,
@@ -1623,8 +1723,9 @@ export class GitService {
   }
 
   async releaseWorktreeBranch(worktreePath: string, branchName: string): Promise<void> {
+    const fast = await readWorktreeHeadBranchFast(worktreePath);
     const git = createLocalGit(worktreePath, LONG_LOCAL_GIT_INACTIVITY_TIMEOUT_MS);
-    const currentBranch = (await git.branch(["--show-current"])).current;
+    const currentBranch = fast.found ? fast.branch : (await git.branch(["--show-current"])).current;
 
     if (!currentBranch || currentBranch !== branchName) {
       return;
@@ -1634,12 +1735,17 @@ export class GitService {
   }
 
   async checkoutWorktreeBranch(worktreePath: string, branchName: string): Promise<void> {
-    const git = createLocalGit(worktreePath, LONG_LOCAL_GIT_INACTIVITY_TIMEOUT_MS);
     const trimmedBranchName = assertRefArgument(branchName);
-    const currentBranch = (await git.branch(["--show-current"])).current;
-
-    if (currentBranch === trimmedBranchName) {
+    const fast = await readWorktreeHeadBranchFast(worktreePath);
+    if (fast.found && fast.branch === trimmedBranchName) {
       return;
+    }
+    const git = createLocalGit(worktreePath, LONG_LOCAL_GIT_INACTIVITY_TIMEOUT_MS);
+    if (!fast.found) {
+      const currentBranch = (await git.branch(["--show-current"])).current;
+      if (currentBranch === trimmedBranchName) {
+        return;
+      }
     }
 
     await runGitRaw(git, ["checkout", trimmedBranchName, "--"]);
@@ -1936,11 +2042,6 @@ export class GitService {
     return output.split(/\r?\n/).map((entry) => entry.trim()).filter(Boolean);
   }
 
-  private async countChangedFiles(repoPath: string): Promise<number> {
-    const output = await runGitRaw(createReadOnlyGit(repoPath), ["status", "--porcelain"]);
-    return output.split(/\r?\n/).filter((entry) => entry.trim()).length;
-  }
-
   private async assertNoOperationInProgress(repoPath: string): Promise<void> {
     const operation = await this.getInProgressOperation(repoPath);
     if (operation) {
@@ -2084,44 +2185,50 @@ export class GitService {
       );
     }
 
+    let removedByGit = false;
     if (isRegisteredWorktree) {
       try {
         await runGitRaw(git, ["worktree", "remove", "--force", worktreePath]);
+        removedByGit = true;
       } catch (error) {
         cleanupErrors.push(`git worktree remove failed: ${error instanceof Error ? error.message : String(error)}`);
       }
     }
 
-    if (await pathExists(worktreePath)) {
+    let stillExistsOnDisk = await pathExists(worktreePath);
+    if (stillExistsOnDisk) {
       try {
         await rm(worktreePath, { recursive: true, force: true });
+        stillExistsOnDisk = await pathExists(worktreePath);
       } catch (error) {
         cleanupErrors.push(`filesystem removal failed: ${error instanceof Error ? error.message : String(error)}`);
       }
     }
 
-    try {
-      await runGitRaw(git, ["worktree", "prune"]);
-    } catch (error) {
-      cleanupErrors.push(`git worktree prune failed: ${error instanceof Error ? error.message : String(error)}`);
+    if (!removedByGit || stillExistsOnDisk) {
+      try {
+        await runGitRaw(git, ["worktree", "prune"]);
+      } catch (error) {
+        cleanupErrors.push(`git worktree prune failed: ${error instanceof Error ? error.message : String(error)}`);
+      }
     }
 
     if (branchName) {
       try {
-        const branches = await git.branchLocal();
-        if (branches.all.includes(branchName)) {
-          await runGitRaw(git, ["branch", "-D", branchName]);
-        }
+        await runGitRaw(git, ["branch", "-D", branchName]);
       } catch (error) {
-        cleanupErrors.push(`branch deletion failed: ${error instanceof Error ? error.message : String(error)}`);
+        const message = extractCommandOutput(error);
+        if (!/not found/i.test(message)) {
+          cleanupErrors.push(`branch deletion failed: ${error instanceof Error ? error.message : String(error)}`);
+        }
       }
     }
 
-    if (await this.isWorktreeRegistered(repoPath, worktreePath)) {
+    if ((!removedByGit || stillExistsOnDisk) && (await this.isWorktreeRegistered(repoPath, worktreePath))) {
       cleanupErrors.push("worktree is still registered in git after cleanup");
     }
 
-    if (await pathExists(worktreePath)) {
+    if (stillExistsOnDisk) {
       cleanupErrors.push("worktree directory still exists after cleanup");
     }
 

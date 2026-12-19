@@ -90,7 +90,7 @@ export class RunWorkerHost extends AppService<RunWorkerTurnDependencies | "orche
     const nativeSession = this.services.turnState.resolveRunNativeSession(run, provider);
     // One read of the history serves the fallback context, the usage tracker and the prior messages.
     // Nothing below waits, so the worker starts from exactly these steps.
-    const steps = this.db.getRunSteps(run.id);
+    const steps = this.db.getStoredRunSteps(run.id);
     // Every resume needs it, including recovery and orchestration wakes, not only follow-ups.
     const resumeFallbackContext = nativeSession.session
       ? options?.resumeFallbackContext ?? this.services.turnState.buildResumeFallbackContext(steps, provider)
@@ -143,7 +143,9 @@ export class RunWorkerHost extends AppService<RunWorkerTurnDependencies | "orche
           apiBaseUrl: model.baseUrlOverride ?? provider.apiBaseUrl,
           previousResponseId: nativeSession.previousResponseId,
           providerSessionRuntime: nativeSession.session,
-          priorMessages: this.services.turnState.buildPriorRunMessages(steps),
+          priorMessages: getHarnessCapabilities(provider.providerType).replayRunHistory
+            ? this.services.turnState.buildPriorRunMessages(steps)
+            : [],
           skills,
           config: JSON.parse(provider.configJson || "{}") as Record<string, unknown>,
           modelConfig: JSON.parse(model.configJson || "{}") as Record<string, unknown>,
@@ -157,7 +159,7 @@ export class RunWorkerHost extends AppService<RunWorkerTurnDependencies | "orche
           ...(run.kind === "orchestration-task" && run.mode !== "code" ? { requireReadOnly: true } : {}),
           // A council reviewer gets the work to review in its prompt and reads files as needed.
           ...(run.kind === "council-review" ? { repoContext: "" } : {}),
-          resumeCheckpoint: this.services.turnState.getRunCheckpoint(run.id),
+          resumeCheckpoint: checkpoint,
           ...(devModeEnabled ? { devLogging: { logDirPath: this.logDirPath } } : {}),
           ...(options?.attachments?.length ? { attachments: options.attachments } : {}),
           // Delegated children have delegation only within the orchestration's depth limit.

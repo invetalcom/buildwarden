@@ -210,8 +210,8 @@ export class ProjectService extends AppService<
       if (!statSync(trimmed).isDirectory()) {
         return { path: trimmed, exists: true, isDirectory: false, isGitRepo: false };
       }
-      const validation = await this.gitService.validateProject(trimmed);
-      return { path: trimmed, exists: true, isDirectory: true, isGitRepo: validation.isGitRepo };
+      const isGitRepo = await this.gitService.isGitWorkTree(trimmed);
+      return { path: trimmed, exists: true, isDirectory: true, isGitRepo };
     } catch {
       return { path: trimmed, exists: false, isDirectory: false, isGitRepo: false };
     }

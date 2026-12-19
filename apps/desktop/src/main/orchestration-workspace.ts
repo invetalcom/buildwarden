@@ -150,27 +150,47 @@ const findParentLink = async (
   return null;
 };
 
+const WORKSPACE_IO_CONCURRENCY = 24;
+
+const mapBounded = async <T, R>(items: readonly T[], concurrency: number, fn: (item: T) => Promise<R>): Promise<R[]> => {
+  const results = new Array<R>(items.length);
+  let cursor = 0;
+  await Promise.all(
+    Array.from({ length: Math.min(concurrency, items.length) }, async () => {
+      while (cursor < items.length) {
+        const index = cursor;
+        cursor += 1;
+        results[index] = await fn(items[index]!);
+      }
+    }),
+  );
+  return results;
+};
+
 const listGitFiles = async (root: string): Promise<{ files: string[]; unsupported: string[] }> => {
   const { stdout } = await execFileAsync(
     "git",
     ["-c", "core.longpaths=true", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
-    { cwd: root, encoding: "buffer", maxBuffer: 64 * 1024 * 1024 },
+    { cwd: root, windowsHide: true, env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" }, encoding: "buffer", maxBuffer: 64 * 1024 * 1024 },
   );
+  const rawPaths = Buffer.from(stdout).toString("utf8").split("\0").filter(Boolean).map(assertSafeRelativePath);
   const files: string[] = [];
   const unsupported = new Set<string>();
   const checkedParents = new Map<string, boolean>();
-  for (const rawPath of Buffer.from(stdout).toString("utf8").split("\0").filter(Boolean)) {
-    const relativePath = assertSafeRelativePath(rawPath);
-    // `--cached` keeps listing a tracked path after its folder is replaced by a link.
+  const parentLinkChecks = await mapBounded(rawPaths, WORKSPACE_IO_CONCURRENCY, async (relativePath) => {
     const parentLink = await findParentLink(root, relativePath, checkedParents);
+    if (parentLink) return { relativePath, parentLink, stats: null };
+    const stats = await lstatIfPresent(resolveWithin(root, relativePath));
+    return { relativePath, parentLink: null, stats };
+  });
+  for (const { relativePath, parentLink, stats } of parentLinkChecks) {
     if (parentLink) {
       unsupported.add(parentLink);
-      continue;
+    } else if (stats?.isSymbolicLink()) {
+      unsupported.add(relativePath);
+    } else if (stats?.isFile()) {
+      files.push(relativePath);
     }
-    // `--cached` still lists a tracked path that was deleted without being staged.
-    const stats = await lstatIfPresent(resolveWithin(root, relativePath));
-    if (stats?.isSymbolicLink()) unsupported.add(relativePath);
-    else if (stats?.isFile()) files.push(relativePath);
   }
   return { files, unsupported: [...unsupported] };
 };
@@ -183,14 +203,18 @@ const buildEntries = async (
   paths: string[],
   onFile?: (hash: string, bytes: Buffer) => Promise<void>,
 ): Promise<ManifestEntry[]> => {
-  const entries: ManifestEntry[] = [];
-  for (const path of paths.toSorted((left, right) => left.localeCompare(right))) {
+  const sortedPaths = paths.toSorted((left, right) => left.localeCompare(right));
+  const seenBlobs = new Set<string>();
+  return mapBounded(sortedPaths, WORKSPACE_IO_CONCURRENCY, async (path) => {
     const bytes = await readFile(resolveWithin(root, path));
     const hash = hashBytes(bytes);
-    entries.push({ path, hash, size: bytes.byteLength });
-    await onFile?.(hash, bytes);
-  }
-  return entries;
+    // Deduplicate identical blob writes so concurrent workers never race renaming the same blob on Windows.
+    if (onFile && !seenBlobs.has(hash)) {
+      seenBlobs.add(hash);
+      await onFile(hash, bytes);
+    }
+    return { path, hash, size: bytes.byteLength };
+  });
 };
 
 /** Absolute targets inside a root are stored relative to it, so separate checkouts compare equal. */
@@ -331,7 +355,7 @@ const mergeFile = async (targetFile: string, baseFile: string, childFile: string
       "git",
       ["merge-file", "-p", targetFile, baseFile, childFile],
       // The binary refusal is matched by its text, so it must not be translated.
-      { cwd: dirname(targetFile), encoding: "buffer", maxBuffer: MERGE_MAX_BUFFER_BYTES, env: { ...process.env, LC_ALL: "C" } },
+      { cwd: dirname(targetFile), windowsHide: true, encoding: "buffer", maxBuffer: MERGE_MAX_BUFFER_BYTES, env: { ...process.env, LC_ALL: "C" } },
     );
     return { merged: Buffer.from(stdout) };
   } catch (error) {

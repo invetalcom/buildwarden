@@ -497,6 +497,7 @@ const LIVE_RUN_STATUSES = new Set<RunStatus>(["queued", "preparing", "running"])
 
 export class BuildWardenDatabase {
   private settingsRevision = 0;
+  private settingsCache: { dataVersion: number; values: Record<string, string> } | null = null;
   getSettingsRevision(): number { return this.settingsRevision; }
   private historyPrefixRevision(
     table: HistoryTable,
@@ -1004,6 +1005,7 @@ export class BuildWardenDatabase {
       } finally {
         this.db = null;
         this.derivedRunStateCache.clear();
+        this.settingsCache = null;
         this.statements.clear();
       }
     }
@@ -1027,6 +1029,7 @@ export class BuildWardenDatabase {
           // Preserve the original failure.
         }
         this.derivedRunStateCache.clear();
+        this.settingsCache = null;
         throw error;
       } finally {
         this.transactionDepth -= 1;
@@ -1045,6 +1048,7 @@ export class BuildWardenDatabase {
         // Preserve the original failure.
       }
       this.derivedRunStateCache.clear();
+      this.settingsCache = null;
       throw error;
     } finally {
       this.transactionDepth = 0;
@@ -1183,31 +1187,199 @@ export class BuildWardenDatabase {
     selectedRunId: string | null = null,
     selectedChatId: string | null = null,
   ): AppSnapshot {
+    const projectRows = this.listProjects();
     const orchestrationStatusByCoordinatorRunId = new Map(
       this.all<{ coordinatorRunId: string; status: OrchestrationStatus }>(
         "select coordinator_run_id as coordinatorRunId, status from orchestrations",
       ).map((row) => [row.coordinatorRunId, row.status] as const),
     );
-    const projects = this.listProjects().map((project) => {
-      const allRuns = this.listRunsForProject(project.id, true).map((run) => {
-        const orchestrationStatus = orchestrationStatusByCoordinatorRunId.get(run.id);
-        return orchestrationStatus ? { ...run, orchestrationStatus } : run;
-      });
+
+    const runsByProjectId = new Map<string, RunListItem[]>();
+    const runsById = new Map<string, RunListItem>();
+    if (projectRows.length > 0) {
+      const allRuns = this.withDerivedRunStates(
+        this.all<RunListItem>(`${runListSelect(true)} order by created_at desc`),
+      );
+      for (const rawRun of allRuns) {
+        const orchestrationStatus = orchestrationStatusByCoordinatorRunId.get(rawRun.id);
+        const run = orchestrationStatus ? { ...rawRun, orchestrationStatus } : rawRun;
+        runsById.set(run.id, run);
+        const bucket = runsByProjectId.get(run.projectId);
+        if (bucket) bucket.push(run);
+        else runsByProjectId.set(run.projectId, [run]);
+      }
+    }
+
+    const tasksByProjectId = new Map<string, ProjectTaskSummary[]>();
+    if (projectRows.length > 0) {
+      for (const row of this.all<Omit<ProjectTaskSummary, "promptTruncated"> & { promptTruncated: number }>(
+        `select id, project_id as projectId, title,
+          substr(prompt, 1, ${PROJECT_TASK_SUMMARY_PROMPT_CHARS}) as prompt,
+          length(prompt) > ${PROJECT_TASK_SUMMARY_PROMPT_CHARS} as promptTruncated,
+          coalesce(attachment_count, 0) as attachmentCount,
+          status, run_id as runId, pull_request_url as pullRequestUrl,
+          created_at as createdAt, updated_at as updatedAt
+         from project_tasks
+         order by updated_at desc, created_at desc`,
+      )) {
+        const task: ProjectTaskSummary = { ...row, promptTruncated: Boolean(row.promptTruncated) };
+        const bucket = tasksByProjectId.get(task.projectId);
+        if (bucket) bucket.push(task);
+        else tasksByProjectId.set(task.projectId, [task]);
+      }
+    }
+
+    const automationsByProjectId = new Map<string, StoredProjectAutomationSummary[]>();
+    const workflowRunsByAutomationId = new Map<string, AutomationWorkflowRun[]>();
+    if (projectRows.length > 0) {
+      const allAutomations = this.all<StoredProjectAutomationSummary>(
+        `${PROJECT_AUTOMATION_SUMMARY_SELECT} order by name collate nocase asc`,
+      );
+      for (const automation of allAutomations) {
+        const bucket = automationsByProjectId.get(automation.projectId);
+        if (bucket) bucket.push(automation);
+        else automationsByProjectId.set(automation.projectId, [automation]);
+      }
+      if (allAutomations.length > 0) {
+        for (const row of this.all<{ automationId: string; recordJson: string }>(
+          `select automationId, recordJson from (
+            select automation_id as automationId, record_json as recordJson,
+                   row_number() over (partition by automation_id order by created_at desc, id desc) as rn
+            from automation_workflow_runs
+          ) where rn <= ? order by automationId, rn`,
+          [AUTOMATION_WORKFLOW_RUNS_IN_LIST],
+        )) {
+          const parsed = this.parseJsonValue<AutomationWorkflowRun>(row.recordJson);
+          if (!parsed) continue;
+          const bucket = workflowRunsByAutomationId.get(row.automationId);
+          if (bucket) bucket.push(parsed);
+          else workflowRunsByAutomationId.set(row.automationId, [parsed]);
+        }
+      }
+    }
+
+    const insightsByProjectId = new Map<string, ProjectInsightSummary[]>();
+    if (projectRows.length > 0) {
+      for (const insight of this.all<ProjectInsightSummary>(
+        `select id, project_id as projectId, kind, title, substr(summary, 1, 500) as summary,
+         model_id as modelId, generated_at as generatedAt, updated_at as updatedAt
+         from project_insights
+         where kind in (${PROJECT_INSIGHT_KINDS.map(() => "?").join(", ")})
+         order by updated_at desc, generated_at desc`,
+        [...PROJECT_INSIGHT_KINDS],
+      )) {
+        const bucket = insightsByProjectId.get(insight.projectId);
+        if (bucket) bucket.push(insight);
+        else insightsByProjectId.set(insight.projectId, [insight]);
+      }
+    }
+
+    const labThreadsByProjectId = new Map<string, ProjectLabThreadListItem[]>();
+    if (projectRows.length > 0) {
+      const allLabThreads = this.all<ProjectLabThreadListItem["thread"]>(
+        `select id, project_id as projectId, kind, coalesce(lab_mode, 'new-feature') as mode, status, origin,
+         title, substr(summary, 1, 500) as summary, implementation_run_id as implementationRunId,
+         implementation_model_id as implementationModelId, review_model_id as reviewModelId,
+         base_branch as baseBranch, created_at as createdAt, updated_at as updatedAt
+         from project_lab_threads order by created_at desc`,
+      );
+      if (allLabThreads.length > 0) {
+        const eventCountByThreadId = new Map<string, number>();
+        for (const row of this.all<{ threadId: string; count: number }>(
+          "select thread_id as threadId, count(*) as count from project_lab_events group by thread_id",
+        )) {
+          eventCountByThreadId.set(row.threadId, Number(row.count));
+        }
+        for (const thread of allLabThreads) {
+          const item: ProjectLabThreadListItem = {
+            thread,
+            eventCount: eventCountByThreadId.get(thread.id) ?? 0,
+            implementationRun: thread.implementationRunId ? runsById.get(thread.implementationRunId) ?? null : null,
+          };
+          const bucket = labThreadsByProjectId.get(thread.projectId);
+          if (bucket) bucket.push(item);
+          else labThreadsByProjectId.set(thread.projectId, [item]);
+        }
+      }
+    }
+
+    const loopsByProjectId = new Map<string, ProjectLoopListItem[]>();
+    if (projectRows.length > 0) {
+      const allLoops = this.all<ProjectLoopListItem["loop"]>(
+        `select id, project_id as projectId, name, status, base_branch as baseBranch,
+         created_at as createdAt, updated_at as updatedAt
+         from project_loops order by created_at desc`,
+      );
+      if (allLoops.length > 0) {
+        const iterationsByLoopId = new Map<string, ProjectLoopListItem["iterations"]>();
+        for (const iteration of this.all<ProjectLoopListItem["iterations"][number]>(
+          `select id, loop_id as loopId, iteration_index as iterationIndex, status, run_id as runId
+           from project_loop_iterations order by loop_id asc, iteration_index asc`,
+        )) {
+          const bucket = iterationsByLoopId.get(iteration.loopId);
+          if (bucket) bucket.push(iteration);
+          else iterationsByLoopId.set(iteration.loopId, [iteration]);
+        }
+        const pendingReviewsByLoopId = new Map<string, number>();
+        for (const row of this.all<{ loopId: string; count: number }>(
+          "select loop_id as loopId, count(*) as count from project_loop_ui_reviews where status = 'pending' group by loop_id",
+        )) {
+          pendingReviewsByLoopId.set(row.loopId, Number(row.count));
+        }
+        for (const loop of allLoops) {
+          const iterations = iterationsByLoopId.get(loop.id) ?? [];
+          const runs = iterations.flatMap((iteration) => {
+            const run = iteration.runId ? runsById.get(iteration.runId) : null;
+            return run ? [run] : [];
+          });
+          const item: ProjectLoopListItem = {
+            loop,
+            iterations,
+            runs,
+            pendingUiReviewCount: pendingReviewsByLoopId.get(loop.id) ?? 0,
+          };
+          const bucket = loopsByProjectId.get(loop.projectId);
+          if (bucket) bucket.push(item);
+          else loopsByProjectId.set(loop.projectId, [item]);
+        }
+      }
+    }
+
+    const projects = projectRows.map((project) => {
+      const allRuns = runsByProjectId.get(project.id) ?? [];
       const visibleRuns = allRuns.filter((run) => run.kind === "standard");
       const orchestratedRuns = allRuns.filter((run) => run.kind === "orchestration-task");
       const runs = visibleRuns.filter((run) => run.listVisibility !== "for-later");
       const forLaterRuns = visibleRuns.filter((run) => run.listVisibility === "for-later");
+      const projectAutomations = automationsByProjectId.get(project.id) ?? [];
+      const runsByAutomationId = new Map<string, RunListItem[]>();
+      if (projectAutomations.length > 0) {
+        for (const run of allRuns) {
+          if (run.kind !== "automation" || !run.automationId) continue;
+          const bucket = runsByAutomationId.get(run.automationId);
+          if (bucket) bucket.push(run);
+          else runsByAutomationId.set(run.automationId, [run]);
+        }
+      }
+      const automations: ProjectAutomationListItem[] = projectAutomations.map((stored) => {
+        const automation = this.hydrateProjectAutomationOptions(stored);
+        return {
+          automation,
+          runs: runsByAutomationId.get(automation.id) ?? [],
+          workflowRuns: workflowRunsByAutomationId.get(automation.id) ?? [],
+        };
+      });
       return {
         project,
         runs,
         forLaterRuns,
         orchestratedRuns,
         ...deriveProjectRunLists(runs),
-        tasks: this.listProjectTaskSummaries(project.id),
-        automations: this.listProjectAutomationItems(project.id, allRuns),
-        insights: this.listProjectInsightSummaries(project.id),
-        labThreads: this.listProjectLabThreadSummaries(project.id, allRuns),
-        loops: this.listProjectLoopListItems(project.id, allRuns),
+        tasks: tasksByProjectId.get(project.id) ?? [],
+        automations,
+        insights: insightsByProjectId.get(project.id) ?? [],
+        labThreads: labThreadsByProjectId.get(project.id) ?? [],
+        loops: loopsByProjectId.get(project.id) ?? [],
       } satisfies ProjectSnapshot;
     });
 
@@ -1513,7 +1685,7 @@ export class BuildWardenDatabase {
     // Run-scoped chats live inside the run detail view and stay out of the Chats page.
     return this.all<ChatSummary>(
       `
-      select id, ${SESSION_TITLE_SQL} prompt, status, created_at as createdAt, run_id as runId
+      select id, ${SESSION_TITLE_SQL} substr(prompt, 1, 500) as prompt, status, created_at as createdAt, run_id as runId
       from chats
       where run_id is null
       order by updated_at desc
@@ -2286,15 +2458,6 @@ export class BuildWardenDatabase {
     );
   }
 
-  private listProjectInsightSummaries(projectId: string): ProjectInsightSummary[] {
-    return this.all<ProjectInsightSummary>(
-      `select id, project_id as projectId, kind, title, substr(summary, 1, 500) as summary,
-       model_id as modelId, generated_at as generatedAt, updated_at as updatedAt
-       from project_insights where project_id = ? and kind in (${PROJECT_INSIGHT_KINDS.map(() => "?").join(", ")})
-       order by updated_at desc, generated_at desc`, [projectId, ...PROJECT_INSIGHT_KINDS],
-    );
-  }
-
   upsertProjectInsight(input: {
     projectId: string;
     kind: ProjectInsightKind;
@@ -2577,23 +2740,6 @@ export class BuildWardenDatabase {
       events: this.getProjectLabEvents(threadId),
       implementationRun: thread.implementationRunId ? this.listRunsByIds([thread.implementationRunId])[0] ?? null : null,
     };
-  }
-
-  private listProjectLabThreadSummaries(projectId: string, runs: RunListItem[]): ProjectLabThreadListItem[] {
-    const threads = this.all<ProjectLabThreadListItem["thread"] & { eventCount: number }>(
-      `select id, project_id as projectId, kind, coalesce(lab_mode, 'new-feature') as mode, status, origin,
-       title, substr(summary, 1, 500) as summary, implementation_run_id as implementationRunId,
-       implementation_model_id as implementationModelId, review_model_id as reviewModelId,
-       base_branch as baseBranch, created_at as createdAt, updated_at as updatedAt,
-       (select count(*) from project_lab_events where thread_id = project_lab_threads.id) as eventCount
-       from project_lab_threads where project_id = ? order by created_at desc`, [projectId],
-    );
-    if (threads.length === 0) return [];
-    const runsById = new Map(runs.map((run) => [run.id, run]));
-    return threads.map(({ eventCount, ...thread }) => ({
-      thread, eventCount,
-      implementationRun: thread.implementationRunId ? runsById.get(thread.implementationRunId) ?? null : null,
-    }));
   }
 
   deleteProjectLabThread(threadId: string): void {
@@ -3243,8 +3389,10 @@ export class BuildWardenDatabase {
     return { chat, steps, queuedFollowUps: this.listQueuedFollowUps("chat", chatId) };
   }
 
-  getInitialChatHistory(chatId: string): ChatHistoryPage {
-    this.getChat(chatId);
+  getInitialChatHistory(chatId: string, options?: { skipExistenceCheck?: boolean }): ChatHistoryPage {
+    if (!options?.skipExistenceCheck) {
+      this.getChat(chatId);
+    }
     return {
       ...this.getInitialHistoryPage<ChatStepRecord>("chat_steps", "chat_id", "chatId", chatId),
       stale: false,
@@ -5476,7 +5624,7 @@ export class BuildWardenDatabase {
   }
 
   /** The steps as stored, with references in place of images. */
-  private getStoredRunSteps(runId: string): RunStepRecord[] {
+  getStoredRunSteps(runId: string): RunStepRecord[] {
     return this.all<RunStepRecord>(
       `
       select
@@ -5600,12 +5748,29 @@ export class BuildWardenDatabase {
     return latest?.recovered === 0;
   }
 
-  getInitialRunHistory(runId: string): RunHistoryPage {
-    this.getRun(runId);
+  getInitialRunHistory(runId: string, options?: { skipExistenceCheck?: boolean }): RunHistoryPage {
+    if (!options?.skipExistenceCheck) {
+      this.getRun(runId);
+    }
     return {
       ...this.getInitialHistoryPage<RunStepRecord>("run_steps", "run_id", "runId", runId),
       stale: false,
     };
+  }
+
+  /** Returns the latest turn-start step's metadata without loading/hydrating the entire step history. */
+  getLatestExecutionStepMetadataJson(ownerKind: "run" | "chat", ownerId: string): string | null {
+    const table = ownerKind === "run" ? "run_steps" : "chat_steps";
+    const column = ownerKind === "run" ? "run_id" : "chat_id";
+    return this.first<{ metadataJson: string }>(
+      `select metadata_json as metadataJson from ${table}
+       where ${column} = ? and event_type = 'log'
+         and json_valid(metadata_json)
+         and json_extract(metadata_json, '$.source') in ('user', 'orchestration', 'council')
+         and json_extract(metadata_json, '$.commandType') in ('initial', 'follow-up')
+       order by rowid desc limit 1`,
+      [ownerId],
+    )?.metadataJson ?? null;
   }
 
   getEarlierRunHistory(runId: string, request: UserAnchoredHistoryPageRequest): RunHistoryPage {
@@ -5700,7 +5865,7 @@ export class BuildWardenDatabase {
     this.settingsRevision += 1;
     const timestamp = nowIso();
     if (key === APP_SETTING_KEYS.attentionInbox) {
-      const previous = parseAttentionInboxSettings(this.getSettings()[key]);
+      const previous = parseAttentionInboxSettings(this.getSetting(key));
       const next = parseAttentionInboxSettings(value);
       // Keep publication history separate from run history, including across restarts.
       this.exec("savepoint attention_preferences");
@@ -5714,11 +5879,14 @@ export class BuildWardenDatabase {
             this.run("update attention_suppression_windows set ended_at = ? where kind = ? and ended_at is null", [timestamp, kind]);
           }
         }
-        this.run("insert into app_settings (key, value, updated_at) values (?, ?, ?) on conflict(key) do update set value = excluded.value, updated_at = excluded.updated_at", [key, JSON.stringify(next), timestamp]);
+        const serialized = JSON.stringify(next);
+        this.run("insert into app_settings (key, value, updated_at) values (?, ?, ?) on conflict(key) do update set value = excluded.value, updated_at = excluded.updated_at", [key, serialized, timestamp]);
         this.exec("release attention_preferences");
+        if (this.settingsCache) this.settingsCache.values[key] = serialized;
       } catch (error) {
         this.exec("rollback to attention_preferences");
         this.exec("release attention_preferences");
+        this.settingsCache = null;
         throw error;
       }
       return;
@@ -5731,6 +5899,7 @@ export class BuildWardenDatabase {
       `,
       [key, value, timestamp],
     );
+    if (this.settingsCache) this.settingsCache.values[key] = value;
   }
 
   listRunTurnRestorePoints(runId: string): RunTurnRestorePointSummary[] {
@@ -5862,6 +6031,14 @@ export class BuildWardenDatabase {
     return headSha ? { ...restorePoint, headSha } : restorePoint;
   }
 
+  /** Reads only restore-point metadata, skipping the potentially multi-MB `patch` column. */
+  getRunPromptRestorePointSummary(runId: string): Pick<RunPromptRestorePoint, "createdAt" | "commandType"> | null {
+    return this.first<Pick<RunPromptRestorePoint, "createdAt" | "commandType">>(
+      "select created_at as createdAt, command_type as commandType from run_restore_points where run_id = ?",
+      [runId],
+    ) ?? null;
+  }
+
   setRunPromptRestorePoint(runId: string, restorePoint: RunPromptRestorePoint): void {
     // Preserve the Git service's opaque patch encoding verbatim, including legacy text snapshots.
     this.run(
@@ -5886,6 +6063,26 @@ export class BuildWardenDatabase {
     )?.checkpointJson ?? null;
   }
 
+  /** Reads only checkpoint summary fields without loading or parsing the full checkpoint JSON blob. */
+  getRunCheckpointSummary(runId: string): { round: number; memo?: string } | null {
+    const row = this.first<{ valid: number; round: number | null; memo: string | null }>(
+      `select json_valid(checkpoint_json) as valid,
+              json_extract(checkpoint_json, '$.round') as round,
+              json_extract(checkpoint_json, '$.memo') as memo
+       from run_checkpoints where run_id = ?`,
+      [runId],
+    );
+    if (!row) return null;
+    if (!row.valid) {
+      this.deleteRunCheckpoint(runId);
+      return null;
+    }
+    return {
+      round: typeof row.round === "number" ? row.round : 0,
+      ...(typeof row.memo === "string" ? { memo: row.memo } : {}),
+    };
+  }
+
   setRunCheckpointJson(runId: string, checkpointJson: string): void {
     this.run(
       `insert into run_checkpoints (run_id, checkpoint_json, updated_at) values (?, ?, ?)
@@ -5902,16 +6099,30 @@ export class BuildWardenDatabase {
     this.settingsRevision += 1;
     if (key === APP_SETTING_KEYS.attentionInbox) this.setSetting(key, "{}");
     this.run("delete from app_settings where key = ?", [key]);
+    if (this.settingsCache) delete this.settingsCache.values[key];
+  }
+
+  getSetting(key: string): string | undefined {
+    return this.loadSettingsCache()[key];
+  }
+
+  private loadSettingsCache(): Record<string, string> {
+    const dataVersion = Number(this.first<{ data_version: number }>("pragma data_version")?.data_version ?? 0);
+    if (!this.settingsCache || this.settingsCache.dataVersion !== dataVersion) {
+      const values = this.all<AppSettingRecord>("select key, value, updated_at as updatedAt from app_settings").reduce<Record<string, string>>(
+        (acc, entry) => {
+          acc[entry.key] = entry.value;
+          return acc;
+        },
+        {},
+      );
+      this.settingsCache = { dataVersion, values };
+    }
+    return this.settingsCache.values;
   }
 
   getSettings(): Record<string, string> {
-    return this.all<AppSettingRecord>("select key, value, updated_at as updatedAt from app_settings").reduce<Record<string, string>>(
-      (acc, entry) => {
-        acc[entry.key] = entry.value;
-        return acc;
-      },
-      {},
-    );
+    return { ...this.loadSettingsCache() };
   }
 
   createRemoteAccessPairingGrant(record: RemoteAccessPairingGrantRecord): void {
@@ -7329,6 +7540,7 @@ export class BuildWardenDatabase {
     this.ensureColumn("chats", "run_id", "text");
     // Only after run_id exists: chats tables from before run-scoped chats lack it.
     this.exec("create index if not exists idx_chats_run_created_at on chats(run_id, created_at)");
+    this.exec("create index if not exists idx_chats_standalone_updated_at on chats(updated_at desc) where run_id is null");
     // Older databases added run_id without a foreign key. Enforce ownership on insert there too.
     this.exec(`create trigger if not exists require_chat_run before insert on chats
       when new.run_id is not null and not exists (select 1 from runs where id = new.run_id)
@@ -7488,6 +7700,7 @@ export class BuildWardenDatabase {
       }
       this.run("delete from app_settings where key = ?", [row.key]);
     }
+    if (legacyRows.length > 0) this.settingsCache = null;
   }
 
   /**
@@ -7522,6 +7735,7 @@ export class BuildWardenDatabase {
       );
     }
     this.run("delete from app_settings where key = ?", [APP_SETTING_KEYS.runWorkspaceLayouts]);
+    this.settingsCache = null;
   }
 
   /**
@@ -7559,6 +7773,7 @@ export class BuildWardenDatabase {
       }
       this.run("delete from app_settings where key = ?", [row.key]);
     }
+    if (legacyRows.length > 0) this.settingsCache = null;
   }
 
   private parseRunPromptRestorePoint(value: string): RunPromptRestorePoint | null {

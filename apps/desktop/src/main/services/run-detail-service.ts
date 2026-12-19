@@ -74,9 +74,13 @@ export class RunDetailService extends AppService<"activeWorkers" | "turnState" |
     const providerRecoverySupported = providerSupportsInterruptedRunRecovery(provider.providerType);
     const branchPromotedToProject = this.services.workspaceGuard.wasRunPromotedToProject(runId);
     const workspacePath = this.services.workspaceGuard.getEffectiveRunWorkspacePath(run, project, branchPromotedToProject);
-    const checkpoint = this.services.turnState.getRunCheckpoint(runId);
-    const promptRestorePoint = this.services.turnState.getRunPromptRestorePoint(runId);
-    const history = this.db.getInitialRunHistory(runId);
+    const checkpoint = typeof this.db.getRunCheckpointSummary === "function"
+      ? this.db.getRunCheckpointSummary(runId)
+      : this.services.turnState.getRunCheckpoint(runId) ?? null;
+    const promptRestorePoint = typeof this.db.getRunPromptRestorePointSummary === "function"
+      ? this.db.getRunPromptRestorePointSummary(runId)
+      : this.services.turnState.getRunPromptRestorePoint(runId) ?? null;
+    const history = this.db.getInitialRunHistory(runId, { skipExistenceCheck: true });
     const providerRuntime = this.services.turnState.resolveRunNativeSession(run, provider).session;
     const sessionInterrupted = this.db.isRunSessionInterrupted(runId);
     const providerSessionAvailable = Boolean(providerRuntime?.resumeCursor);

@@ -62,9 +62,13 @@ export class TurnStateStore extends AppService {
    * itself. A resumed native session already holds all of it, so it only hears about a rewind.
    * `includeGoal` is for prompts that do not carry the run goal themselves.
    */
-  buildRunFollowUpMemo(runId: string, options: { sessionHoldsHistory: boolean; includeGoal?: boolean }): string {
+  buildRunFollowUpMemo(
+    runId: string,
+    options: { sessionHoldsHistory: boolean; includeGoal?: boolean; steps?: ReadonlyArray<ReturnType<BuildWardenDatabase["getStoredRunSteps"]>[number]> },
+  ): string {
     const run = this.db.getRun(runId);
-    const steps = this.db.getRunSteps(runId);
+    const steps = options.steps
+      ?? (typeof this.db.getStoredRunSteps === "function" ? this.db.getStoredRunSteps(runId) : this.db.getRunSteps(runId));
     // Only a rewind since the latest turn started is news; the turns after it already saw the note.
     const latestTurnStart = steps.findLastIndex((step) => step.eventType === "log" && isTurnStartMetadata(parseMetadataRecord(step.metadataJson)));
     const rewound = steps.slice(latestTurnStart + 1).some((step) => parseMetadataRecord(step.metadataJson).rewindMode === "conversation");
@@ -353,11 +357,13 @@ export class TurnStateStore extends AppService {
   }
 
   getLatestRunExecutionOptions(runId: string, provider: ProviderAccountRecord): ProviderExecutionOptions | undefined {
-    return this.getLatestExecutionOptionsFromSteps(this.db.getRunSteps(runId), provider);
+    const metadataJson = this.db.getLatestExecutionStepMetadataJson("run", runId);
+    return metadataJson ? this.getLatestExecutionOptionsFromSteps([{ metadataJson }], provider) : undefined;
   }
 
   getLatestChatExecutionOptions(chatId: string, provider: ProviderAccountRecord): ProviderExecutionOptions | undefined {
-    return this.getLatestExecutionOptionsFromSteps(this.db.getChatSteps(chatId), provider);
+    const metadataJson = this.db.getLatestExecutionStepMetadataJson("chat", chatId);
+    return metadataJson ? this.getLatestExecutionOptionsFromSteps([{ metadataJson }], provider) : undefined;
   }
 
   private getLatestExecutionOptionsFromSteps(

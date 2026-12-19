@@ -193,10 +193,12 @@ describe("starting a run worker", () => {
     const { db, runInput, start } = await setup();
     const run = db.createRun({ ...runInput, kind: "standard" });
     db.appendRunStep(run.id, "log", "Prompt", "Work", JSON.stringify({ source: "user", commandType: "initial" }));
-    const readHistory = vi.spyOn(db, "getRunSteps");
+    const readHistory = vi.spyOn(db, "getStoredRunSteps");
+    const readHydratedHistory = vi.spyOn(db, "getRunSteps");
 
     await start(run);
 
     expect(readHistory).toHaveBeenCalledTimes(1);
+    expect(readHydratedHistory).not.toHaveBeenCalled();
   });
 });

@@ -111,15 +111,14 @@ export const useProjectBranches = ({ buildwarden, selectedProject, setError, ref
     };
 
     try {
-      const branches = await buildwarden.getProjectBranches(projectId);
+      const [branches, currentBranch] = await Promise.all([
+        buildwarden.getProjectBranches(projectId),
+        readCurrentProjectBranch(buildwarden, projectId),
+      ]);
       if (!isLatestRequest()) {
         return;
       }
       const nextBranches = branches.length > 0 ? branches : [baseBranch];
-      const currentBranch = await readCurrentProjectBranch(buildwarden, projectId);
-      if (!isLatestRequest()) {
-        return;
-      }
       if (!currentBranch) {
         applyDetachedHeadState(nextBranches);
         return;

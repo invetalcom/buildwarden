@@ -647,7 +647,7 @@ describe("chats", () => {
   it("rejects creating a run chat when deletion finishes during the diff read", async () => {
     const { db, controller, runInput, model } = await setup();
     const run = db.createRun(runInput);
-    vi.spyOn(serviceOf(controller, "runDetails"), "getRunWorktreeDiff").mockImplementation(async () => {
+    vi.spyOn(serviceOf(controller, "runDetails"), "readRunWorktreeDiff").mockImplementation(async () => {
       await controller.deleteRun(run.id);
       return { diff: "" } as never;
     });
@@ -660,7 +660,7 @@ describe("chats", () => {
     const { db, controller, model, runInput } = await setup();
     const run = db.createRun(runInput);
     const chats = serviceOf(controller, "chats") as unknown as { refreshRunChatContext(chat: unknown): Promise<{ undelivered: boolean } | null> };
-    const diff = vi.spyOn(serviceOf(controller, "runDetails"), "getRunWorktreeDiff").mockResolvedValue({ diff: "diff" } as never);
+    const diff = vi.spyOn(serviceOf(controller, "runDetails"), "readRunWorktreeDiff").mockResolvedValue({ diff: "diff" } as never);
     const chat = await controller.createRunChat(run.id, { modelId: model.id, prompt: "Question" });
     const endTurn = async (message: unknown) => {
       workers.instances.at(-1)!.emit("message", message);

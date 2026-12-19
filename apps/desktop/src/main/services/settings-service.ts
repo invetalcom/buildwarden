@@ -201,6 +201,9 @@ export class SettingsService extends AppService<"providerRuntime" | "runForge" |
   async resolveNetworkProxyRuntimeConfig(): Promise<NetworkProxyRuntimeConfig | undefined> {
     return this.withProxyAccess(async () => {
       const settings = parseNetworkProxySettings(this.db.getSettings()[APP_SETTING_KEYS.networkProxyConfig]);
+      if (!settings.enabled) {
+        return undefined;
+      }
       const password = await this.secrets.readSecret(NETWORK_PROXY_SECRET_KEY);
       return buildNetworkProxyRuntimeConfig(settings, password ?? undefined);
     });
