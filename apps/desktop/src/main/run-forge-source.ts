@@ -51,10 +51,8 @@ export async function resolveRunForgeSourceRepository(
       ?? "origin";
   }
   if (remoteName === ".") return null;
-  const remoteUrl = (listedConfig
-    ? configValues.get(`remote.${remoteName}.pushurl`) ?? configValues.get(`remote.${remoteName}.url`)
-    : undefined)
-    ?? String((await git.remote(["get-url", "--push", remoteName])) ?? "");
+  // Let Git resolve the selected remote's push URL so url.<base>.pushInsteadOf rewrites apply.
+  const remoteUrl = String((await git.remote(["get-url", "--push", remoteName])) ?? "");
   const remote = parseGitRemoteToWebBase(remoteUrl);
   return remote ? provider.getSourceRepository(remote.webBaseUrl) : null;
 }
