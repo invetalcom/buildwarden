@@ -1,6 +1,6 @@
 import { APP_LOCALE } from "@buildwarden/shared";
 import { constants as fsConstants, existsSync, realpathSync } from "node:fs";
-import { access } from "node:fs/promises";
+import { access, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { delimiter, join } from "node:path";
 import { readClaudeCodeReleaseChannel, resolveClaudeCodeBinaryPath } from "@buildwarden/provider-claude-code/configuration";
@@ -280,7 +280,8 @@ export class ProviderRuntimeService extends AppService<"activeWorkers" | "provid
     const existsExecutable = async (candidate: string): Promise<boolean> => {
       try {
         await access(candidate, mode);
-        return true;
+        // `stat` follows symlinks so executable symlinks stay valid while directories are rejected.
+        return (await stat(candidate)).isFile();
       } catch {
         return false;
       }
