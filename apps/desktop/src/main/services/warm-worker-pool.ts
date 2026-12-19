@@ -31,7 +31,10 @@ export class WarmWorkerPool {
     while (this.idle.length > 0) {
       const entry = this.idle.pop()!;
       this.detachIdleEntry(entry);
-      return { worker: entry.worker, reused: true };
+      if (this.isAlivePoolableWorker(entry.worker)) {
+        return { worker: entry.worker, reused: true };
+      }
+      void entry.worker.terminate().catch(() => undefined);
     }
     const worker = new Worker(workerPath, {
       workerData: {
@@ -45,10 +48,7 @@ export class WarmWorkerPool {
   }
 
   async release(worker: Worker, reusable: boolean): Promise<void> {
-    const isRealWorker =
-      typeof worker.off === "function" &&
-      typeof (worker as { threadId?: unknown }).threadId === "number";
-    if (!reusable || !isRealWorker || this.disposed || this.idle.length >= this.maxIdle) {
+    if (!reusable || !this.isAlivePoolableWorker(worker) || this.disposed || this.idle.length >= this.maxIdle) {
       await worker.terminate().catch(() => undefined);
       return;
     }
@@ -86,6 +86,11 @@ export class WarmWorkerPool {
         await entry.worker.terminate().catch(() => undefined);
       }),
     );
+  }
+
+  private isAlivePoolableWorker(worker: Worker): boolean {
+    const threadId = (worker as { threadId?: unknown }).threadId;
+    return typeof worker.off === "function" && typeof threadId === "number" && threadId > 0;
   }
 
   private evict(target: IdleWorkerEntry): void {
