@@ -1242,11 +1242,16 @@ export class BuildWardenDatabase {
       }
       if (allAutomations.length > 0) {
         for (const row of this.all<{ automationId: string; recordJson: string }>(
-          `select automationId, recordJson from (
-            select automation_id as automationId, record_json as recordJson,
+          `with ranked as (
+            select id, automation_id as automationId,
                    row_number() over (partition by automation_id order by created_at desc, id desc) as rn
             from automation_workflow_runs
-          ) where rn <= ? order by automationId, rn`,
+          )
+          select r.automationId, w.record_json as recordJson
+          from ranked r
+          join automation_workflow_runs w on w.id = r.id
+          where r.rn <= ?
+          order by r.automationId, r.rn`,
           [AUTOMATION_WORKFLOW_RUNS_IN_LIST],
         )) {
           const parsed = this.parseJsonValue<AutomationWorkflowRun>(row.recordJson);
