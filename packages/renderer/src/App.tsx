@@ -1041,7 +1041,7 @@ export const App = () => {
     replayForgeEventsSince(detail, forgeRequestEventsRef.current[runId], countAtStart), []);
 
   const loadRunDetailForRun = useCallback(
-    async (runId: string, options?: { waitForDiffSummary?: boolean }) => {
+    async (runId: string, options?: { waitForDiffSummary?: boolean; skipDiffSummary?: boolean }) => {
       if (!buildwarden) {
         return;
       }
@@ -1106,7 +1106,7 @@ export const App = () => {
         diffSummaryPending: summaryLoadIsCurrent ? true : (previous?.diffSummaryPending ?? false),
         worktreeUnavailable: summaryLoadIsCurrent ? false : (previous?.worktreeUnavailable ?? false),
       });
-      if (!summaryLoadIsCurrent) return;
+      if (!summaryLoadIsCurrent || options?.skipDiffSummary) return;
 
       const refreshSummary = async () => {
         if (!isRunStillOpen()) return;
@@ -1133,7 +1133,7 @@ export const App = () => {
   );
 
   const loadRunDetail = useCallback(
-    async (runId: string | null | undefined, options?: { waitForDiffSummary?: boolean }) => {
+    async (runId: string | null | undefined, options?: { waitForDiffSummary?: boolean; skipDiffSummary?: boolean }) => {
       if (!runId) {
         setRunDetail(null);
         return;
@@ -3231,12 +3231,13 @@ export const App = () => {
         activationError = caught;
         activationFailed = true;
       });
-      await Promise.all([activation, loadRunDetailForRun(runId)]);
+      await Promise.all([activation, loadRunDetailForRun(runId, { skipDiffSummary: true })]);
+      await loadDiffSummaryForOpenRun(runId);
       if (activationFailed) {
         throw activationError;
       }
     },
-    [buildwarden, enqueueNavigationEffects, getCachedRunDetail, loadRunDetailForRun, runDetailsByIdRef, scheduleSnapshotRefresh, selectedRunIdRef, snapshot.projects],
+    [buildwarden, enqueueNavigationEffects, getCachedRunDetail, loadDiffSummaryForOpenRun, loadRunDetailForRun, runDetailsByIdRef, scheduleSnapshotRefresh, selectedRunIdRef, snapshot.projects],
   );
 
   const focusRunPane = useCallback(
@@ -3798,10 +3799,18 @@ export const App = () => {
       await buildwarden.activateRun(runId);
     };
 
-    Promise.all([enqueueNavigationEffects(runActivateAndSnapshot), loadRunDetail(runId)]).catch((caught) => {
-      setError(caught instanceof Error ? caught.message : "Unexpected error");
-    });
-  }, [buildwarden, enqueueNavigationEffects, getCachedRunDetail, leaveSelectedRun, loadRunDetail, openRunPanesRef, selectedRunId, selectedRunIdRef]);
+    Promise.allSettled([enqueueNavigationEffects(runActivateAndSnapshot), loadRunDetail(runId, { skipDiffSummary: true })])
+      .then(async (results) => {
+        await loadDiffSummaryForOpenRun(runId);
+        const rejected = results.find((result): result is PromiseRejectedResult => result.status === "rejected");
+        if (rejected) {
+          throw rejected.reason;
+        }
+      })
+      .catch((caught) => {
+        setError(caught instanceof Error ? caught.message : "Unexpected error");
+      });
+  }, [buildwarden, enqueueNavigationEffects, getCachedRunDetail, leaveSelectedRun, loadDiffSummaryForOpenRun, loadRunDetail, openRunPanesRef, selectedRunId, selectedRunIdRef]);
 
   const reviewChildRun = useCallback((projectId: string, childRunId: string) => {
     updateRunWorkspaceLayout(childRunId, (current) => ({
