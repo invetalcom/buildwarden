@@ -591,8 +591,9 @@ export const App = () => {
     if (!snapshotResponseOrder.accept(request)) return;
     const localModels = next.models.filter((entry) => belongsToActiveInstance(entry.id));
     const localProviders = next.providerAccounts.filter((entry) => belongsToActiveInstance(entry.id));
-    // Keep unchanged projects, runs and lists, so a refresh re-renders only what changed.
-    setSnapshot((current) => replaceEqualDeep(current, next));
+    // Keep unchanged projects, runs and lists, so a refresh re-renders only what changed;
+    // skip the full tree walk on the initial load against EMPTY_SNAPSHOT.
+    setSnapshot((current) => (current === EMPTY_SNAPSHOT ? next : replaceEqualDeep(current, next)));
     setSnapshotLoaded(true);
     setSnapshotLoadedSuccessfully(true);
     setRunProjectId((current) =>

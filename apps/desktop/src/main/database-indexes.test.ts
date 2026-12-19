@@ -40,6 +40,12 @@ describe("database indexes", () => {
     expect(plan).not.toMatch(/\bSCAN\b/);
   });
 
+  it("orders all runs by created_at desc via idx_runs_created_at without a temp B-tree", () => {
+    const plan = planOf("select id from runs order by created_at desc");
+    expect(plan).toContain("idx_runs_created_at");
+    expect(plan).not.toContain("TEMP B-TREE");
+  });
+
   it("does not keep redundant shadowed indexes", () => {
     const raw = (database as unknown as { db: DatabaseSync }).db;
     const names = (raw.prepare("select name from sqlite_schema where type = 'index'").all() as Array<{ name: string }>).map((row) => row.name);
