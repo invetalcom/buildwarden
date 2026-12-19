@@ -55,6 +55,11 @@ export const captureWorkspaceRevision = async (cwd: string, vcs: "git" | "folder
     }
     // Clean worktree: `git add --all && git write-tree` always produces `HEAD^{tree}`.
     if (head && headTree && status.trim() === "") {
+      // Re-read HEAD after status to prevent pairing an earlier HEAD tree with a concurrent checkout's clean status.
+      const [headAfter = "", headTreeAfter = ""] = (await original("rev-parse", "HEAD", "HEAD^{tree}")).trim().split(/\r?\n/);
+      if (headAfter !== head || headTreeAfter !== headTree) {
+        throw new Error("Workspace changed while capturing its revision. Capture it again.");
+      }
       return { fingerprint: `git:${headTree}`, head };
     }
     try {
