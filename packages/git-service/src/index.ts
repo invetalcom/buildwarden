@@ -190,9 +190,24 @@ async function readWorktreeHeadBranchFast(worktreePath: string): Promise<{ found
     if (headRaw.startsWith("ref: refs/heads/")) {
       const branch = headRaw.slice("ref: refs/heads/".length).trim();
       if (!branch || branch === ".invalid") return { found: false };
+      let commonDir = gitDir;
+      try {
+        const commondirRaw = (await readFile(join(gitDir, "commondir"), "utf8")).trim();
+        if (commondirRaw) commonDir = resolve(gitDir, commondirRaw);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") return { found: false };
+      }
+      try {
+        const refRaw = (await readFile(join(commonDir, "refs", "heads", ...branch.split("/")), "utf8")).trim();
+        // Symbolic branch refs (e.g. HEAD -> refs/heads/alias -> refs/heads/run) delegate to Git.
+        if (refRaw.startsWith("ref:")) return { found: false };
+      } catch (error) {
+        // Missing loose ref means packed or unborn branch, neither of which can be a symbolic ref.
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") return { found: false };
+      }
       return { found: true, branch };
     }
-    if (/^[0-9a-f]{40,64}$/i.test(headRaw) || headRaw.startsWith("ref: ")) {
+    if (/^[0-9a-f]{40,64}$/i.test(headRaw)) {
       return { found: true, branch: "" };
     }
     return { found: false };
