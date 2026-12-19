@@ -21,7 +21,7 @@ import { ORCHESTRATION_TOOL_DEFINITIONS } from "../orchestration-tools";
 import { AppService } from "./app-service";
 import { requireKnownProvider } from "./provider-model-support";
 import { RunStartCancelledError, type RunStartAttempt } from "./run-start-cancelled";
-import { parseMetadataRecord } from "./run-step-content";
+import { buildPriorRunMessagesFromSteps, parseMetadataRecord } from "./run-step-content";
 import { RunWorkerTurn, type RunWorkerTurnDependencies } from "./run-worker-turn";
 
 /** Starts a run's turn in a worker thread. */
@@ -143,9 +143,12 @@ export class RunWorkerHost extends AppService<RunWorkerTurnDependencies | "orche
           apiBaseUrl: model.baseUrlOverride ?? provider.apiBaseUrl,
           previousResponseId: nativeSession.previousResponseId,
           providerSessionRuntime: nativeSession.session,
+          // Codex tool migration replays `{ role, content }` from priorMessages without needing attachment blobs.
           priorMessages: getHarnessCapabilities(provider.providerType).replayRunHistory
             ? this.services.turnState.buildPriorRunMessages(steps)
-            : [],
+            : provider.providerType === "codex-cli"
+              ? buildPriorRunMessagesFromSteps(steps)
+              : [],
           skills,
           config: JSON.parse(provider.configJson || "{}") as Record<string, unknown>,
           modelConfig: JSON.parse(model.configJson || "{}") as Record<string, unknown>,
