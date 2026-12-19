@@ -1779,14 +1779,32 @@ export const App = () => {
   const [windowFocusToken, setWindowFocusToken] = useState(0);
   const lastWindowFocusBumpRef = useRef(0);
   useEffect(() => {
+    let trailingTimer: ReturnType<typeof setTimeout> | null = null;
     const handleWindowFocus = () => {
       const now = Date.now();
-      if (now - lastWindowFocusBumpRef.current < 5_000) return;
-      lastWindowFocusBumpRef.current = now;
-      setWindowFocusToken((current) => current + 1);
+      const elapsed = now - lastWindowFocusBumpRef.current;
+      if (elapsed >= 5_000) {
+        if (trailingTimer !== null) {
+          clearTimeout(trailingTimer);
+          trailingTimer = null;
+        }
+        lastWindowFocusBumpRef.current = now;
+        setWindowFocusToken((current) => current + 1);
+        return;
+      }
+      if (trailingTimer === null) {
+        trailingTimer = setTimeout(() => {
+          trailingTimer = null;
+          lastWindowFocusBumpRef.current = Date.now();
+          setWindowFocusToken((current) => current + 1);
+        }, 5_000 - elapsed);
+      }
     };
     window.addEventListener("focus", handleWindowFocus);
-    return () => window.removeEventListener("focus", handleWindowFocus);
+    return () => {
+      window.removeEventListener("focus", handleWindowFocus);
+      if (trailingTimer !== null) clearTimeout(trailingTimer);
+    };
   }, []);
   const {
     availableRunBranches,
