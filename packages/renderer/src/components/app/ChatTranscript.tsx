@@ -12,6 +12,7 @@ import { isVisibleChatStep } from "../../lib/chat-transcript";
 import { ChatTranscriptEntryView } from "./chat-transcript-entry";
 import { writeClipboardText } from "../../lib/clipboard";
 import { parseStepMetadataJson as safeParseMetadata } from "../../lib/parse-step-metadata";
+import { readUserInputQuestions } from "../../logic";
 
 export type ChatTranscriptItem = {
   id: string;
@@ -114,7 +115,18 @@ export const ChatTranscript = memo(forwardRef<
       [items],
     );
 
-    const shouldVirtualize = virtualized && entries.length > VIRTUALIZE_THRESHOLD;
+    const hasOpenUserInputRequest = useMemo(() => {
+      if (readOnly || !active || !chatId) return false;
+      return entries.some(
+        ({ item, metadata }) =>
+          item.eventType === "user-input-requested" &&
+          metadata.requestStatus === "opened" &&
+          typeof metadata.userInputRequestId === "string" &&
+          readUserInputQuestions(metadata).length > 0,
+      );
+    }, [active, chatId, entries, readOnly]);
+
+    const shouldVirtualize = virtualized && entries.length > VIRTUALIZE_THRESHOLD && !hasOpenUserInputRequest;
     const rowVirtualizer = useVirtualizer({
       count: shouldVirtualize ? entries.length : 0,
       getScrollElement: () => transcriptRef.current,
