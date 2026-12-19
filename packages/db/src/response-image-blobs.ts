@@ -140,14 +140,54 @@ export const keepResponseImages = (metadataJson: string, previousMetadataJson: s
   return metadata ? JSON.stringify(withListedImages(metadata, images)) : metadataJson;
 };
 
+const MAX_CACHED_DATA_URLS = 32;
+const MAX_CACHED_DATA_URL_BYTES = 24 * 1024 * 1024;
+const restoredImageCacheByStore = new WeakMap<AttachmentBlobStore, { entries: Map<string, string>; bytes: number }>();
+
+const readRestoredImageDataUrl = (store: AttachmentBlobStore, blobId: string, mimeType: string): string | null => {
+  let cache = restoredImageCacheByStore.get(store);
+  if (!cache) {
+    cache = { entries: new Map(), bytes: 0 };
+    restoredImageCacheByStore.set(store, cache);
+  }
+  const key = `${blobId}\0${mimeType}`;
+  const cached = cache.entries.get(key);
+  if (cached !== undefined) {
+    // Keep recently viewed images warm while verifying the backing blob still exists.
+    if (store.has(blobId)) {
+      cache.entries.delete(key);
+      cache.entries.set(key, cached);
+      return cached;
+    }
+    cache.entries.delete(key);
+    cache.bytes -= cached.length;
+    return null;
+  }
+  const bytes = store.read(blobId);
+  if (!bytes) return null;
+  const dataUrl = `data:${mimeType};base64,${bytes.toString("base64")}`;
+  if (dataUrl.length <= MAX_CACHED_DATA_URL_BYTES) {
+    while (cache.entries.size >= MAX_CACHED_DATA_URLS || cache.bytes + dataUrl.length > MAX_CACHED_DATA_URL_BYTES) {
+      const oldest = cache.entries.keys().next().value;
+      if (oldest === undefined) break;
+      const evicted = cache.entries.get(oldest);
+      cache.entries.delete(oldest);
+      if (evicted) cache.bytes -= evicted.length;
+    }
+    cache.entries.set(key, dataUrl);
+    cache.bytes += dataUrl.length;
+  }
+  return dataUrl;
+};
+
 /** The step with its images back in the text. A file that is gone leaves its reference. */
 export const restoreResponseImages = <T extends { content: string; metadataJson: string }>(step: T, store: AttachmentBlobStore): T => {
   if (!mayListResponseImages(step.metadataJson) || !step.content.includes(RESPONSE_IMAGE_REFERENCE_PREFIX)) return step;
   const listed = new Map(listedImages(parseMetadata(step.metadataJson) ?? {}).map((image) => [image.blobId, image]));
   const content = step.content.replace(REFERENCE, (reference, blobId: string) => {
     const image = listed.get(blobId);
-    const bytes = image && store.read(blobId);
-    return image && bytes ? `data:${image.mimeType};base64,${bytes.toString("base64")}` : reference;
+    const dataUrl = image && readRestoredImageDataUrl(store, blobId, image.mimeType);
+    return dataUrl ?? reference;
   });
   return content === step.content ? step : { ...step, content };
 };

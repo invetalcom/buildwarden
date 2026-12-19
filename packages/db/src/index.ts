@@ -5709,6 +5709,28 @@ export class BuildWardenDatabase {
   }
 
   /**
+   * Fast check for whether a run's branch was promoted to the project. Promotion is only recorded on
+   * status steps, so this uses idx_run_steps_run_event and stops at the first matching row instead
+   * of scanning every tool/output step of a long run.
+   */
+  hasRunPromotedToProject(runId: string): boolean {
+    const row = this.first<{ promoted: number }>(
+      `
+      select 1 as promoted
+      from run_steps
+      where run_id = ?
+        and event_type = 'status'
+        and instr(metadata_json, '"promotedToProject"') > 0
+        and json_valid(metadata_json)
+        and json_extract(metadata_json, '$.promotedToProject') = 1
+      limit 1
+      `,
+      [runId],
+    );
+    return row !== undefined;
+  }
+
+  /**
    * The latest step a user sent with this command type, such as the prompt that starts a turn.
    * Metadata is matched in SQL, so the other steps of a long run are not loaded.
    */
@@ -5764,7 +5786,9 @@ export class BuildWardenDatabase {
       `select (coalesce(json_extract(metadata_json, '$.recoveredInterruptedSession'), 0) = 1
            or coalesce(json_extract(metadata_json, '$.resumedFromCheckpoint'), 0) = 1) as recovered
        from run_steps
-       where run_id = ? and event_type = 'status' and json_valid(metadata_json)
+       where run_id = ? and event_type = 'status'
+         and (instr(metadata_json, 'Interrupted') > 0 or instr(metadata_json, 'resumedFromCheckpoint') > 0)
+         and json_valid(metadata_json)
          and (select status from runs where id = ?) not in ('running', 'completed')
          and (json_extract(metadata_json, '$.sessionInterrupted') = 1
            or json_extract(metadata_json, '$.recoveredInterruptedSession') = 1
@@ -6093,10 +6117,14 @@ export class BuildWardenDatabase {
   /** Reads only checkpoint summary fields without loading or parsing the full checkpoint JSON blob. */
   getRunCheckpointSummary(runId: string): { round: number; memo?: string } | null {
     const row = this.first<{ valid: number; round: number | null; memo: string | null }>(
-      `select json_valid(checkpoint_json) as valid,
-              case when json_valid(checkpoint_json) then json_extract(checkpoint_json, '$.round') end as round,
-              case when json_valid(checkpoint_json) then json_extract(checkpoint_json, '$.memo') end as memo
-       from run_checkpoints where run_id = ?`,
+      `with cp as (
+         select checkpoint_json, json_valid(checkpoint_json) as valid
+         from run_checkpoints where run_id = ?
+       )
+       select valid,
+              case when valid then json_extract(checkpoint_json, '$.round') end as round,
+              case when valid then json_extract(checkpoint_json, '$.memo') end as memo
+       from cp`,
       [runId],
     );
     if (!row) return null;
