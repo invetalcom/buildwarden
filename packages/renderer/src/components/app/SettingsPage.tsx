@@ -432,27 +432,17 @@ export const SettingsPage = ({
   useEffect(() => {
     const previous = previousNetworkProxySettingsRef.current;
     previousNetworkProxySettingsRef.current = networkProxySettings;
-    setNetworkProxyDraft((current) => {
-      // Preserve in-progress user edits if a deferred network-proxy load resolves mid-edit.
-      const isDirtyAgainstPrevious =
-        current.enabled !== previous.enabled
-        || current.protocol !== previous.protocol
-        || current.host.trim() !== previous.host
-        || current.port.trim() !== previous.port
-        || current.username.trim() !== previous.username
-        || current.password.length > 0
-        || current.clearSavedPassword;
-      if (isDirtyAgainstPrevious) {
-        return current.hasPassword === networkProxySettings.hasPassword
-          ? current
-          : { ...current, hasPassword: networkProxySettings.hasPassword };
-      }
-      return {
-        ...networkProxySettings,
-        password: "",
-        clearSavedPassword: false,
-      };
-    });
+    setNetworkProxyDraft((current) => ({
+      // Populate untouched fields from the loaded settings while keeping any edits made before the read finished.
+      enabled: current.enabled === previous.enabled ? networkProxySettings.enabled : current.enabled,
+      protocol: current.protocol === previous.protocol ? networkProxySettings.protocol : current.protocol,
+      host: current.host.trim() === previous.host ? networkProxySettings.host : current.host,
+      port: current.port.trim() === previous.port ? networkProxySettings.port : current.port,
+      username: current.username.trim() === previous.username ? networkProxySettings.username : current.username,
+      hasPassword: networkProxySettings.hasPassword,
+      password: current.password,
+      clearSavedPassword: current.clearSavedPassword,
+    }));
   }, [networkProxySettings]);
 
   const normalizedSavedIdePaths = serializeIdePathConfig(parseIdePathConfig(idePathsSettingValue));
