@@ -4422,7 +4422,7 @@ export class BuildWardenDatabase {
     const derivedByRunId = this.backfillRunListSummaries(runs.filter((run) => run.lastUserInputAt == null));
     const forgeByRunId = new Map<string, RunForgeRequestSummary>();
     const watchByRunId = new Map<string, PrWatchView>();
-    if (loadAll || runs.length > 200) {
+    if (loadAll) {
       for (const row of this.all<{ runId: string; recordJson: string }>(
         "select run_id as runId, record_json as recordJson from run_pr_watches",
       )) {
