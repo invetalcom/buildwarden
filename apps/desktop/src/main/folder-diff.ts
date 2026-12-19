@@ -103,13 +103,24 @@ const manifestCache = new Map<string, { stamp: string; manifest: FolderSnapshotM
 const runBounded = async <T>(items: readonly T[], concurrency: number, worker: (item: T) => Promise<void>): Promise<void> => {
   if (items.length === 0) return;
   let nextIndex = 0;
+  let aborted = false;
+  let firstError: unknown;
   const run = async (): Promise<void> => {
-    while (nextIndex < items.length) {
+    while (!aborted && nextIndex < items.length) {
       const current = items[nextIndex++]!;
-      await worker(current);
+      try {
+        await worker(current);
+      } catch (error) {
+        if (!aborted) {
+          aborted = true;
+          firstError = error;
+        }
+        return;
+      }
     }
   };
-  await Promise.all(Array.from({ length: Math.min(concurrency, items.length) }, () => run()));
+  await Promise.allSettled(Array.from({ length: Math.min(concurrency, items.length) }, () => run()));
+  if (aborted) throw firstError;
 };
 
 const scanFiles = async (
