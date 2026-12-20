@@ -315,13 +315,3 @@ export const buildPriorRunMessagesFromSteps = (
   }
   return messages;
 };
-
-export const firstNonEmptyLine = (output: string): string | null => {
-  for (const line of output.split(/\r?\n/g)) {
-    const trimmed = line.trim();
-    if (trimmed) {
-      return trimmed;
-    }
-  }
-  return null;
-};
