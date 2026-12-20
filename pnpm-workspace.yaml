@@ -24,6 +24,8 @@ overrides:
   "nanoid@>=3.0.0 <3.3.19": 3.3.19
   "node-gyp>undici@>=6.0.0 <6.29.1": 6.29.1
   "qs@>=6.7.0 <6.16.1": 6.16.1
+  # app-builder-lib 26.18 pins semver ~7.7.3, which has no patched release.
+  "semver@>=7.0.0 <7.8.6": 7.8.6
   "smol-toml@<1.9.1": 1.9.1
   "source-map-js@>=1.0.0 <1.2.2": 1.2.2
   # electron-builder 26.18 and node-gyp (via @electron/rebuild) still ask for tar ^7. tar 8 keeps the
