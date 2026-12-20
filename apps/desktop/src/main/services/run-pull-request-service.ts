@@ -121,9 +121,12 @@ export class RunPullRequestService extends AppService<
     // Commit on the run branch before branching off, so rolling back a failed custom branch keeps the commit.
     let didCommit = false;
     if (prospectiveContext.hasOpenChanges || (await this.gitService.hasChanges(run.worktreePath))) {
-      await this.services.runBranches.commitRunUnlocked(run.id, commitMessage?.trim() || trimmedTitle);
-      run = this.db.getRun(run.id);
-      didCommit = true;
+      didCommit = await this.services.runBranches.commitRunUnlocked(
+        run.id,
+        commitMessage?.trim() || trimmedTitle,
+        { skipIfClean: true },
+      );
+      if (didCommit) run = this.db.getRun(run.id);
     }
 
     const originalRunBranch = run.branchName;
