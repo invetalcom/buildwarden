@@ -311,14 +311,12 @@ export class ChatService extends AppService<
       throw new Error("Enter a message or attach at least one file.");
     }
 
-    const [apiKey, contextBlock] = await Promise.all([
-      this.secrets.readSecret(provider.apiKeyRef),
-      this.buildRunChatContextForRun(runId),
-    ]);
-
+    const apiKey = await this.secrets.readSecret(provider.apiKeyRef);
     if (apiKey === null && !providerAllowsMissingApiKey(provider)) {
       throw new Error("The provider API key could not be resolved from secure storage.");
     }
+
+    const contextBlock = await this.buildRunChatContextForRun(runId);
 
     const displayPrompt =
       userText || (attachmentNames.length ? `Attached: ${attachmentNames.join(", ")}` : "");
