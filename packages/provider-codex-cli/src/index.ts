@@ -1731,9 +1731,22 @@ export class CodexAppServerSession {
     this.turnId = null;
 
     const turnCompletion = new Promise<TurnExecutionResult>((resolve, reject) => {
+      let settled = false;
+      const settle = (error?: Error) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(this.turnIdleTimer);
+        input.signal.removeEventListener("abort", abortListener);
+        if (error) {
+          reject(error);
+          return;
+        }
+        resolve(this.getResult());
+      };
+
       const abortListener = () => {
         void this.interruptTurn().finally(() => {
-          reject(new Error("Run cancelled."));
+          settle(new Error("Run cancelled."));
           this.stop();
         });
       };
@@ -1741,20 +1754,12 @@ export class CodexAppServerSession {
 
       const finish = (error?: Error) => {
         clearTimeout(this.turnIdleTimer);
-        input.signal.removeEventListener("abort", abortListener);
         const pendingEmissions = [...this.pendingFileChangeEmissions];
-        const settle = () => {
-          if (error) {
-            reject(error);
-            return;
-          }
-          resolve(this.getResult());
-        };
-        if (pendingEmissions.length === 0) {
-          settle();
+        if (error || input.signal.aborted || pendingEmissions.length === 0) {
+          settle(error);
           return;
         }
-        void Promise.allSettled(pendingEmissions).then(settle);
+        void Promise.allSettled(pendingEmissions).then(() => settle());
       };
 
       this.pending.set("__turn_complete__", {
