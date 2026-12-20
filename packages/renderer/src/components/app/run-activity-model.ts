@@ -90,7 +90,7 @@ export const isRunCancellationStep = (step: Pick<RunActivityStep, "eventType" | 
   (step.eventType === "status" || step.eventType === "error") && step.title.trim().toLowerCase() === "run cancelled";
 
 /** "1h 2m 3s", "4m 5s" or "6s" between two ISO times; null when either is missing or out of order. */
-export const formatElapsedDuration = (startedAt: string | null | undefined, finishedAt: string | null | undefined): string | null => {
+const formatElapsedDuration = (startedAt: string | null | undefined, finishedAt: string | null | undefined): string | null => {
   if (!startedAt || !finishedAt) return null;
   const startedMs = Date.parse(startedAt);
   const finishedMs = Date.parse(finishedAt);

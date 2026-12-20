@@ -972,17 +972,20 @@ const createLanguageModel = (input: RunExecutionRequest, devLogger?: { createLog
     ...(baseURL ? { baseURL } : {}),
     ...(headers ? { headers } : {}),
     ...(selectedFetch ? { fetch: selectedFetch } : {}),
-  } as Record<string, unknown>;
+  };
 
   if (family === "openai") {
     return createConfiguredOpenAiProvider(input, devLogger).responses(input.modelId);
   }
 
-  const factories = {
+  const factories: Record<
+    Exclude<UnifiedProviderFamily, "openai" | "openai-compatible">,
+    (options: typeof commonOptions) => (modelId: string) => LanguageModel
+  > = {
     anthropic: createAnthropic,
     google: createGoogleGenerativeAI,
     xai: createXai,
-  } satisfies Record<Exclude<UnifiedProviderFamily, "openai" | "openai-compatible">, (options?: Record<string, unknown>) => (modelId: string) => LanguageModel>;
+  };
 
   return factories[family](commonOptions)(input.modelId);
 };
