@@ -1438,6 +1438,7 @@ export class CodexAppServerSession {
   private readonly planMessages = new Map<string, string>();
   private readonly commandExecutions = new Map<string, CommandExecutionContext>();
   private readonly fileChangeSnapshots = new Map<string, FileChangeSnapshot>();
+  private readonly pendingFileChangeEmissions = new Set<Promise<void>>();
   private readonly serverRequestHandler: CodexServerRequestHandler;
   // Collab subagents keyed by their child thread id. All notifications on this
   // connection that carry a thread id other than the session's own thread
@@ -1730,15 +1731,10 @@ export class CodexAppServerSession {
     this.turnId = null;
 
     const turnCompletion = new Promise<TurnExecutionResult>((resolve, reject) => {
-      const abortListener = () => {
-        void this.interruptTurn().finally(() => {
-          reject(new Error("Run cancelled."));
-          this.stop();
-        });
-      };
-      input.signal.addEventListener("abort", abortListener, { once: true });
-
-      const finish = (error?: Error) => {
+      let settled = false;
+      const settle = (error?: Error) => {
+        if (settled) return;
+        settled = true;
         clearTimeout(this.turnIdleTimer);
         input.signal.removeEventListener("abort", abortListener);
         if (error) {
@@ -1746,6 +1742,24 @@ export class CodexAppServerSession {
           return;
         }
         resolve(this.getResult());
+      };
+
+      const abortListener = () => {
+        void this.interruptTurn().finally(() => {
+          settle(new Error("Run cancelled."));
+          this.stop();
+        });
+      };
+      input.signal.addEventListener("abort", abortListener, { once: true });
+
+      const finish = (error?: Error) => {
+        clearTimeout(this.turnIdleTimer);
+        const pendingEmissions = [...this.pendingFileChangeEmissions];
+        if (error || input.signal.aborted || pendingEmissions.length === 0) {
+          settle(error);
+          return;
+        }
+        void Promise.allSettled(pendingEmissions).then(() => settle());
       };
 
       this.pending.set("__turn_complete__", {
@@ -2349,7 +2363,12 @@ export class CodexAppServerSession {
   ): void {
     const filePaths = extractPathCandidates(this.cwd, item);
     if (method === "item/completed") {
-      void this.emitFileChangeResults({ item, itemId, filePaths, subagentId: this.activeSubagentId ?? undefined });
+      const emission = this.emitFileChangeResults({ item, itemId, filePaths, subagentId: this.activeSubagentId ?? undefined })
+        .catch(() => undefined)
+        .finally(() => {
+          this.pendingFileChangeEmissions.delete(emission);
+        });
+      this.pendingFileChangeEmissions.add(emission);
       return;
     }
     if (itemId) {

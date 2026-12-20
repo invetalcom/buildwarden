@@ -364,6 +364,25 @@ export const RunDetailScreen = ({ runId, segment }: { runId: string; segment: Ru
         <div ref={chatTranscriptRef} className="m-scroll flex-1 py-2">
           {chatError ? <InlineError message={chatError} /> : null}
           {runChatStore.error ? <InlineError message={runChatStore.error} onRetry={() => void runChatStore.reload()} /> : null}
+          {visibleRunChat?.historyPage?.hasMore && runChatStore.detail?.chat.id === visibleRunChat.chat.id ? (
+            <button
+              type="button"
+              className="m-tap mx-4 mb-2 block rounded-md border border-[var(--ec-border)] text-xs font-medium text-[var(--ec-muted)] disabled:opacity-60"
+              onClick={() => {
+                const element = chatTranscriptRef.current;
+                const previousHeight = element?.scrollHeight ?? 0;
+                const previousTop = element?.scrollTop ?? 0;
+                void runChatStore.loadEarlierHistory().then(() => {
+                  window.requestAnimationFrame(() => {
+                    if (element) element.scrollTop = previousTop + (element.scrollHeight - previousHeight);
+                  });
+                });
+              }}
+              disabled={runChatStore.historyLoading}
+            >
+              {runChatStore.historyLoading ? "Loading earlier turns…" : "Load earlier turns"}
+            </button>
+          ) : null}
           {visibleRunChat ? (
             visibleRunChat.steps
               .filter((step) => isVisibleChatStep(step, parseStepMetadata(step.metadataJson)))

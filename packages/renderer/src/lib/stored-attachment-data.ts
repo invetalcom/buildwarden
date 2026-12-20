@@ -108,6 +108,7 @@ const inlineDataUrl = (attachment: ChatAttachmentPayload) =>
 export const useStoredAttachmentPayloads = (
   attachments: readonly StoredChatAttachment[],
   client: AttachmentBlobClient | null | undefined,
+  enabled = true,
 ): DisplayAttachment[] => {
   const [version, settle] = useReducer((value: number) => value + 1, 0);
   const blobKeys = attachments
@@ -115,13 +116,16 @@ export const useStoredAttachmentPayloads = (
     .join("\n");
 
   useEffect(() => {
-    if (!client || !blobKeys) return;
+    if (!enabled || !client || !blobKeys) return;
     const acquired = blobKeys.split("\n").map((key) => {
       const [blobId = "", mimeType = ""] = key.split("\u0000");
       return acquire(client, blobId, mimeType, settle);
     });
+    if (acquired.some((key) => entries.get(key)?.settled)) {
+      settle();
+    }
     return () => acquired.forEach(release);
-  }, [blobKeys, client]);
+  }, [blobKeys, client, enabled]);
 
   return useMemo(() => attachments.map((attachment): DisplayAttachment => {
     if (attachment.dataBase64 !== undefined) {
@@ -137,9 +141,9 @@ export const useStoredAttachmentPayloads = (
     };
     if (entry?.value) return { ...base, url: entry.value.url, status: "ready" };
     return { ...base, url: "", status: client && (!entry || !entry.settled) ? "loading" : "missing" };
-    // `version` re-reads the cache after a load settles.
+    // `enabled` and `version` re-read the cache when loading turns on or settles.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }), [attachments, client, version]);
+  }), [attachments, client, enabled, version]);
 };
 
 /** Test hook: forget cached files between tests. */

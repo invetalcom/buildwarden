@@ -1,5 +1,5 @@
 import { ResponseCitationAttachment } from "./ResponseCitationAttachment";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { StoredChatAttachment } from "@buildwarden/shared";
 import { Download, FileAudio, FileText, MousePointer2 } from "lucide-react";
 import { AttachmentPreviewDialog } from "./attachment-preview-dialog";
@@ -341,6 +341,8 @@ interface StoredChatAttachmentsProps {
   prominentMedia?: boolean;
   /** `annotations` leaves the plain files out: only referenced page elements and cited answers show. */
   only?: "annotations";
+  /** Defers external blob IPC until this attachment group approaches the viewport. */
+  lazyLoad?: boolean;
 }
 
 export const StoredChatAttachments = ({
@@ -349,10 +351,30 @@ export const StoredChatAttachments = ({
   compact = false,
   prominentMedia = false,
   only,
+  lazyLoad = false,
 }: StoredChatAttachmentsProps) => {
   const [expandedImage, setExpandedImage] = useState<DisplayAttachment | null>(null);
   const [expandedPdf, setExpandedPdf] = useState<DisplayAttachment | null>(null);
-  const attachments = useStoredAttachmentPayloads(storedAttachments, useOptionalBuildWardenClient());
+  const containerRef = useRef<HTMLDivElement>(null);
+  const hasExternalBlobs = useMemo(() => storedAttachments.some((attachment) => Boolean(attachment.blobId && attachment.dataBase64 === undefined)), [storedAttachments]);
+  const [visible, setVisible] = useState(() => !lazyLoad || !hasExternalBlobs || typeof IntersectionObserver === "undefined");
+  useEffect(() => {
+    if (!lazyLoad || !hasExternalBlobs || visible || typeof IntersectionObserver === "undefined") return;
+    const node = containerRef.current;
+    if (!node) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setVisible(true);
+          observer.disconnect();
+        }
+      },
+      { rootMargin: "300px 0px" },
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [hasExternalBlobs, lazyLoad, visible]);
+  const attachments = useStoredAttachmentPayloads(storedAttachments, useOptionalBuildWardenClient(), visible);
 
   if (attachments.length === 0 && fallbackNames.length === 0) {
     return null;
@@ -373,7 +395,7 @@ export const StoredChatAttachments = ({
 
   return (
     <>
-      <div className={compact ? "mt-1.5 space-y-2" : "mt-2 space-y-2"}>
+      <div ref={containerRef} className={compact ? "mt-1.5 space-y-2" : "mt-2 space-y-2"}>
         {browserItems.length > 0 ? (
           <section className="overflow-hidden rounded-lg border border-[var(--ec-accent-ring)] bg-[color:var(--ec-panel-soft)] shadow-sm">
             <div className="flex items-center justify-between border-b border-[color:var(--ec-border)] px-2 py-1.5">

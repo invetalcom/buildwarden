@@ -78,19 +78,24 @@ export class ChatService extends AppService<
     const model = this.db.getModel(input.modelId);
     assertModelBelongsToProvider(model, provider);
     const executionOptions = resolveProviderExecutionOptions(provider, input);
-    const apiKey = await this.secrets.readSecret(provider.apiKeyRef);
+    const userText = input.prompt.trim();
+    const attachmentNames = input.attachments?.map((a) => a.fileName) ?? [];
+    if (!userText && attachmentNames.length === 0) {
+      throw new Error("Enter a message or attach at least one file.");
+    }
+
+    const [apiKey, nativeCommand] = await Promise.all([
+      this.secrets.readSecret(provider.apiKeyRef),
+      !input.attachments?.length && userText.startsWith("/")
+        ? this.services.providerAccounts.startsWithNativeCommand({ modelId: model.id, projectId: null, context: "chat" }, userText)
+        : Promise.resolve(false),
+    ]);
 
     if (apiKey === null && !providerAllowsMissingApiKey(provider)) {
       throw new Error("The provider API key could not be resolved from secure storage.");
     }
 
     validateChatAttachmentPayloads(input.attachments);
-
-    const userText = input.prompt.trim();
-    const attachmentNames = input.attachments?.map((a) => a.fileName) ?? [];
-    if (!userText && attachmentNames.length === 0) {
-      throw new Error("Enter a message or attach at least one file.");
-    }
 
     const displayPrompt =
       userText ||
@@ -103,8 +108,6 @@ export class ChatService extends AppService<
 
     return this.withStartingChat(chat.id, async () => {
       await this.recordInitialMessage(chat, userText, input, executionOptions);
-      const nativeCommand = !input.attachments?.length &&
-        await this.services.providerAccounts.startsWithNativeCommand({ modelId: model.id, projectId: null, context: "chat" }, userText);
       await this.startTurn(chat, provider, model, apiKey ?? "", false, userText, input.attachments, executionOptions, userText, nativeCommand);
       return this.db.getChat(chat.id);
     });
@@ -178,16 +181,22 @@ export class ChatService extends AppService<
 
   async getEarlierChatHistory(chatId: string, request: UserAnchoredHistoryPageRequest): Promise<ChatHistoryPage> {
     const history = this.db.getEarlierChatHistory(chatId, request);
-    return { ...history, steps: previewLargeStepContents(history.steps) };
+    const steps = history.steps.filter((step) => parseMetadataRecord(step.metadataJson).source !== RUN_CHAT_CONTEXT_SOURCE);
+    return { ...history, steps: previewLargeStepContents(steps) };
   }
 
   async getRunChat(runId: string): Promise<ChatDetail | null> {
     const chat = this.db.getLatestChatForRun(runId);
     if (!chat) return null;
-    const detail = this.db.getChatDetail(chat.id);
+    const history = this.db.getInitialChatHistory(chat.id, { skipExistenceCheck: true });
     // The run context (up to ~94 KB of run output and diff) is for the model; transcripts hide it.
-    const steps = detail.steps.filter((step) => parseMetadataRecord(step.metadataJson).source !== RUN_CHAT_CONTEXT_SOURCE);
-    return { ...detail, steps: previewLargeStepContents(steps) };
+    const steps = history.steps.filter((step) => parseMetadataRecord(step.metadataJson).source !== RUN_CHAT_CONTEXT_SOURCE);
+    return {
+      chat,
+      steps: previewLargeStepContents(steps),
+      queuedFollowUps: this.db.listQueuedFollowUps("chat", chat.id),
+      historyPage: history.page,
+    };
   }
 
   private async buildRunChatContextForRun(runId: string): Promise<string> {
@@ -294,18 +303,17 @@ export class ChatService extends AppService<
     const provider = this.db.getProviderAccount(model.providerAccountId);
     using _providerCliStart = this.services.providerRuntime.reserveProviderCliStart(provider.providerType);
     const executionOptions = resolveProviderExecutionOptions(provider, input);
-    const apiKey = await this.secrets.readSecret(provider.apiKeyRef);
-
-    if (apiKey === null && !providerAllowsMissingApiKey(provider)) {
-      throw new Error("The provider API key could not be resolved from secure storage.");
-    }
-
     validateChatAttachmentPayloads(input.attachments);
 
     const userText = input.prompt.trim();
     const attachmentNames = input.attachments?.map((a) => a.fileName) ?? [];
     if (!userText && attachmentNames.length === 0) {
       throw new Error("Enter a message or attach at least one file.");
+    }
+
+    const apiKey = await this.secrets.readSecret(provider.apiKeyRef);
+    if (apiKey === null && !providerAllowsMissingApiKey(provider)) {
+      throw new Error("The provider API key could not be resolved from secure storage.");
     }
 
     const contextBlock = await this.buildRunChatContextForRun(runId);
@@ -446,7 +454,7 @@ export class ChatService extends AppService<
   }
 
   async listChats(): Promise<ChatRecord[]> {
-    return this.db.listAllChats("standalone");
+    return this.db.listAllChats("standalone", 500);
   }
 
   async searchChats(query: string): Promise<string[]> {

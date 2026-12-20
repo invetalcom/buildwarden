@@ -5,25 +5,10 @@ import { basename, resolve } from "node:path";
 import { isTextLikeFileName, type RunMode, type RunWorkspaceVcs } from "@buildwarden/shared";
 import { createRunToolContext } from "./run-tools";
 
-/** Rough token estimate if `countTokens` fails (rare). */
+/** Fast character-based token estimate for budgeting the initial repo summary without loading ~2 MB BPE tables. */
 const charsToApproxTokens = (chars: number) => Math.max(1, Math.ceil(chars / 4));
 
-// The tokenizer's encoding tables are ~2 MB of code and ~16 MB of heap. Load them only when a run
-// builds its initial context, not whenever a run worker starts.
-let countTokens: ((text: string) => number) | undefined;
-let tokenizerLoad: Promise<void> | undefined;
-const loadTokenizer = (): Promise<void> => tokenizerLoad ??= import("gpt-tokenizer").then(
-  (module) => { countTokens = module.countTokens; },
-  () => { /* The character estimate stays in use. */ },
-);
-
-const estimateContextTokens = (text: string): number => {
-  try {
-    return countTokens ? countTokens(text) : charsToApproxTokens(text.length);
-  } catch {
-    return charsToApproxTokens(text.length);
-  }
-};
+const estimateContextTokens = (text: string): number => charsToApproxTokens(text.length);
 const logContextStats = (mode: RunMode, text: string): void => {
   if (process.env.BUILDWARDEN_LOG_REPO_CONTEXT !== "1") {
     return;
@@ -528,8 +513,6 @@ export const buildInitialRepoContext = async (
   const profile = withModelBudget(mode, normalizedOptions.modelId);
   const toolContext = createRunToolContext(worktreePath, mode);
   const promptHints = extractPromptPathHints(normalizedOptions.prompt ?? "");
-  // Budgeting below counts tokens synchronously; load the tokenizer alongside the tool reads.
-  const tokenizerReady = loadTokenizer();
 
   const gitStatusPromise =
     workspaceVcs === "git"
@@ -555,7 +538,6 @@ export const buildInitialRepoContext = async (
     workspaceYamlPreviewPromise,
     listWorkspaceFiles(worktreePath, workspaceVcs).catch(() => []),
   ]);
-  await tokenizerReady;
   const withoutLineNumbers = (result: InitialToolResult): InitialToolResult =>
     result ? { ...result, content: stripReadFileLineNumbers(result.content) } : null;
   const packageJsonPreview = withoutLineNumbers(rawPackageJsonPreview);

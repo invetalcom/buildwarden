@@ -10,6 +10,7 @@ import {
   type ProjectLabThreadRecord,
   type RunDeletionImpact,
   type RunRecord,
+  type WorktreeInfo,
 } from "@buildwarden/shared";
 import { buildDataRetentionCleanupPlan, type DataRetentionCleanupPlan, retentionRootRunId } from "../data-retention";
 import { deleteFolderSnapshot } from "../folder-diff";
@@ -424,10 +425,30 @@ export class RunDeletionService extends AppService<
     }
   }
 
-  private async removeRunWorktreeForDeletion(repoPath: string, run: RunRecord, branchName: string | undefined): Promise<void> {
+  private async removeRunWorktreeForDeletion(
+    repoPath: string,
+    run: RunRecord,
+    branchName: string | undefined,
+    knownRegisteredWorktrees?: WorktreeInfo[],
+  ): Promise<void> {
     for (let attempt = 0; ; attempt += 1) {
       try {
-        await this.gitService.removeWorktree(repoPath, run.worktreePath, branchName, this.services.workspaceGuard.getConfiguredWorktreeRoot());
+        if (attempt === 0 && knownRegisteredWorktrees) {
+          await this.gitService.removeWorktree(
+            repoPath,
+            run.worktreePath,
+            branchName,
+            this.services.workspaceGuard.getConfiguredWorktreeRoot(),
+            { knownRegisteredWorktrees },
+          );
+        } else {
+          await this.gitService.removeWorktree(
+            repoPath,
+            run.worktreePath,
+            branchName,
+            this.services.workspaceGuard.getConfiguredWorktreeRoot(),
+          );
+        }
         return;
       } catch (error) {
         const retryDelay = WORKTREE_CLEANUP_RETRY_DELAYS_MS[attempt];
@@ -509,7 +530,7 @@ export class RunDeletionService extends AppService<
     repoPath: string,
     run: RunRecord,
     context: "run" | "project",
-    options: { preserveBranch?: boolean } = {},
+    options: { preserveBranch?: boolean; knownRegisteredWorktrees?: WorktreeInfo[] } = {},
   ): Promise<void> {
     // Project and orchestration deletions call this directly; no turn may start until it is done.
     using _removal = this.services.activeWorkers.holdRunRemoval(run.id);
@@ -532,7 +553,7 @@ export class RunDeletionService extends AppService<
     if (run.workspaceType === "worktree") {
       const ownedBranch = this.services.runBranches.getOwnedRunBranchForDeletion(run, options);
       try {
-        await this.removeRunWorktreeForDeletion(repoPath, run, ownedBranch);
+        await this.removeRunWorktreeForDeletion(repoPath, run, ownedBranch, options.knownRegisteredWorktrees);
       } catch (error) {
         const [worktreeRegistered, gitMetadataPresent, branchPresent] = await Promise.all([
           this.gitService.isWorktreeRegistered(repoPath, run.worktreePath).catch(() => true),

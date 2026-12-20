@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "
 import type { ChatDetail, ChatEvent } from "@buildwarden/shared";
 import type { BuildWardenClient } from "./buildwarden-client-core";
 import { applyLiveChatEventToDetail, chatEventNeedsDetailRefresh, isTerminalChatEvent, mergeOrderedRecords, readQueuedFollowUpsFromEvent } from "./live-state";
+import { replaceEqualDeep } from "./structural-sharing";
 import { useStableCallback } from "./use-stable-callback";
 
 const RECENT_CHAT_LIMIT = 6;
@@ -61,14 +62,17 @@ export const useChatDetail = (
   const notifyEvent = useStableCallback(onEvent);
 
   const publish = useCallback((id: string, entry: CachedChat) => {
+    const previous = cache.entries.get(id);
+    const nextDetail = previous ? replaceEqualDeep(previous.detail, entry.detail) : entry.detail;
+    const unchanged = previous !== undefined && previous.expanded === entry.expanded && nextDetail === previous.detail;
     cache.entries.delete(id);
-    cache.entries.set(id, entry);
+    cache.entries.set(id, unchanged ? previous : { ...entry, detail: nextDetail });
     while (cache.entries.size > RECENT_CHAT_LIMIT) {
       const oldest = [...cache.entries.keys()].find((key) => key !== selectedId.current);
       if (!oldest) break;
       cache.entries.delete(oldest);
     }
-    if (mounted.current && selectedId.current === id) cache.notify();
+    if (!unchanged && mounted.current && selectedId.current === id) cache.notify();
   }, [cache, selectedId]);
 
   const clearRefresh = useCallback((id: string) => {

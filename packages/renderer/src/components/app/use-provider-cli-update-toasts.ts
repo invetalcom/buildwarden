@@ -43,11 +43,12 @@ const isAnnounceable = (snapshot: ProviderCliUpdateSnapshot, status: ProviderCli
 export const useProviderCliUpdateToasts = (
   client: BuildWardenClient | null | undefined,
   onError: (message: string) => void,
+  enabled = true,
 ) => {
   const [snapshot, setSnapshot] = useState<ProviderCliUpdateSnapshot | null>(null);
   const [visibleKeys, setVisibleKeys] = useState<string[]>([]);
   const [updatingType, setUpdatingType] = useState<ProviderCliUpdateProviderType | null>(null);
-  const active = Boolean(client && client.capabilities.settings);
+  const active = Boolean(enabled && client && client.capabilities.settings);
 
   useEffect(() => {
     if (!client || !active) return;

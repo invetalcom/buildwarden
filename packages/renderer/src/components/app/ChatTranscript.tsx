@@ -1,4 +1,5 @@
-import { forwardRef, memo, useCallback, useMemo, useRef, useState, type Ref } from "react";
+import { forwardRef, memo, useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject, type Ref } from "react";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import { ResponseCitationContext } from "../../lib/response-citation-context";
 import { revealRenderedResponse, type ResponseCitation } from "../../lib/response-citation";
 import {
@@ -11,6 +12,7 @@ import { isVisibleChatStep } from "../../lib/chat-transcript";
 import { ChatTranscriptEntryView } from "./chat-transcript-entry";
 import { writeClipboardText } from "../../lib/clipboard";
 import { parseStepMetadataJson as safeParseMetadata } from "../../lib/parse-step-metadata";
+import { readUserInputQuestions } from "../../logic";
 
 export type ChatTranscriptItem = {
   id: string;
@@ -49,6 +51,8 @@ export const collapseChatSubagentEntries = (entries: ChatTranscriptEntry[]): Cha
   return out;
 };
 
+const VIRTUALIZE_THRESHOLD = 16;
+
 export const ChatTranscript = memo(forwardRef<
   HTMLDivElement,
   {
@@ -59,6 +63,8 @@ export const ChatTranscript = memo(forwardRef<
     active?: boolean;
     showLoading?: boolean;
     loadingLabel?: string;
+    virtualized?: boolean;
+    revealResponseRef?: MutableRefObject<((stepId: string) => boolean) | null>;
     endRef?: Ref<HTMLDivElement>;
     className?: string;
     onCopyOutput?: (text: string, itemId: string) => void | Promise<void>;
@@ -74,6 +80,8 @@ export const ChatTranscript = memo(forwardRef<
       active = false,
       showLoading = false,
       loadingLabel = "Agent is working...",
+      virtualized = false,
+      revealResponseRef,
       endRef,
       className,
       onCopyOutput,
@@ -96,7 +104,6 @@ export const ChatTranscript = memo(forwardRef<
         }
       } else if (ref) ref.current = node;
     }, [ref]);
-    const revealResponse = useCallback((stepId: string) => revealRenderedResponse(transcriptRef.current, stepId), []);
 
     const entries = useMemo(
       () =>
@@ -107,6 +114,50 @@ export const ChatTranscript = memo(forwardRef<
         ),
       [items],
     );
+
+    const hasOpenUserInputRequest = useMemo(() => {
+      if (readOnly || !active || !chatId) return false;
+      return entries.some(
+        ({ item, metadata }) =>
+          item.eventType === "user-input-requested" &&
+          metadata.requestStatus === "opened" &&
+          typeof metadata.userInputRequestId === "string" &&
+          readUserInputQuestions(metadata).length > 0,
+      );
+    }, [active, chatId, entries, readOnly]);
+
+    const shouldVirtualize = virtualized && entries.length > VIRTUALIZE_THRESHOLD && !hasOpenUserInputRequest;
+    const rowVirtualizer = useVirtualizer({
+      count: shouldVirtualize ? entries.length : 0,
+      getScrollElement: () => transcriptRef.current,
+      estimateSize: () => 140,
+      overscan: 5,
+      getItemKey: (index) => entries[index]?.item.id ?? index,
+    });
+    const virtualItems = shouldVirtualize ? rowVirtualizer.getVirtualItems() : [];
+    const renderVirtualized = shouldVirtualize && virtualItems.length > 0;
+
+    const revealResponse = useCallback((stepId: string): boolean => {
+      if (renderVirtualized) {
+        const index = entries.findIndex((entry) => entry.item.id === stepId);
+        if (index >= 0) {
+          rowVirtualizer.scrollToIndex(index, { align: "center" });
+          window.requestAnimationFrame(() => revealRenderedResponse(transcriptRef.current, stepId));
+          return true;
+        }
+      }
+      return revealRenderedResponse(transcriptRef.current, stepId);
+    }, [entries, renderVirtualized, rowVirtualizer]);
+
+    useEffect(() => {
+      if (!revealResponseRef) return;
+      revealResponseRef.current = revealResponse;
+      return () => {
+        if (revealResponseRef.current === revealResponse) {
+          revealResponseRef.current = null;
+        }
+      };
+    }, [revealResponse, revealResponseRef]);
 
     const copyOutput = useCallback(
       async (text: string, itemId: string) => {
@@ -134,19 +185,54 @@ export const ChatTranscript = memo(forwardRef<
       <ResponseCitationContext.Provider value={revealResponse}>
       <div ref={setRef} className={`chat-transcript ${readOnly ? "chat-transcript--readonly" : ""} ${className ?? ""}`}>
         {entries.length === 0 && !active && !showLoading ? <p className="text-sm text-[color:var(--ec-muted)]">{emptyMessage}</p> : null}
-        {entries.map(({ item, metadata }) => (
-          <ChatTranscriptEntryView
-            key={item.id}
-            item={item}
-            metadata={metadata}
-            showLoading={active || showLoading}
-            chatId={chatId}
-            canAnswer={!readOnly && active}
-            onCiteResponse={readOnly ? undefined : onCiteResponse}
-            copied={copiedItemId === item.id}
-            onCopyItem={handleCopyEntry}
-          />
-        ))}
+        {renderVirtualized ? (
+          <div style={{ height: `${rowVirtualizer.getTotalSize()}px`, width: "100%", position: "relative" }}>
+            {virtualItems.map((virtualRow) => {
+              const entry = entries[virtualRow.index];
+              if (!entry) return null;
+              const { item, metadata } = entry;
+              return (
+                <div
+                  key={item.id}
+                  data-index={virtualRow.index}
+                  ref={rowVirtualizer.measureElement}
+                  style={{
+                    position: "absolute",
+                    top: 0,
+                    left: 0,
+                    width: "100%",
+                    transform: `translateY(${virtualRow.start}px)`,
+                  }}
+                >
+                  <ChatTranscriptEntryView
+                    item={item}
+                    metadata={metadata}
+                    showLoading={active || showLoading}
+                    chatId={chatId}
+                    canAnswer={!readOnly && active}
+                    onCiteResponse={readOnly ? undefined : onCiteResponse}
+                    copied={copiedItemId === item.id}
+                    onCopyItem={handleCopyEntry}
+                  />
+                </div>
+              );
+            })}
+          </div>
+        ) : (
+          entries.map(({ item, metadata }) => (
+            <ChatTranscriptEntryView
+              key={item.id}
+              item={item}
+              metadata={metadata}
+              showLoading={active || showLoading}
+              chatId={chatId}
+              canAnswer={!readOnly && active}
+              onCiteResponse={readOnly ? undefined : onCiteResponse}
+              copied={copiedItemId === item.id}
+              onCopyItem={handleCopyEntry}
+            />
+          ))
+        )}
         {active || showLoading ? <ChatWorkingIndicator label={loadingLabel} /> : null}
         <div ref={endRef} />
       </div>

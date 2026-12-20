@@ -13,13 +13,14 @@ interface UseRunWorkspaceLayoutsInput {
   buildwarden: DesktopApi | undefined;
   selectedRunId: string | null | undefined;
   setError: Dispatch<SetStateAction<string | null>>;
+  enabled?: boolean;
 }
 
 /**
  * Layouts load once per client and save one run at a time, so they stay out of the
  * app snapshot and a panel change no longer rewrites every run's layout.
  */
-export const useRunWorkspaceLayouts = ({ buildwarden, selectedRunId, setError }: UseRunWorkspaceLayoutsInput) => {
+export const useRunWorkspaceLayouts = ({ buildwarden, selectedRunId, setError, enabled = true }: UseRunWorkspaceLayoutsInput) => {
   const [runWorkspaceShowActivity, setRunWorkspaceShowActivity] = useState(true);
   const [runWorkspaceShowAgents, setRunWorkspaceShowAgents] = useState(false);
   const [runWorkspaceShowValidation, setRunWorkspaceShowValidation] = useState(false);
@@ -56,13 +57,21 @@ export const useRunWorkspaceLayouts = ({ buildwarden, selectedRunId, setError }:
     persistLayoutRef.current = persistLayout;
   }, [persistLayout]);
 
+  const initializedClientRef = useRef<DesktopApi | undefined>(undefined);
+  const loadedClientRef = useRef<DesktopApi | undefined>(undefined);
+
   useEffect(() => {
-    runWorkspaceLayoutsByRunIdRef.current = {};
-    setRunWorkspaceLayoutsByRunId({});
-    pendingLayoutUpdatersRef.current = new Map();
-    removedWhileLoadingRef.current = new Set();
-    layoutsLoadedRef.current = !buildwarden;
-    if (!buildwarden) return;
+    if (initializedClientRef.current !== buildwarden) {
+      initializedClientRef.current = buildwarden;
+      loadedClientRef.current = undefined;
+      runWorkspaceLayoutsByRunIdRef.current = {};
+      setRunWorkspaceLayoutsByRunId({});
+      pendingLayoutUpdatersRef.current = new Map();
+      removedWhileLoadingRef.current = new Set();
+      layoutsLoadedRef.current = !buildwarden;
+    }
+    if (!buildwarden || !enabled || loadedClientRef.current === buildwarden) return;
+    loadedClientRef.current = buildwarden;
     let cancelled = false;
     const applyLoaded = (stored: RunWorkspaceLayoutPreferencesByRunId) => {
       if (cancelled) return;
@@ -89,8 +98,11 @@ export const useRunWorkspaceLayouts = ({ buildwarden, selectedRunId, setError }:
     });
     return () => {
       cancelled = true;
+      if (!layoutsLoadedRef.current) {
+        loadedClientRef.current = undefined;
+      }
     };
-  }, [buildwarden]);
+  }, [buildwarden, enabled]);
 
   const selectedLayout = useMemo<RunWorkspaceLayoutPreference>(() => {
     if (!selectedRunId || typeof selectedRunId !== "string") {

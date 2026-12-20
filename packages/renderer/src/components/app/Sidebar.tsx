@@ -80,6 +80,8 @@ interface SidebarProps {
   attentionInboxSetting?: string;
   /** False when the inbox trigger lives in the custom window title bar instead. */
   showAttentionInbox?: boolean;
+  /** Defers the initial inbox read until the first snapshot has arrived. */
+  deferAttentionInboxLoad?: boolean;
   /** Hidden where the title bar already carries the sidebar toggle, so the toggle never moves. */
   showCollapseToggle?: boolean;
   /** The sidebar ends beside the status bar: its bottom row of icons takes the bar's height so the two line up. */
@@ -242,6 +244,7 @@ const SidebarComponent = ({
   settingsSelected,
   attentionInboxSetting,
   showAttentionInbox = true,
+  deferAttentionInboxLoad = false,
   showCollapseToggle = true,
   footerAlignsWithStatusBar = false,
   selectedProjectId,
@@ -605,7 +608,7 @@ const SidebarComponent = ({
           {workspaceLinks.map((link) => (
             <SidebarUtilityButton key={link.label} {...link} collapsed={collapsed} />
           ))}
-          {showAttentionInbox && parseAttentionInboxSettings(attentionInboxSetting).enabled && <AttentionInbox key={attentionInboxSetting} client={buildwarden} compact={collapsed} triggerVariant="sidebar" onOpenRun={onSelectRun} />}
+          {showAttentionInbox && parseAttentionInboxSettings(attentionInboxSetting).enabled && <AttentionInbox settingsKey={attentionInboxSetting} deferInitialLoad={deferAttentionInboxLoad} client={buildwarden} compact={collapsed} triggerVariant="sidebar" onOpenRun={onSelectRun} />}
           {(buildwarden.capabilities.settings || instanceContext) && (
             <SidebarUtilityButton label="Settings" icon={Settings} selected={settingsSelected} onClick={onOpenSettings} collapsed={collapsed} />
           )}
@@ -774,7 +777,7 @@ const SidebarComponent = ({
         {workspaceLinks.map((link) => (
           <SidebarUtilityButton key={link.label} {...link} collapsed={collapsed} />
         ))}
-        {showAttentionInbox && parseAttentionInboxSettings(attentionInboxSetting).enabled && <AttentionInbox key={attentionInboxSetting} client={buildwarden} compact={collapsed} triggerVariant="sidebar" onOpenRun={onSelectRun} />}
+        {showAttentionInbox && parseAttentionInboxSettings(attentionInboxSetting).enabled && <AttentionInbox settingsKey={attentionInboxSetting} deferInitialLoad={deferAttentionInboxLoad} client={buildwarden} compact={collapsed} triggerVariant="sidebar" onOpenRun={onSelectRun} />}
         {(buildwarden.capabilities.settings || instanceContext) && (
           <SidebarUtilityButton label="Settings" icon={Settings} selected={settingsSelected} onClick={onOpenSettings} collapsed={collapsed} />
         )}

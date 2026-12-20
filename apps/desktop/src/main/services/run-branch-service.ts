@@ -85,10 +85,10 @@ export class RunBranchService extends AppService<
   async commitRun(runId: string, message: string): Promise<void> {
     const initialRun = this.db.getRun(runId);
     this.services.workspaceGuard.requireGitRun(initialRun, "Committing");
-    return this.services.workspaceGuard.serializeProjectBranchMutation(initialRun.projectId, () => this.commitRunUnlocked(runId, message));
+    await this.services.workspaceGuard.serializeProjectBranchMutation(initialRun.projectId, () => this.commitRunUnlocked(runId, message));
   }
 
-  async commitRunUnlocked(runId: string, message: string): Promise<void> {
+  async commitRunUnlocked(runId: string, message: string, options?: { skipIfClean?: boolean }): Promise<boolean> {
     const run = this.db.getRun(runId);
     this.services.workspaceGuard.requireGitRun(run, "Committing");
 
@@ -101,6 +101,7 @@ export class RunBranchService extends AppService<
     }
 
     if (!(await this.gitService.hasChanges(run.worktreePath))) {
+      if (options?.skipIfClean) return false;
       throw new Error("There are no changes to commit for this run.");
     }
 
@@ -125,6 +126,7 @@ export class RunBranchService extends AppService<
     });
     this.services.tasks.markLinkedRunTaskInReview(run);
     this.services.runForge.syncRunForgeRequestInBackground(run.id, true);
+    return true;
   }
 
   async suggestCommitMessage(runId: string): Promise<string> {

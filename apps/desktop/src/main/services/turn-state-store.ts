@@ -300,7 +300,11 @@ export class TurnStateStore extends AppService {
    * Captures the restore point of the prompt `startAttempt` is about to send. A stopped attempt writes
    * nothing: a follow-up sent after the stop may already own the run's restore point.
    */
-  async capturePromptRestorePoint(runId: string, commandType: "initial" | "follow-up", startAttempt?: RunStartAttempt): Promise<void> {
+  async capturePromptRestorePoint(
+    runId: string,
+    commandType: "initial" | "follow-up",
+    startAttempt?: RunStartAttempt,
+  ): Promise<void> {
     const stopped = () => startAttempt?.cancelled === true;
     const run = this.db.getRun(runId);
     if (stopped()) return;

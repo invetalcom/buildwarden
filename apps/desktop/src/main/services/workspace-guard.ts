@@ -149,11 +149,14 @@ export class WorkspaceGuard extends AppService<"activeWorkers"> {
   }
 
   wasRunPromotedToProject(runId: string): boolean {
-    const metadataRows =
+    if (typeof this.db.hasRunPromotedToProject === "function") {
+      return this.db.hasRunPromotedToProject(runId);
+    }
+    const metadataList =
       typeof this.db.listRunStepMetadataWithKey === "function"
         ? this.db.listRunStepMetadataWithKey(runId, "promotedToProject")
         : this.db.getRunSteps(runId).map((step) => step.metadataJson || "{}");
-    return metadataRows.some((metadataJson) => {
+    return metadataList.some((metadataJson) => {
       try {
         const metadata = JSON.parse(metadataJson) as Record<string, unknown>;
         return metadata.promotedToProject === true;
