@@ -1,4 +1,4 @@
-import { useRef, type ReactNode } from "react";
+import { useCallback, useRef, type ReactNode } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import type { RunHistoryCategoryGroup } from "./run-history-categories";
 import type { RunHierarchyRow } from "./run-hierarchy";
@@ -19,12 +19,14 @@ export const VirtualRunHistoryList = ({ items, renderRow, renderCategory }: Read
   renderCategory: (group: RunHistoryCategoryGroup) => ReactNode;
 }>) => {
   const scrollContainerRef = useRef<HTMLDivElement>(null);
+  // A new function here makes the virtualizer lay out every row again, on each scroll step.
+  const getItemKey = useCallback((index: number) => items[index]?.key ?? index, [items]);
   const virtualizer = useVirtualizer({
     count: items.length,
     getScrollElement: () => scrollContainerRef.current,
     estimateSize: (index) => (items[index]?.kind === "category" ? CATEGORY_ROW_ESTIMATE_PX : RUN_ROW_ESTIMATE_PX) + (items[index]?.gap ? GAP_PX : 0),
     overscan: 8,
-    getItemKey: (index) => items[index]?.key ?? index,
+    getItemKey,
     // The list is measured after the first render; until then, assume it is as tall as the window.
     initialRect: { width: window.innerWidth, height: window.innerHeight },
   });
