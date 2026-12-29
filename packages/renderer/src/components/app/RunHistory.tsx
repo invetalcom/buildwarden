@@ -12,10 +12,8 @@ import type { RunHierarchyRow } from "./run-hierarchy";
 import { RunListSelectionToolbar } from "./RunListSelectionToolbar";
 import { EMPTY_RUN_ORGANIZATION } from "./sidebar-run-sections";
 import { buildRunHistoryCategories, runHistoryCategories, type RunHistoryCategoryGroup } from "./run-history-categories";
-import { VirtualRunHistoryList, type RunHistoryItem } from "./VirtualRunHistoryList";
+import { RunHistoryList, type RunHistoryItem } from "./RunHistoryList";
 
-/** Shorter lists stay whole in the page. */
-const VIRTUALIZE_THRESHOLD = 60;
 const HISTORY_VIEW_KEY = "buildwarden:run-history-view";
 type HistoryView = "flat" | "categories";
 const readHistoryView = (): HistoryView => {
@@ -213,17 +211,8 @@ export const RunHistory = ({ runs, orchestratedRuns, knownPrimaryRuns = runs, or
         </div>
       </CardHeader>
       <CardContent className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-b-xl p-0">
-        {treeRows.length === 0 ? <EmptyRunList hasRunSearch={hasRunSearch} hasRuns={totalRunCount > 0} readOnly={readOnly} title={emptyTitle} description={emptyDescription} /> : historyItems.length > VIRTUALIZE_THRESHOLD ? (
-          <VirtualRunHistoryList items={historyItems} renderRow={renderRow} renderCategory={(group) => <CategoryHeader group={group} />} />
-        ) : (
-          <div className="app-scrollbar min-h-0 flex-1 space-y-0.5 overflow-y-auto p-1.5">
-            {view === "flat" ? treeRows.map(renderRow) : categoryGroups.map((group) => (
-              <section key={group.id} aria-label={`${group.name} runs`} data-run-history-category={group.id}>
-                <CategoryHeader group={group} />
-                {group.rows.map(renderRow)}
-              </section>
-            ))}
-          </div>
+        {treeRows.length === 0 ? <EmptyRunList hasRunSearch={hasRunSearch} hasRuns={totalRunCount > 0} readOnly={readOnly} title={emptyTitle} description={emptyDescription} /> : (
+          <RunHistoryList items={historyItems} renderRow={renderRow} renderCategory={(group) => <CategoryHeader group={group} />} />
         )}
       </CardContent>
     </Card>

@@ -1,5 +1,6 @@
 import { useCallback, useRef, type ReactNode } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
+import { cn } from "../../lib/cn";
 import type { RunHistoryCategoryGroup } from "./run-history-categories";
 import type { RunHierarchyRow } from "./run-hierarchy";
 
@@ -8,6 +9,8 @@ export type RunHistoryItem =
   | { kind: "category"; key: string; group: RunHistoryCategoryGroup; gap: boolean }
   | { kind: "run"; key: string; row: RunHierarchyRow; group: RunHistoryCategoryGroup | null; gap: boolean };
 
+/** Shorter lists stay whole in the page. */
+const VIRTUALIZE_THRESHOLD = 60;
 const RUN_ROW_ESTIMATE_PX = 62;
 const CATEGORY_ROW_ESTIMATE_PX = 34;
 const GAP_PX = 2;
@@ -23,17 +26,21 @@ const groupByCategory = <T extends { item: RunHistoryItem }>(rows: readonly T[])
   return groups;
 };
 
-/** The scrolling run list for long histories: only the rows near the visible part are in the page. */
-export const VirtualRunHistoryList = ({ items, renderRow, renderCategory }: Readonly<{
+/**
+ * The scrolling run list. Of a long history, only the rows near the visible part are in the page. Both
+ * sizes use the same elements, so expanding a run past the limit keeps the scroll position and focus.
+ */
+export const RunHistoryList = ({ items, renderRow, renderCategory }: Readonly<{
   items: readonly RunHistoryItem[];
   renderRow: (row: RunHierarchyRow) => ReactNode;
   renderCategory: (group: RunHistoryCategoryGroup) => ReactNode;
 }>) => {
   const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const virtualized = items.length > VIRTUALIZE_THRESHOLD;
   // A new function here makes the virtualizer lay out every row again, on each scroll step.
   const getItemKey = useCallback((index: number) => items[index]?.key ?? index, [items]);
   const virtualizer = useVirtualizer({
-    count: items.length,
+    count: virtualized ? items.length : 0,
     getScrollElement: () => scrollContainerRef.current,
     estimateSize: (index) => (items[index]?.kind === "category" ? CATEGORY_ROW_ESTIMATE_PX : RUN_ROW_ESTIMATE_PX) + (items[index]?.gap ? GAP_PX : 0),
     overscan: 8,
@@ -41,24 +48,26 @@ export const VirtualRunHistoryList = ({ items, renderRow, renderCategory }: Read
     // The list is measured after the first render; until then, assume it is as tall as the window.
     initialRect: { width: window.innerWidth, height: window.innerHeight },
   });
-  const visibleRows = virtualizer.getVirtualItems().flatMap(({ index, start }) => {
-    const item = items[index];
-    return item ? [{ item, index, start }] : [];
-  });
+  const visibleRows: { item: RunHistoryItem; index: number; start?: number }[] = virtualized
+    ? virtualizer.getVirtualItems().flatMap(({ index, start }) => {
+      const item = items[index];
+      return item ? [{ item, index, start }] : [];
+    })
+    : items.map((item, index) => ({ item, index }));
   const renderItem = ({ item, index, start }: (typeof visibleRows)[number]) => (
     <div
       key={item.key}
       data-index={index}
-      ref={virtualizer.measureElement}
-      className={item.gap ? "absolute top-0 left-0 w-full pb-0.5" : "absolute top-0 left-0 w-full"}
-      style={{ transform: `translateY(${String(start)}px)` }}
+      ref={virtualized ? virtualizer.measureElement : undefined}
+      className={cn(item.gap && "pb-0.5", virtualized && "absolute top-0 left-0 w-full")}
+      style={start === undefined ? undefined : { transform: `translateY(${String(start)}px)` }}
     >
       {item.kind === "category" ? renderCategory(item.group) : renderRow(item.row)}
     </div>
   );
   return (
     <div ref={scrollContainerRef} className="app-scrollbar min-h-0 flex-1 overflow-y-auto p-1.5">
-      <div className="relative w-full" style={{ height: `${String(virtualizer.getTotalSize())}px` }}>
+      <div className="relative w-full" style={virtualized ? { height: `${String(virtualizer.getTotalSize())}px` } : undefined}>
         {groupByCategory(visibleRows).map(({ group, rows }) => group ? (
           <section key={group.id} aria-label={`${group.name} runs`} data-run-history-category={group.id}>{rows.map(renderItem)}</section>
         ) : rows.map(renderItem))}

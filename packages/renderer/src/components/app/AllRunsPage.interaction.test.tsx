@@ -230,6 +230,43 @@ describe("AllRunsPage hierarchy", () => {
     expect(onDeleteRuns.mock.calls[0]?.[0]).toHaveLength(300);
   });
 
+  it.each(["Flat", "Categories"])("keeps the scroll position and focus when the %s list grows past the size kept whole", async (view) => {
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(580);
+    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(64);
+    localStorage.setItem("buildwarden:run-history-view", view.toLowerCase());
+    // The category header is a row of its own.
+    const runs = Array.from({ length: view === "Flat" ? 60 : 59 }, (_, index) => runRecord({
+      id: `run-${String(index)}`, prompt: `Task ${String(index)}`, updatedAt: new Date(Date.UTC(2026, 7, 9) - index * 60_000).toISOString(),
+    }));
+    const subagent = { ...child, parentRunId: "run-55", rootRunId: "run-55" };
+    container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+    await act(async () => root?.render(<AllRunsPage projects={[{ ...projects[0]!, runs, orchestratedRuns: [subagent] }]} onSelectRun={vi.fn()} />));
+    const scroller = container.querySelector(".app-scrollbar")!;
+    const toggle = container.querySelector<HTMLButtonElement>('[data-run-hierarchy-toggle="run-55"]')!;
+    await act(async () => {
+      scroller.scrollTop = 3_200;
+      scroller.dispatchEvent(new Event("scroll"));
+      toggle.focus();
+    });
+    const expectUnmoved = () => {
+      expect(container!.querySelector(".app-scrollbar")).toBe(scroller);
+      expect(scroller.scrollTop).toBe(3_200);
+      expect(document.activeElement).toBe(toggle);
+    };
+
+    await act(async () => toggle.click());
+    expect(container.querySelector('[data-run-hierarchy-run="child-run"]')).not.toBeNull();
+    expect(container.querySelector('[data-run-hierarchy-run="run-0"]')).toBeNull();
+    expectUnmoved();
+
+    await act(async () => toggle.click());
+    expect(container.querySelector('[data-run-hierarchy-run="child-run"]')).toBeNull();
+    expect(container.querySelector('[data-run-hierarchy-run="run-0"]')).not.toBeNull();
+    expectUnmoved();
+  });
+
   it("selects visible runs and sends one batch to the deletion flow", async () => {
     const onSelectRun = vi.fn();
     const onDeleteRuns = vi.fn<(runs: RunListItem[]) => Promise<boolean>>().mockResolvedValue(true);
