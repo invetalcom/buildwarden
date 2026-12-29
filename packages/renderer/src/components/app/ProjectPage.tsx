@@ -21,26 +21,32 @@ import type {
   UnifiedProviderFamily,
   UpdateProjectTaskInput,
 } from "@buildwarden/shared";
-import { lazy, Suspense, useMemo } from "react";
+import { Suspense, useMemo } from "react";
 import type { RunComposerSubmission } from "../../lib/run-batch";
 import { cn } from "../../lib/cn";
 import { Spinner } from "../ui/motion";
+import { useOptionalBuildWardenClient } from "../../lib/buildwarden-client";
+import { lazyWithPreload, useIdlePreload } from "../../lib/lazy-with-preload";
 import { LazyPanelErrorBoundary } from "./lazy-panel-error-boundary";
 import { ProjectOverviewTab } from "./ProjectOverviewTab";
 import type { ProjectForgeTabProps } from "./ProjectForgeTab";
 import type { ProjectPageTab } from "./project-page-tabs";
 import type { ProjectRunStats } from "./ProjectStatisticsCard";
 
-// Overview opens with the project; every other tab loads the first time it is opened.
-const ProjectForLaterTab = lazy(() => import("./ProjectForLaterTab").then((m) => ({ default: m.ProjectForLaterTab })));
-const ProjectAiInsightsHistoryPage = lazy(() => import("./ProjectAiInsightsHistoryPage").then((m) => ({ default: m.ProjectAiInsightsHistoryPage })));
-const ProjectLabTab = lazy(() => import("./ProjectLabTab").then((m) => ({ default: m.ProjectLabTab })));
-const ProjectLoopsTab = lazy(() => import("./ProjectLoopsTab").then((m) => ({ default: m.ProjectLoopsTab })));
-const ProjectBranchesPage = lazy(() => import("./ProjectBranchesPage").then((m) => ({ default: m.ProjectBranchesPage })));
-const ProjectForgeTab = lazy(() => import("./ProjectForgeTab").then((m) => ({ default: m.ProjectForgeTab })));
-const ProjectSettingsPage = lazy(() => import("./ProjectSettingsPage").then((m) => ({ default: m.ProjectSettingsPage })));
-const ProjectTasksTab = lazy(() => import("./ProjectTasksTab").then((m) => ({ default: m.ProjectTasksTab })));
-const ProjectAutomationsPage = lazy(() => import("./ProjectAutomationsPage").then((m) => ({ default: m.ProjectAutomationsPage })));
+// Overview opens with the project; every other tab loads later: the desktop app does so while idle, the web version on first use.
+const ProjectForLaterTab = lazyWithPreload(() => import("./ProjectForLaterTab").then((m) => m.ProjectForLaterTab));
+const ProjectAiInsightsHistoryPage = lazyWithPreload(() => import("./ProjectAiInsightsHistoryPage").then((m) => m.ProjectAiInsightsHistoryPage));
+const ProjectLabTab = lazyWithPreload(() => import("./ProjectLabTab").then((m) => m.ProjectLabTab));
+const ProjectLoopsTab = lazyWithPreload(() => import("./ProjectLoopsTab").then((m) => m.ProjectLoopsTab));
+const ProjectBranchesPage = lazyWithPreload(() => import("./ProjectBranchesPage").then((m) => m.ProjectBranchesPage));
+const ProjectForgeTab = lazyWithPreload(() => import("./ProjectForgeTab").then((m) => m.ProjectForgeTab));
+const ProjectSettingsPage = lazyWithPreload(() => import("./ProjectSettingsPage").then((m) => m.ProjectSettingsPage));
+const ProjectTasksTab = lazyWithPreload(() => import("./ProjectTasksTab").then((m) => m.ProjectTasksTab));
+const ProjectAutomationsPage = lazyWithPreload(() => import("./ProjectAutomationsPage").then((m) => m.ProjectAutomationsPage));
+const PRELOADED_TABS = [
+  ProjectTasksTab, ProjectForgeTab, ProjectBranchesPage, ProjectSettingsPage, ProjectAutomationsPage, ProjectLoopsTab, ProjectLabTab,
+  ProjectForLaterTab, ProjectAiInsightsHistoryPage,
+];
 
 const ProjectTabFallback = () => (
   <div className="flex h-full min-h-24 items-center justify-center gap-2 text-xs text-[var(--ec-muted)]">
@@ -237,6 +243,7 @@ export const ProjectPage = ({
   onOpenChat = ignoreIssueNavigation,
   onOpenTaskBoard = ignoreIssueNavigation,
 }: ProjectPageProps) => {
+  useIdlePreload(PRELOADED_TABS, useOptionalBuildWardenClient()?.capabilities.platform === "electron");
   const defaultTaskModelId = useMemo(() => pickDefaultModelId(modelOptions, runModelId), [modelOptions, runModelId]);
   // Runs moved to For Later still belong to the issue they were started for.
   const issueRuns = useMemo(() => [...project.runs, ...project.forLaterRuns], [project.forLaterRuns, project.runs]);
