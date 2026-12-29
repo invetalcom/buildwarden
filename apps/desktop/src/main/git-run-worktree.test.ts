@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { simpleGit } from "simple-git";
 import { GitService, isSameWorktreePath } from "@buildwarden/git-service";
 
@@ -26,6 +26,7 @@ const createRepository = async (): Promise<{ root: string; repoPath: string; git
 };
 
 afterEach(async () => {
+  vi.unstubAllEnvs();
   await Promise.all(temporaryDirectories.splice(0).map((path) => rm(path, { recursive: true, force: true })));
 });
 
@@ -258,7 +259,12 @@ describe("GitService run worktree lifecycle", () => {
 
   it("checks out in parallel unless the user chose a worker count", async () => {
     const { repoPath, root } = await createRepository();
-    const setConfig = (key: string, value: string) => execFileSync("git", ["config", key, value], { cwd: repoPath, stdio: "pipe" });
+    // Git reads the user's settings from here, so the developer's own ones do not count.
+    const home = join(root, "home");
+    await mkdir(home);
+    vi.stubEnv("HOME", home);
+    vi.stubEnv("XDG_CONFIG_HOME", join(home, ".config"));
+    const setConfig = (...args: string[]) => execFileSync("git", ["config", ...args], { cwd: repoPath, stdio: "pipe" });
     const reportPath = join(root, "workers.txt");
     const hooksPath = join(root, "hooks");
     await mkdir(hooksPath);
@@ -269,16 +275,20 @@ describe("GitService run worktree lifecycle", () => {
       { mode: 0o755 },
     );
     setConfig("core.hooksPath", hooksPath.replaceAll("\\", "/"));
-    const service = new GitService();
+    const workersOfNewWorktree = async (runId: string) => {
+      await new GitService().createWorktreeForRun(repoPath, "Project", runId, "main", join(root, "worktrees"));
+      return Number((await readFile(reportPath, "utf8")).trim());
+    };
 
-    await service.createWorktreeForRun(repoPath, "Project", "run-default", "main", join(root, "worktrees"));
-    const workers = Number((await readFile(reportPath, "utf8")).trim());
-    expect(workers).toBeGreaterThanOrEqual(1);
-    expect(workers).toBeLessThanOrEqual(4);
+    const defaultWorkers = await workersOfNewWorktree("run-default");
+    expect(defaultWorkers).toBeGreaterThanOrEqual(1);
+    expect(defaultWorkers).toBeLessThanOrEqual(4);
+
+    setConfig("--global", "checkout.workers", "8");
+    expect(await workersOfNewWorktree("run-global")).toBe(8);
 
     setConfig("checkout.workers", "7");
-    await service.createWorktreeForRun(repoPath, "Project", "run-configured", "main", join(root, "worktrees"));
-    expect((await readFile(reportPath, "utf8")).trim()).toBe("7");
+    expect(await workersOfNewWorktree("run-repository")).toBe(7);
   });
 
   it("removes the worktree and branch again when worktree creation fails", async () => {
