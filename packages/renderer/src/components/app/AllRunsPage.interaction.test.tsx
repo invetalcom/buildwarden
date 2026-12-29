@@ -195,7 +195,7 @@ describe("AllRunsPage hierarchy", () => {
   it("keeps only the visible part of a long history in the page, but selects all of it", async () => {
     // happy-dom has no layout: give the scrolling list and its rows a height.
     vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(580);
-    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(58);
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 800, 58));
     const runs = Array.from({ length: 300 }, (_, index) => runRecord({
       id: `run-${String(index)}`, prompt: `Task ${String(index)}`, updatedAt: new Date(Date.UTC(2026, 7, 9) - index * 60_000).toISOString(),
     }));
@@ -232,27 +232,28 @@ describe("AllRunsPage hierarchy", () => {
 
   it.each(["Flat", "Categories"])("keeps the scroll position and focus when the %s list grows past the size kept whole", async (view) => {
     vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(580);
-    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(64);
+    // Labels on a second line make a row taller than the list assumes for rows it has not measured.
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 800, 87.5));
     localStorage.setItem("buildwarden:run-history-view", view.toLowerCase());
     // The category header is a row of its own.
     const runs = Array.from({ length: view === "Flat" ? 60 : 59 }, (_, index) => runRecord({
       id: `run-${String(index)}`, prompt: `Task ${String(index)}`, updatedAt: new Date(Date.UTC(2026, 7, 9) - index * 60_000).toISOString(),
     }));
-    const subagent = { ...child, parentRunId: "run-55", rootRunId: "run-55" };
+    const subagent = { ...child, parentRunId: "run-40", rootRunId: "run-40" };
     container = document.createElement("div");
     document.body.append(container);
     root = createRoot(container);
     await act(async () => root?.render(<AllRunsPage projects={[{ ...projects[0]!, runs, orchestratedRuns: [subagent] }]} onSelectRun={vi.fn()} />));
     const scroller = container.querySelector(".app-scrollbar")!;
-    const toggle = container.querySelector<HTMLButtonElement>('[data-run-hierarchy-toggle="run-55"]')!;
+    const toggle = container.querySelector<HTMLButtonElement>('[data-run-hierarchy-toggle="run-40"]')!;
     await act(async () => {
-      scroller.scrollTop = 3_200;
+      scroller.scrollTop = 3_400;
       scroller.dispatchEvent(new Event("scroll"));
       toggle.focus();
     });
     const expectUnmoved = () => {
       expect(container!.querySelector(".app-scrollbar")).toBe(scroller);
-      expect(scroller.scrollTop).toBe(3_200);
+      expect(scroller.scrollTop).toBe(3_400);
       expect(document.activeElement).toBe(toggle);
     };
 

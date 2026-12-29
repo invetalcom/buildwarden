@@ -15,7 +15,7 @@ beforeAll(() => {
 beforeEach(() => {
   // happy-dom has no layout: give the scrolling list and its rows a height.
   vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(640);
-  vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(64);
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 800, 64));
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
