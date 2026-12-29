@@ -25,28 +25,15 @@ import { Suspense, useMemo } from "react";
 import type { RunComposerSubmission } from "../../lib/run-batch";
 import { cn } from "../../lib/cn";
 import { Spinner } from "../ui/motion";
-import { useOptionalBuildWardenClient } from "../../lib/buildwarden-client";
-import { lazyWithPreload, useIdlePreload } from "../../lib/lazy-with-preload";
 import { LazyPanelErrorBoundary } from "./lazy-panel-error-boundary";
 import { ProjectOverviewTab } from "./ProjectOverviewTab";
 import type { ProjectForgeTabProps } from "./ProjectForgeTab";
 import type { ProjectPageTab } from "./project-page-tabs";
+import {
+  ProjectForLaterTab, ProjectAiInsightsHistoryPage, ProjectLabTab, ProjectLoopsTab, ProjectBranchesPage,
+  ProjectForgeTab, ProjectSettingsPage, ProjectTasksTab, ProjectAutomationsPage,
+} from "./project-tab-components";
 import type { ProjectRunStats } from "./ProjectStatisticsCard";
-
-// Overview opens with the project; every other tab loads later: the desktop app does so while idle, the web version on first use.
-const ProjectForLaterTab = lazyWithPreload(() => import("./ProjectForLaterTab").then((m) => m.ProjectForLaterTab));
-const ProjectAiInsightsHistoryPage = lazyWithPreload(() => import("./ProjectAiInsightsHistoryPage").then((m) => m.ProjectAiInsightsHistoryPage));
-const ProjectLabTab = lazyWithPreload(() => import("./ProjectLabTab").then((m) => m.ProjectLabTab));
-const ProjectLoopsTab = lazyWithPreload(() => import("./ProjectLoopsTab").then((m) => m.ProjectLoopsTab));
-const ProjectBranchesPage = lazyWithPreload(() => import("./ProjectBranchesPage").then((m) => m.ProjectBranchesPage));
-const ProjectForgeTab = lazyWithPreload(() => import("./ProjectForgeTab").then((m) => m.ProjectForgeTab));
-const ProjectSettingsPage = lazyWithPreload(() => import("./ProjectSettingsPage").then((m) => m.ProjectSettingsPage));
-const ProjectTasksTab = lazyWithPreload(() => import("./ProjectTasksTab").then((m) => m.ProjectTasksTab));
-const ProjectAutomationsPage = lazyWithPreload(() => import("./ProjectAutomationsPage").then((m) => m.ProjectAutomationsPage));
-const PRELOADED_TABS = [
-  ProjectTasksTab, ProjectForgeTab, ProjectBranchesPage, ProjectSettingsPage, ProjectAutomationsPage, ProjectLoopsTab, ProjectLabTab,
-  ProjectForLaterTab, ProjectAiInsightsHistoryPage,
-];
 
 const ProjectTabFallback = () => (
   <div className="flex h-full min-h-24 items-center justify-center gap-2 text-xs text-[var(--ec-muted)]">
@@ -243,7 +230,6 @@ export const ProjectPage = ({
   onOpenChat = ignoreIssueNavigation,
   onOpenTaskBoard = ignoreIssueNavigation,
 }: ProjectPageProps) => {
-  useIdlePreload(PRELOADED_TABS, useOptionalBuildWardenClient()?.capabilities.platform === "electron");
   const defaultTaskModelId = useMemo(() => pickDefaultModelId(modelOptions, runModelId), [modelOptions, runModelId]);
   // Runs moved to For Later still belong to the issue they were started for.
   const issueRuns = useMemo(() => [...project.runs, ...project.forLaterRuns], [project.forLaterRuns, project.runs]);

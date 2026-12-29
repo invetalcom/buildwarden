@@ -148,6 +148,7 @@ import { RecentRunDetailCache } from "./components/app/recent-run-details";
 import { pickRandomLandingJoke } from "./components/app/landing-page-jokes";
 const ProjectPage = lazyWithPreload(() => import("./components/app/ProjectPage").then((m) => m.ProjectPage));
 import { type ProjectPageTab } from "./components/app/project-page-tabs";
+import { PRELOADED_PROJECT_TABS } from "./components/app/project-tab-components";
 import {
   DEFAULT_RUN_BROWSER_SESSION,
   EMPTY_APP_LOG_DIRECTORY_SIZE,
@@ -237,7 +238,7 @@ const WelcomeDialog = lazyWithPreload(() => import("./components/app/WelcomeDial
 /** Opened from the desktop's own disk, so loading them early costs no traffic; most used first. */
 const PRELOADED_PAGES = [
   RunDetailPage, RunDetailHeader, RunPaneDropPreviewOverlay, ChatDetailPage, ProjectPage, CommandPalette, RunActionDialogs, AllRunsPage, ChatPage, SettingsPage,
-  BookmarksPage, BookmarkDetailPage, ChatBookmarkDetailPage, UsagePage, LimitsPage,
+  ...PRELOADED_PROJECT_TABS, BookmarksPage, BookmarkDetailPage, ChatBookmarkDetailPage, UsagePage, LimitsPage,
 ];
 import { Button } from "./components/ui/button";
 import { Card } from "./components/ui/card";
