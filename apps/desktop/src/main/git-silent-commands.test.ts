@@ -1,6 +1,10 @@
+import childProcess from "node:child_process";
+import { EventEmitter } from "node:events";
 import { mkdtemp, rm } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { PassThrough } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { simpleGit, type SimpleGit } from "simple-git";
 import { withoutSilentCommandDelay } from "../../../../packages/git-service/src/silent-commands";
@@ -28,6 +32,29 @@ const fiftyMsTimers = async (git: SimpleGit, args: string[]): Promise<number> =>
   return count;
 };
 
+/** Runs a Git command as a process that has exited, but whose output arrives a little later. */
+const rawWithLateOutput = async (git: SimpleGit, late: { stdout?: string; stderr?: string; exitCode: number }): Promise<string> => {
+  const spawn = vi.spyOn(childProcess, "spawn").mockImplementation((() => {
+    const child = Object.assign(new EventEmitter(), { stdout: new PassThrough(), stderr: new PassThrough() });
+    setImmediate(() => {
+      child.emit("exit", late.exitCode);
+      // After simple-git's 50 ms limit for an exited process, within its extra wait for silent ones.
+      setTimeout(() => {
+        child.stdout.end(late.stdout);
+        child.stderr.end(late.stderr);
+      }, 75);
+    });
+    return child;
+  }) as unknown as typeof childProcess.spawn);
+  syncBuiltinESMExports();
+  try {
+    return await git.raw(["status"]);
+  } finally {
+    spawn.mockRestore();
+    syncBuiltinESMExports();
+  }
+};
+
 describe("withoutSilentCommandDelay", () => {
   const silent = ["config", "--local", "core.longpaths", "true"];
 
@@ -42,5 +69,11 @@ describe("withoutSilentCommandDelay", () => {
     await expect(git.raw(silent)).resolves.toBe("");
     await expect(git.raw(["config", "--local", "--get", "core.longpaths"])).resolves.toBe("true\n");
     await expect(git.raw(["rev-parse", "missing^{commit}"])).rejects.toThrow(/missing/);
+  });
+
+  it("still waits for output that arrives after Git has exited", async () => {
+    const git = withoutSilentCommandDelay(simpleGit(root));
+    await expect(rawWithLateOutput(git, { stderr: "late error", exitCode: 1 })).rejects.toThrow("late error");
+    await expect(rawWithLateOutput(git, { stdout: "late output", exitCode: 0 })).resolves.toBe("late output");
   });
 });
