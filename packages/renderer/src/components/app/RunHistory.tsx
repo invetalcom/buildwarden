@@ -11,14 +11,34 @@ import { RunHistoryRow } from "./RunHistoryRow";
 import type { RunHierarchyRow } from "./run-hierarchy";
 import { RunListSelectionToolbar } from "./RunListSelectionToolbar";
 import { EMPTY_RUN_ORGANIZATION } from "./sidebar-run-sections";
-import { buildRunHistoryCategories, runHistoryCategories } from "./run-history-categories";
+import { buildRunHistoryCategories, runHistoryCategories, type RunHistoryCategoryGroup } from "./run-history-categories";
+import { VirtualRunHistoryList, type RunHistoryItem } from "./VirtualRunHistoryList";
 
+/** Shorter lists stay whole in the page. */
+const VIRTUALIZE_THRESHOLD = 60;
 const HISTORY_VIEW_KEY = "buildwarden:run-history-view";
 type HistoryView = "flat" | "categories";
 const readHistoryView = (): HistoryView => {
   try { return localStorage.getItem(HISTORY_VIEW_KEY) === "categories" ? "categories" : "flat"; }
   catch { return "flat"; }
 };
+
+const buildHistoryItems = (view: HistoryView, treeRows: RunHierarchyRow[], groups: RunHistoryCategoryGroup[]): RunHistoryItem[] =>
+  view === "flat"
+    ? treeRows.map((row) => ({ kind: "run", key: row.run.id, row, gap: true }))
+    : groups.flatMap((group): RunHistoryItem[] => [
+      { kind: "category", key: `category:${group.id}`, group, gap: false },
+      ...group.rows.map((row, index): RunHistoryItem => ({ kind: "run", key: row.run.id, row, gap: index === group.rows.length - 1 })),
+    ]);
+
+const CategoryHeader = ({ group }: Readonly<{ group: RunHistoryCategoryGroup }>) => (
+  <div className="flex min-w-0 items-center gap-2 px-3 pt-3 pb-1.5 text-xs text-[var(--ec-muted)]">
+    <span aria-hidden className="size-2 shrink-0 rounded-full" style={{ backgroundColor: group.color }} />
+    <h4 className="min-w-0 truncate font-medium text-[var(--ec-text)]" title={group.name}>{group.name}</h4>
+    <span className="tabular-nums" title={`${group.count} primary ${group.count === 1 ? "run" : "runs"}`}>{group.count}</span>
+    <span aria-hidden className="h-px flex-1 bg-[var(--ec-border)]" />
+  </div>
+);
 
 const EmptyRunList = ({ hasRunSearch, hasRuns, readOnly, title, description }: Readonly<{ hasRunSearch: boolean; hasRuns: boolean; readOnly: boolean; title?: string; description?: string }>) => (
   <Empty>
@@ -70,6 +90,7 @@ export const RunHistory = ({ runs, orchestratedRuns, knownPrimaryRuns = runs, or
     expandedRunIds: expandedRunIds ?? new Set(treeRows.filter((row) => row.expanded).map((row) => row.run.id)),
     searchRows: hasRunSearch ? treeRows : undefined,
   }) : [], [view, runs, orchestratedRuns, knownPrimaryRuns, organization, expandedRunIds, hasRunSearch, treeRows]);
+  const historyItems = useMemo(() => buildHistoryItems(view, treeRows, categoryGroups), [view, treeRows, categoryGroups]);
   // A category chip on every row only says "Uncategorized" until some listed run has a category.
   const showCategoryChips = useMemo(() => view === "flat" && treeRows.some((row) => {
     const sectionId = metadataByRunId.get(row.run.id)?.sectionId;
@@ -192,16 +213,13 @@ export const RunHistory = ({ runs, orchestratedRuns, knownPrimaryRuns = runs, or
         </div>
       </CardHeader>
       <CardContent className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-b-xl p-0">
-        {treeRows.length === 0 ? <EmptyRunList hasRunSearch={hasRunSearch} hasRuns={totalRunCount > 0} readOnly={readOnly} title={emptyTitle} description={emptyDescription} /> : (
+        {treeRows.length === 0 ? <EmptyRunList hasRunSearch={hasRunSearch} hasRuns={totalRunCount > 0} readOnly={readOnly} title={emptyTitle} description={emptyDescription} /> : historyItems.length > VIRTUALIZE_THRESHOLD ? (
+          <VirtualRunHistoryList items={historyItems} renderRow={renderRow} renderCategory={(group) => <CategoryHeader group={group} />} />
+        ) : (
           <div className="app-scrollbar min-h-0 flex-1 space-y-0.5 overflow-y-auto p-1.5">
             {view === "flat" ? treeRows.map(renderRow) : categoryGroups.map((group) => (
               <section key={group.id} aria-label={`${group.name} runs`} data-run-history-category={group.id}>
-                <div className="flex min-w-0 items-center gap-2 px-3 pt-3 pb-1.5 text-xs text-[var(--ec-muted)]">
-                  <span aria-hidden className="size-2 shrink-0 rounded-full" style={{ backgroundColor: group.color }} />
-                  <h4 className="min-w-0 truncate font-medium text-[var(--ec-text)]" title={group.name}>{group.name}</h4>
-                  <span className="tabular-nums" title={`${group.count} primary ${group.count === 1 ? "run" : "runs"}`}>{group.count}</span>
-                  <span aria-hidden className="h-px flex-1 bg-[var(--ec-border)]" />
-                </div>
+                <CategoryHeader group={group} />
                 {group.rows.map(renderRow)}
               </section>
             ))}
