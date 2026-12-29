@@ -17,6 +17,7 @@ import {
   type WorktreeInfo,
 } from "@buildwarden/shared";
 import { parseGitRemoteToWebBase, type ParsedGitRemote } from "./remote-parse.js";
+import { withoutSilentCommandDelay } from "./silent-commands.js";
 
 const sanitizeSegment = (value: string) =>
   value
@@ -59,7 +60,7 @@ const LOCAL_GIT_INACTIVITY_TIMEOUT_MS = 2 * 60_000;
 const LONG_LOCAL_GIT_INACTIVITY_TIMEOUT_MS = 10 * 60_000;
 
 const createLocalGit = (baseDir: string, inactivityTimeoutMs = LOCAL_GIT_INACTIVITY_TIMEOUT_MS): SimpleGit =>
-  simpleGit({ baseDir, config: LONG_PATH_GIT_CONFIG, timeout: { block: inactivityTimeoutMs } });
+  withoutSilentCommandDelay(simpleGit({ baseDir, config: LONG_PATH_GIT_CONFIG, timeout: { block: inactivityTimeoutMs } }));
 
 const toLocalGitTimeoutError = (error: unknown, args: readonly string[]): unknown =>
   error instanceof GitPluginError && error.plugin === "timeout"
@@ -93,12 +94,12 @@ const buildGuardSafeEnvironment = (): Record<string, string> => {
 };
 
 const createNetworkGit = (repoPath: string, inactivityTimeoutMs = NETWORK_COMMAND_INACTIVITY_TIMEOUT_MS): SimpleGit =>
-  simpleGit({
+  withoutSilentCommandDelay(simpleGit({
     baseDir: repoPath,
     config: LONG_PATH_GIT_CONFIG,
     timeout: { block: inactivityTimeoutMs },
     allowEnvironment: ["GIT_TERMINAL_PROMPT"],
-  }).env({ ...buildGuardSafeEnvironment(), GIT_TERMINAL_PROMPT: "0" });
+  })).env({ ...buildGuardSafeEnvironment(), GIT_TERMINAL_PROMPT: "0" });
 
 /**
  * For commands that only read the workspace. `git status` and porcelain `git diff` otherwise take
@@ -106,13 +107,13 @@ const createNetworkGit = (repoPath: string, inactivityTimeoutMs = NETWORK_COMMAN
  * own `git commit` in the same worktree fail with "index.lock exists".
  */
 const createReadOnlyGit = (baseDir: string, inactivityTimeoutMs = LOCAL_GIT_INACTIVITY_TIMEOUT_MS, maxConcurrentProcesses?: number): SimpleGit =>
-  simpleGit({
+  withoutSilentCommandDelay(simpleGit({
     baseDir,
     config: LONG_PATH_GIT_CONFIG,
     timeout: { block: inactivityTimeoutMs },
     allowEnvironment: ["GIT_OPTIONAL_LOCKS"],
     ...(maxConcurrentProcesses ? { maxConcurrentProcesses } : {}),
-  }).env({ ...buildGuardSafeEnvironment(), GIT_OPTIONAL_LOCKS: "0" });
+  })).env({ ...buildGuardSafeEnvironment(), GIT_OPTIONAL_LOCKS: "0" });
 
 const runNetworkGit = async (repoPath: string, args: string[], inactivityTimeoutMs = NETWORK_COMMAND_INACTIVITY_TIMEOUT_MS): Promise<string> => {
   try {

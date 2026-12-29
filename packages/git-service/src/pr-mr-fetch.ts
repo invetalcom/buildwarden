@@ -1,5 +1,6 @@
 import { simpleGit, type SimpleGit } from "simple-git";
 import { parseGitRemoteToWebBase } from "./remote-parse.js";
+import { withoutSilentCommandDelay } from "./silent-commands.js";
 
 export interface ParsedPrMrLink {
   provider: "github" | "gitlab";
@@ -167,10 +168,10 @@ export async function computePrMrDiffViaFetch(
     throw new Error("Could not parse a GitHub pull request or GitLab merge request URL.");
   }
 
-  const git = simpleGit({
+  const git = withoutSilentCommandDelay(simpleGit({
     baseDir: repoPath,
     timeout: { block: options.timeoutMs ?? PR_MR_GIT_TIMEOUT_MS },
-  });
+  }));
   await validatePrMrOrigin(git, parsed);
   const headRef = `refs/buildwarden/pr-mr-${parsed.provider}-${parsed.number}`;
   let baseRef = "";
