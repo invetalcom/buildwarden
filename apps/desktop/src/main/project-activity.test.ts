@@ -199,6 +199,20 @@ describe("project activity analysis", () => {
     expect(exactThursday.activity.momentum?.[0]).toMatchObject({ days: 1, current: { commits: 1 } });
   });
 
+  it("reports the same file ages and ownership as the full report when nothing is filtered", () => {
+    const commits = parseProjectActivityLog(sampleLog);
+    const options = {
+      now: new Date("2028-01-01T00:00:00Z"),
+      currentFiles: ["README.md", "apps/desktop/src/main/index.ts", "apps/desktop/src/main/app.ts", "packages/renderer/src/App.tsx"],
+    };
+    const report = buildProjectActivityInsight(commits, options);
+    const { activity } = queryProjectActivity(commits, { projectId: "project-1", groupBy: "month" }, options);
+
+    expect(report.fileAge?.staleModules.length).toBeGreaterThan(0);
+    expect(activity.fileAge).toEqual(report.fileAge);
+    expect(activity.moduleOwnership).toEqual(report.moduleOwnership);
+  });
+
   it("sweeps scoped commits across release boundaries in chronological order", () => {
     const commits = parseProjectActivityLog(sampleLog).map((commit) => commit.sha === "c3" ? {
       ...commit,
