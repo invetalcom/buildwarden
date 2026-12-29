@@ -25,10 +25,10 @@ const readHistoryView = (): HistoryView => {
 
 const buildHistoryItems = (view: HistoryView, treeRows: RunHierarchyRow[], groups: RunHistoryCategoryGroup[]): RunHistoryItem[] =>
   view === "flat"
-    ? treeRows.map((row) => ({ kind: "run", key: row.run.id, row, gap: true }))
+    ? treeRows.map((row) => ({ kind: "run", key: row.run.id, row, group: null, gap: true }))
     : groups.flatMap((group): RunHistoryItem[] => [
       { kind: "category", key: `category:${group.id}`, group, gap: false },
-      ...group.rows.map((row, index): RunHistoryItem => ({ kind: "run", key: row.run.id, row, gap: index === group.rows.length - 1 })),
+      ...group.rows.map((row, index): RunHistoryItem => ({ kind: "run", key: row.run.id, row, group, gap: index === group.rows.length - 1 })),
     ]);
 
 const CategoryHeader = ({ group }: Readonly<{ group: RunHistoryCategoryGroup }>) => (
