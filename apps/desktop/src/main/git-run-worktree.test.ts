@@ -256,6 +256,31 @@ describe("GitService run worktree lifecycle", () => {
     expect(await readFile(join(repoPath, "node_modules", "shared.txt"), "utf8")).toBe("keep\n");
   });
 
+  it("checks out in parallel unless the user chose a worker count", async () => {
+    const { repoPath, root } = await createRepository();
+    const setConfig = (key: string, value: string) => execFileSync("git", ["config", key, value], { cwd: repoPath, stdio: "pipe" });
+    const reportPath = join(root, "workers.txt");
+    const hooksPath = join(root, "hooks");
+    await mkdir(hooksPath);
+    // The hook inherits the settings of the Git command that runs it.
+    await writeFile(
+      join(hooksPath, "post-checkout"),
+      `#!/bin/sh\ngit config --get checkout.workers > "${reportPath.replaceAll("\\", "/")}"\n`,
+      { mode: 0o755 },
+    );
+    setConfig("core.hooksPath", hooksPath.replaceAll("\\", "/"));
+    const service = new GitService();
+
+    await service.createWorktreeForRun(repoPath, "Project", "run-default", "main", join(root, "worktrees"));
+    const workers = Number((await readFile(reportPath, "utf8")).trim());
+    expect(workers).toBeGreaterThanOrEqual(1);
+    expect(workers).toBeLessThanOrEqual(4);
+
+    setConfig("checkout.workers", "7");
+    await service.createWorktreeForRun(repoPath, "Project", "run-configured", "main", join(root, "worktrees"));
+    expect((await readFile(reportPath, "utf8")).trim()).toBe("7");
+  });
+
   it("removes the worktree and branch again when worktree creation fails", async () => {
     const { root, repoPath } = await createRepository();
     const hookPath = join(repoPath, ".git", "hooks", "post-checkout");

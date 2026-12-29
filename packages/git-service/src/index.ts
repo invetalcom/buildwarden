@@ -1,7 +1,7 @@
 import { existsSync, lstatSync, mkdirSync, realpathSync } from "node:fs";
 import { access, copyFile, lstat, mkdtemp, readdir, readFile, readlink, rm, rmdir, stat, symlink, unlink, utimes, writeFile } from "node:fs/promises";
 import { execFile } from "node:child_process";
-import { tmpdir } from "node:os";
+import { availableParallelism, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { GitPluginError, simpleGit, type SimpleGit, type StatusResult } from "simple-git";
 import { promisify } from "node:util";
@@ -61,6 +61,23 @@ const LONG_LOCAL_GIT_INACTIVITY_TIMEOUT_MS = 10 * 60_000;
 
 const createLocalGit = (baseDir: string, inactivityTimeoutMs = LOCAL_GIT_INACTIVITY_TIMEOUT_MS): SimpleGit =>
   withoutSilentCommandDelay(simpleGit({ baseDir, config: LONG_PATH_GIT_CONFIG, timeout: { block: inactivityTimeoutMs } }));
+
+const CHECKOUT_WORKERS_CONFIG_KEY = "checkout.workers";
+/** More workers gain little: writing files is soon limited by the disk and virus scanner. */
+const MAX_CHECKOUT_WORKERS = 4;
+
+/** For filling a new worktree: Git writes the files in parallel, unless the user chose a worker count. */
+const createCheckoutGit = async (repoPath: string): Promise<SimpleGit> => {
+  const configured = (await createLocalGit(repoPath).raw(["config", "--get", CHECKOUT_WORKERS_CONFIG_KEY]).catch(() => "")).trim();
+  if (configured) return createLocalGit(repoPath, LONG_LOCAL_GIT_INACTIVITY_TIMEOUT_MS);
+  const workers = Math.min(MAX_CHECKOUT_WORKERS, availableParallelism());
+  return withoutSilentCommandDelay(simpleGit({
+    baseDir: repoPath,
+    config: [...LONG_PATH_GIT_CONFIG, `${CHECKOUT_WORKERS_CONFIG_KEY}=${workers}`],
+    allowConfig: [CHECKOUT_WORKERS_CONFIG_KEY],
+    timeout: { block: LONG_LOCAL_GIT_INACTIVITY_TIMEOUT_MS },
+  }));
+};
 
 const toLocalGitTimeoutError = (error: unknown, args: readonly string[]): unknown =>
   error instanceof GitPluginError && error.plugin === "timeout"
@@ -1781,10 +1798,10 @@ export class GitService {
       return { branchName, worktreePath };
     }
 
-    const branchExisted = await this.hasLocalBranch(repoPath, branchName);
+    const [branchExisted, checkoutGit] = await Promise.all([this.hasLocalBranch(repoPath, branchName), createCheckoutGit(repoPath)]);
     try {
       // `--no-track`: a run branch started from origin/<base> must not adopt the base as its upstream.
-      await runGitRaw(git, ["worktree", "add", "--no-track", "-b", branchName, "--", worktreePath, startRef]);
+      await runGitRaw(checkoutGit, ["worktree", "add", "--no-track", "-b", branchName, "--", worktreePath, startRef]);
       if (shareDependencies) await ensureWorktreeDependencyLinks(repoPath, worktreePath);
     } catch (error) {
       // A failed checkout can leave a registered worktree and a new branch behind; nothing owns them yet.
