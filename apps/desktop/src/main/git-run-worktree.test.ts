@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { simpleGit } from "simple-git";
 import { GitService, isSameWorktreePath } from "@buildwarden/git-service";
 
@@ -26,6 +26,7 @@ const createRepository = async (): Promise<{ root: string; repoPath: string; git
 };
 
 afterEach(async () => {
+  vi.unstubAllEnvs();
   await Promise.all(temporaryDirectories.splice(0).map((path) => rm(path, { recursive: true, force: true })));
 });
 
@@ -254,6 +255,40 @@ describe("GitService run worktree lifecycle", () => {
     expect(existsSync(workspace.worktreePath)).toBe(false);
     expect(await service.hasLocalBranch(repoPath, workspace.branchName)).toBe(false);
     expect(await readFile(join(repoPath, "node_modules", "shared.txt"), "utf8")).toBe("keep\n");
+  });
+
+  it("checks out in parallel unless the user chose a worker count", async () => {
+    const { repoPath, root } = await createRepository();
+    // Git reads the user's settings from here, so the developer's own ones do not count.
+    const home = join(root, "home");
+    await mkdir(home);
+    vi.stubEnv("HOME", home);
+    vi.stubEnv("XDG_CONFIG_HOME", join(home, ".config"));
+    const setConfig = (...args: string[]) => execFileSync("git", ["config", ...args], { cwd: repoPath, stdio: "pipe" });
+    const reportPath = join(root, "workers.txt");
+    const hooksPath = join(root, "hooks");
+    await mkdir(hooksPath);
+    // The hook inherits the settings of the Git command that runs it.
+    await writeFile(
+      join(hooksPath, "post-checkout"),
+      `#!/bin/sh\ngit config --get checkout.workers > "${reportPath.replaceAll("\\", "/")}"\n`,
+      { mode: 0o755 },
+    );
+    setConfig("core.hooksPath", hooksPath.replaceAll("\\", "/"));
+    const workersOfNewWorktree = async (runId: string) => {
+      await new GitService().createWorktreeForRun(repoPath, "Project", runId, "main", join(root, "worktrees"));
+      return Number((await readFile(reportPath, "utf8")).trim());
+    };
+
+    const defaultWorkers = await workersOfNewWorktree("run-default");
+    expect(defaultWorkers).toBeGreaterThanOrEqual(1);
+    expect(defaultWorkers).toBeLessThanOrEqual(4);
+
+    setConfig("--global", "checkout.workers", "8");
+    expect(await workersOfNewWorktree("run-global")).toBe(8);
+
+    setConfig("checkout.workers", "7");
+    expect(await workersOfNewWorktree("run-repository")).toBe(7);
   });
 
   it("removes the worktree and branch again when worktree creation fails", async () => {

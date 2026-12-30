@@ -21,7 +21,7 @@ import type {
   UnifiedProviderFamily,
   UpdateProjectTaskInput,
 } from "@buildwarden/shared";
-import { lazy, Suspense, useMemo } from "react";
+import { Suspense, useMemo } from "react";
 import type { RunComposerSubmission } from "../../lib/run-batch";
 import { cn } from "../../lib/cn";
 import { Spinner } from "../ui/motion";
@@ -29,18 +29,11 @@ import { LazyPanelErrorBoundary } from "./lazy-panel-error-boundary";
 import { ProjectOverviewTab } from "./ProjectOverviewTab";
 import type { ProjectForgeTabProps } from "./ProjectForgeTab";
 import type { ProjectPageTab } from "./project-page-tabs";
+import {
+  ProjectForLaterTab, ProjectAiInsightsHistoryPage, ProjectLabTab, ProjectLoopsTab, ProjectBranchesPage,
+  ProjectForgeTab, ProjectSettingsPage, ProjectTasksTab, ProjectAutomationsPage,
+} from "./project-tab-components";
 import type { ProjectRunStats } from "./ProjectStatisticsCard";
-
-// Overview opens with the project; every other tab loads the first time it is opened.
-const ProjectForLaterTab = lazy(() => import("./ProjectForLaterTab").then((m) => ({ default: m.ProjectForLaterTab })));
-const ProjectAiInsightsHistoryPage = lazy(() => import("./ProjectAiInsightsHistoryPage").then((m) => ({ default: m.ProjectAiInsightsHistoryPage })));
-const ProjectLabTab = lazy(() => import("./ProjectLabTab").then((m) => ({ default: m.ProjectLabTab })));
-const ProjectLoopsTab = lazy(() => import("./ProjectLoopsTab").then((m) => ({ default: m.ProjectLoopsTab })));
-const ProjectBranchesPage = lazy(() => import("./ProjectBranchesPage").then((m) => ({ default: m.ProjectBranchesPage })));
-const ProjectForgeTab = lazy(() => import("./ProjectForgeTab").then((m) => ({ default: m.ProjectForgeTab })));
-const ProjectSettingsPage = lazy(() => import("./ProjectSettingsPage").then((m) => ({ default: m.ProjectSettingsPage })));
-const ProjectTasksTab = lazy(() => import("./ProjectTasksTab").then((m) => ({ default: m.ProjectTasksTab })));
-const ProjectAutomationsPage = lazy(() => import("./ProjectAutomationsPage").then((m) => ({ default: m.ProjectAutomationsPage })));
 
 const ProjectTabFallback = () => (
   <div className="flex h-full min-h-24 items-center justify-center gap-2 text-xs text-[var(--ec-muted)]">

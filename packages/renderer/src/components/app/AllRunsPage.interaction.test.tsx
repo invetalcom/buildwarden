@@ -90,6 +90,7 @@ afterEach(async () => {
   root = null;
   container = null;
   localStorage.clear();
+  vi.restoreAllMocks();
 });
 
 describe("AllRunsPage hierarchy", () => {
@@ -189,6 +190,82 @@ describe("AllRunsPage hierarchy", () => {
 
     await act(async () => toggle.click());
     expect(container.querySelector('[data-run-hierarchy-run="child-run"]')).toBeNull();
+  });
+
+  it("keeps only the visible part of a long history in the page, but selects all of it", async () => {
+    // happy-dom has no layout: give the scrolling list and its rows a height.
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(580);
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 800, 58));
+    const runs = Array.from({ length: 300 }, (_, index) => runRecord({
+      id: `run-${String(index)}`, prompt: `Task ${String(index)}`, updatedAt: new Date(Date.UTC(2026, 7, 9) - index * 60_000).toISOString(),
+    }));
+    const organization = { sections: [{ id: "features", name: "Features", position: 0, color: "#55a8ff" }],
+      runs: runs.slice(0, 5).map((run) => ({ runId: run.id, sectionId: "features", tags: [] })) };
+    const onDeleteRuns = vi.fn<(runs: RunListItem[]) => Promise<boolean>>().mockResolvedValue(true);
+    container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+    await act(async () => root?.render(
+      <AllRunsPage projects={[{ ...projects[0]!, runs, orchestratedRuns: [] }]} runOrganization={organization} onSelectRun={vi.fn()} onDeleteRuns={onDeleteRuns} />,
+    ));
+    const click = async (label: string) => {
+      const button = [...container!.querySelectorAll("button")].find((entry) => entry.textContent?.trim() === label);
+      await act(async () => button?.click());
+    };
+    const renderedRows = () => container!.querySelectorAll("[data-run-hierarchy-run]").length;
+    expect(renderedRows()).toBeGreaterThanOrEqual(10);
+    expect(renderedRows()).toBeLessThan(40);
+    expect(container.textContent).toContain("Task 0");
+    expect(container.textContent).not.toContain("Task 299");
+
+    await click("Categories");
+    expect(container.querySelector('[data-run-history-category="features"]')?.textContent).toContain("5");
+    expect(container.querySelector('[data-run-history-category="uncategorized"]')?.textContent).toContain("295");
+    expect(renderedRows()).toBeLessThan(40);
+
+    await click("Select");
+    await click("Select all");
+    expect(container.textContent).toContain("300 selected");
+    await click("Delete");
+    expect(onDeleteRuns.mock.calls[0]?.[0]).toHaveLength(300);
+  });
+
+  it.each(["Flat", "Categories"])("keeps the scroll position and focus when the %s list grows past the size kept whole", async (view) => {
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(580);
+    // Labels on a second line make a row taller than the list assumes for rows it has not measured.
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 800, 87.5));
+    localStorage.setItem("buildwarden:run-history-view", view.toLowerCase());
+    // The category header is a row of its own.
+    const runs = Array.from({ length: view === "Flat" ? 60 : 59 }, (_, index) => runRecord({
+      id: `run-${String(index)}`, prompt: `Task ${String(index)}`, updatedAt: new Date(Date.UTC(2026, 7, 9) - index * 60_000).toISOString(),
+    }));
+    const subagent = { ...child, parentRunId: "run-40", rootRunId: "run-40" };
+    container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+    await act(async () => root?.render(<AllRunsPage projects={[{ ...projects[0]!, runs, orchestratedRuns: [subagent] }]} onSelectRun={vi.fn()} />));
+    const scroller = container.querySelector(".app-scrollbar")!;
+    const toggle = container.querySelector<HTMLButtonElement>('[data-run-hierarchy-toggle="run-40"]')!;
+    await act(async () => {
+      scroller.scrollTop = 3_400;
+      scroller.dispatchEvent(new Event("scroll"));
+      toggle.focus();
+    });
+    const expectUnmoved = () => {
+      expect(container!.querySelector(".app-scrollbar")).toBe(scroller);
+      expect(scroller.scrollTop).toBe(3_400);
+      expect(document.activeElement).toBe(toggle);
+    };
+
+    await act(async () => toggle.click());
+    expect(container.querySelector('[data-run-hierarchy-run="child-run"]')).not.toBeNull();
+    expect(container.querySelector('[data-run-hierarchy-run="run-0"]')).toBeNull();
+    expectUnmoved();
+
+    await act(async () => toggle.click());
+    expect(container.querySelector('[data-run-hierarchy-run="child-run"]')).toBeNull();
+    expect(container.querySelector('[data-run-hierarchy-run="run-0"]')).not.toBeNull();
+    expectUnmoved();
   });
 
   it("selects visible runs and sends one batch to the deletion flow", async () => {

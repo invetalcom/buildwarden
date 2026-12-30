@@ -15,7 +15,7 @@ import {
   type ProjectForgeIssuePreferences,
 } from "@buildwarden/shared";
 import type { ForgeIssueRunRequest } from "./components/app/project-issues-model";
-import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent as ReactDragEvent, type ReactNode } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent as ReactDragEvent, type ReactNode } from "react";
 import {
   APP_SETTING_KEYS,
   getDefaultDesignScheme,
@@ -119,8 +119,8 @@ import { registerAppDialogHost } from "./lib/app-dialogs";
 /** Composer follow-up input before slash commands are resolved. */
 type RunFollowUpRequestOptions = RunFollowUpOptions & { mode: RunListItem["mode"]; modelId: string };
 
-const AllRunsPage = lazy(() => import("./components/app/AllRunsPage").then((m) => ({ default: m.AllRunsPage })));
-const BookmarkDetailPage = lazy(() => import("./components/app/BookmarkDetailPage").then((m) => ({ default: m.BookmarkDetailPage })));
+const AllRunsPage = lazyWithPreload(() => import("./components/app/AllRunsPage").then((m) => m.AllRunsPage));
+const BookmarkDetailPage = lazyWithPreload(() => import("./components/app/BookmarkDetailPage").then((m) => m.BookmarkDetailPage));
 import { AppTitleBar, TitleBarButton } from "./components/app/AppTitleBar";
 import { promptTitle } from "./components/app/run-summary-format";
 import { AppStatusBar } from "./components/app/AppStatusBar";
@@ -132,22 +132,23 @@ import { AttentionInbox } from "./components/app/AttentionInbox";
 import { TitleBarLimits } from "./components/app/TitleBarLimits";
 import { subscriptionProviderConfigKey } from "@buildwarden/shared";
 import { useSubscriptionLimitsStartup } from "./lib/use-subscription-limits";
-const UsagePage = lazy(() => import("./components/app/UsagePage").then((m) => ({ default: m.UsagePage })));
-const LimitsPage = lazy(() => import("./components/app/LimitsPage").then((m) => ({ default: m.LimitsPage })));
-const BookmarksPage = lazy(() => import("./components/app/BookmarksPage").then((m) => ({ default: m.BookmarksPage })));
+const UsagePage = lazyWithPreload(() => import("./components/app/UsagePage").then((m) => m.UsagePage));
+const LimitsPage = lazyWithPreload(() => import("./components/app/LimitsPage").then((m) => m.LimitsPage));
+const BookmarksPage = lazyWithPreload(() => import("./components/app/BookmarksPage").then((m) => m.BookmarksPage));
 import { type BookmarkItem } from "./components/app/BookmarksPage";
-const ChatBookmarkDetailPage = lazy(() => import("./components/app/ChatBookmarkDetailPage").then((m) => ({ default: m.ChatBookmarkDetailPage })));
+const ChatBookmarkDetailPage = lazyWithPreload(() => import("./components/app/ChatBookmarkDetailPage").then((m) => m.ChatBookmarkDetailPage));
 // Heavy detail surfaces are code-split so the startup chunk stays small; they
 // load on first navigation and stay cached afterwards.
-const ChatDetailPage = lazy(() => import("./components/app/ChatDetailPage").then((m) => ({ default: m.ChatDetailPage })));
-const ChatPage = lazy(() => import("./components/app/ChatPage").then((m) => ({ default: m.ChatPage })));
+const ChatDetailPage = lazyWithPreload(() => import("./components/app/ChatDetailPage").then((m) => m.ChatDetailPage));
+const ChatPage = lazyWithPreload(() => import("./components/app/ChatPage").then((m) => m.ChatPage));
 import { type CommandPaletteItem } from "./components/app/CommandPalette";
-const CommandPalette = lazy(() => import("./components/app/CommandPalette").then((m) => ({ default: m.CommandPalette })));
+const CommandPalette = lazyWithPreload(() => import("./components/app/CommandPalette").then((m) => m.CommandPalette));
 import { LandingPage, type HomeTab } from "./components/app/LandingPage";
 import { RecentRunDetailCache } from "./components/app/recent-run-details";
 import { pickRandomLandingJoke } from "./components/app/landing-page-jokes";
-const ProjectPage = lazy(() => import("./components/app/ProjectPage").then((m) => ({ default: m.ProjectPage })));
+const ProjectPage = lazyWithPreload(() => import("./components/app/ProjectPage").then((m) => m.ProjectPage));
 import { type ProjectPageTab } from "./components/app/project-page-tabs";
+import { PRELOADED_PROJECT_TABS } from "./components/app/project-tab-components";
 import {
   DEFAULT_RUN_BROWSER_SESSION,
   EMPTY_APP_LOG_DIRECTORY_SIZE,
@@ -225,18 +226,24 @@ import { replaceEqualDeep } from "./lib/structural-sharing";
 import { useWelcomeFlow } from "./components/app/use-welcome-flow";
 import { buildProviderAccountConfig } from "./lib/provider-account-config";
 // Dialogs that are closed at launch load with their first use, outside the startup bundle.
-const RunActionDialogs = lazy(() => import("./components/app/RunActionDialogs").then((m) => ({ default: m.RunActionDialogs })));
+const RunActionDialogs = lazyWithPreload(() => import("./components/app/RunActionDialogs").then((m) => m.RunActionDialogs));
 import type { RunPanelToggleItem } from "./components/app/RunDetailHeader";
-const RunDetailHeader = lazy(() => import("./components/app/RunDetailHeader").then((m) => ({ default: m.RunDetailHeader })));
-const RunPaneDropPreviewOverlay = lazy(() => import("./components/app/RunDetailHeader").then((m) => ({ default: m.RunPaneDropPreviewOverlay })));
-const RunDetailPage = lazy(() => import("./components/app/RunDetailPage").then((m) => ({ default: m.RunDetailPage })));
-const SettingsPage = lazy(() => import("./components/app/SettingsPage").then((m) => ({ default: m.SettingsPage })));
+const RunDetailHeader = lazyWithPreload(() => import("./components/app/RunDetailHeader").then((m) => m.RunDetailHeader));
+const RunPaneDropPreviewOverlay = lazyWithPreload(() => import("./components/app/RunDetailHeader").then((m) => m.RunPaneDropPreviewOverlay));
+const RunDetailPage = lazyWithPreload(() => import("./components/app/RunDetailPage").then((m) => m.RunDetailPage));
+const SettingsPage = lazyWithPreload(() => import("./components/app/SettingsPage").then((m) => m.SettingsPage));
 import { Sidebar } from "./components/app/Sidebar";
 import { DEFAULT_SIDEBAR_WIDTH, clampSidebarWidth, parseSidebarWidthSetting } from "./components/app/sidebar-width";
-const WelcomeDialog = lazy(() => import("./components/app/WelcomeDialog").then((m) => ({ default: m.WelcomeDialog })));
+const WelcomeDialog = lazyWithPreload(() => import("./components/app/WelcomeDialog").then((m) => m.WelcomeDialog));
+/** Opened from the desktop's own disk, so loading them early costs no traffic; most used first. */
+const PRELOADED_PAGES = [
+  RunDetailPage, RunDetailHeader, RunPaneDropPreviewOverlay, ChatDetailPage, ProjectPage, CommandPalette, RunActionDialogs, AllRunsPage, ChatPage, SettingsPage,
+  ...PRELOADED_PROJECT_TABS, BookmarksPage, BookmarkDetailPage, ChatBookmarkDetailPage, UsagePage, LimitsPage,
+];
 import { Button } from "./components/ui/button";
 import { Card } from "./components/ui/card";
 import { cn } from "./lib/cn";
+import { lazyWithPreload, useIdlePreload } from "./lib/lazy-with-preload";
 import {
   emptyModelPresetsByGroup,
   getModelPresetsByGroupForProvider,
@@ -356,6 +363,7 @@ export const App = () => {
     const timer = window.setTimeout(() => setStartupSettled(true), 350);
     return () => window.clearTimeout(timer);
   }, [snapshotLoadedSuccessfully]);
+  useIdlePreload(PRELOADED_PAGES, startupSettled && buildwarden.capabilities.platform === "electron");
   const limitsAvailable = useSubscriptionLimitsStartup(buildwarden, subscriptionProviderConfigKey(activeProviders), startupSettled);
   const [runDetail, setRunDetail] = useState<RunDetail | null>(null);
   const [openRunPanes, setOpenRunPanes] = useState<OpenRunPanes>({});

@@ -1,4 +1,7 @@
-import { describe, expect, it } from "vitest";
+import type { spawn } from "node:child_process";
+import { EventEmitter } from "node:events";
+import { PassThrough } from "node:stream";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   parseLsofListeningPorts,
   parsePosixProcessTable,
@@ -7,7 +10,48 @@ import {
   parseWindowsProcessSnapshot,
   runProcessTableCommand,
   WINDOWS_SNAPSHOT_SCRIPT,
+  WindowsProcessTableReader,
 } from "./process-table";
+
+describe("WindowsProcessTableReader", () => {
+  const createReader = () => {
+    const hosts: { kill: ReturnType<typeof vi.fn> }[] = [];
+    const spawnHost = () => {
+      const stdin = new PassThrough();
+      const stdout = new PassThrough();
+      const kill = vi.fn();
+      stdin.on("data", () => stdout.write('{"p":[],"l":[]}<<BW-END>>'));
+      const host = Object.assign(new EventEmitter(), { stdin, stdout, stderr: new PassThrough(), exitCode: null, killed: false, kill });
+      hosts.push(host);
+      return host;
+    };
+    return { hosts, reader: new WindowsProcessTableReader({ spawnHost: spawnHost as unknown as typeof spawn }) };
+  };
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("closes PowerShell after a minute without a snapshot and starts it again on demand", async () => {
+    vi.useFakeTimers();
+    const { hosts, reader } = createReader();
+    await reader.snapshot({ ports: false });
+    await vi.advanceTimersByTimeAsync(59_000);
+    await reader.snapshot({ ports: true });
+    await vi.advanceTimersByTimeAsync(59_000);
+    expect(hosts).toHaveLength(1);
+    expect(hosts[0]?.kill).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(hosts[0]?.kill).toHaveBeenCalledOnce();
+
+    await expect(reader.snapshot({ ports: false })).resolves.toMatchObject({ processes: [] });
+    expect(hosts).toHaveLength(2);
+    reader.dispose();
+    expect(hosts[1]?.kill).toHaveBeenCalledOnce();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});
 
 describe("Windows process snapshots", () => {
   it("parses processes, converts CPU time from 100 ns units, and groups listening ports", () => {

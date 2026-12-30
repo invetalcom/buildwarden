@@ -39,11 +39,11 @@ import { FollowUpQueuePanel } from "./FollowUpQueuePanel";
 import { ChatProcessesBar } from "./ChatProcessesBar";
 import { useChatFollowUpQueue } from "../../lib/use-chat-follow-up-queue";
 
+import { findLatestUserStep } from "../../lib/latest-user-step";
 import { parseStepMetadataJson as safeParseMetadata } from "../../lib/parse-step-metadata";
 
 const getLatestUserMessageOptions = (steps: ChatDetail["steps"]) => {
-  const latestUserStep = [...steps].reverse().find((step) => safeParseMetadata(step.metadataJson).source === "user");
-  const metadata = latestUserStep ? safeParseMetadata(latestUserStep.metadataJson) : {};
+  const metadata = safeParseMetadata(findLatestUserStep(steps)?.metadataJson);
   const executionOptions = metadata.executionOptions && typeof metadata.executionOptions === "object" && !Array.isArray(metadata.executionOptions)
     ? metadata.executionOptions as ProviderExecutionOptions
     : undefined;

@@ -1069,6 +1069,35 @@ const commitsForScopedOwnership = (
   });
 };
 
+/** The same `fileAge` as in the full report, without building the rest of it. */
+const fileAgeForCommits = (
+  commits: ProjectActivityCommit[],
+  currentFiles: string[] | undefined,
+  now: Date,
+): NonNullable<ProjectActivityInsightData["fileAge"]> => {
+  const modules = new Map<string, ModuleAccumulator>();
+  const files = new Map<string, FileAccumulator>();
+  for (const commit of commits) {
+    const contributorKey = contributorKeyForCommit(commit);
+    updateModules(modules, commit, contributorKey);
+    updateFiles(files, commit, contributorKey);
+  }
+  return buildFileAge(files, modules, currentFiles, now);
+};
+
+/** The same `moduleOwnership` as in the full report, without building the rest of it. */
+const moduleOwnershipForCommits = (commits: ProjectActivityCommit[]): NonNullable<ProjectActivityInsightData["moduleOwnership"]> => {
+  const contributors = new Map<string, ContributorAccumulator>();
+  const modules = new Map<string, ModuleAccumulator>();
+  for (const commit of commits) {
+    const contributorKey = contributorKeyForCommit(commit);
+    // Ownership only takes the name and address from here, which come from the first commit.
+    if (!contributors.has(contributorKey)) contributors.set(contributorKey, createContributor(commit));
+    updateModules(modules, commit, contributorKey);
+  }
+  return buildModuleOwnership(modules, contributors);
+};
+
 export const queryProjectActivity = (
   commits: ProjectActivityCommit[],
   input: ProjectActivityQueryInput,
@@ -1086,11 +1115,8 @@ export const queryProjectActivity = (
       : options.totalReleaseCount ?? scopedReleases.length,
   });
   activity.momentum = buildQueryMomentum(commits, input, now);
-  activity.fileAge = buildProjectActivityInsight(commitsForSelectedFiles(commits, filteredCommits), {
-    now,
-    currentFiles: options.currentFiles,
-  }).fileAge;
-  activity.moduleOwnership = buildProjectActivityInsight(commitsForScopedOwnership(commits, filteredCommits, input), { now }).moduleOwnership;
+  activity.fileAge = fileAgeForCommits(commitsForSelectedFiles(commits, filteredCommits), options.currentFiles, now);
+  activity.moduleOwnership = moduleOwnershipForCommits(commitsForScopedOwnership(commits, filteredCommits, input));
   const weekdayCounts = Array.from({ length: 7 }, () => 0);
   for (const commit of filteredCommits) {
     const weekday = weekdayFromDateKey(dateKeyFromIso(commit.date));

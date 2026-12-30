@@ -119,19 +119,23 @@ export const parseWindowsProcessSnapshot = (json: string, takenAtMs: number, wit
 };
 
 const REQUEST_TIMEOUT_MS = 20_000;
+/** Polling is a few seconds apart, so this long a pause means nothing is left to watch. */
+const IDLE_CLOSE_MS = 60_000;
 
-class WindowsProcessTableReader implements ProcessTableReader {
+export class WindowsProcessTableReader implements ProcessTableReader {
   readonly supported = true;
   private host: ChildProcessWithoutNullStreams | null = null;
   private buffer = "";
   private pending: { resolve: (text: string) => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> } | null = null;
   private queue: Promise<unknown> = Promise.resolve();
+  private idleTimer: ReturnType<typeof setTimeout> | null = null;
 
-  constructor(private readonly options: { powershellPath?: string } = {}) {}
+  constructor(private readonly options: { powershellPath?: string; spawnHost?: typeof spawn } = {}) {}
 
   snapshot(options: { ports: boolean }): Promise<ProcessTableSnapshot> {
     const next = this.queue.then(async () => {
-      const text = await this.request(options.ports ? "ports" : "procs");
+      this.cancelIdleClose();
+      const text = await this.request(options.ports ? "ports" : "procs").finally(() => this.armIdleClose());
       return parseWindowsProcessSnapshot(text, Date.now(), options.ports);
     });
     this.queue = next.catch(() => undefined);
@@ -139,7 +143,28 @@ class WindowsProcessTableReader implements ProcessTableReader {
   }
 
   dispose(): void {
+    this.cancelIdleClose();
     this.failPending(new Error("The process inspector stopped."));
+    this.closeHost();
+  }
+
+  private cancelIdleClose(): void {
+    if (this.idleTimer) clearTimeout(this.idleTimer);
+    this.idleTimer = null;
+  }
+
+  /** PowerShell holds tens of megabytes; the next snapshot starts it again. */
+  private armIdleClose(): void {
+    this.cancelIdleClose();
+    if (!this.host) return;
+    this.idleTimer = setTimeout(() => {
+      this.idleTimer = null;
+      this.closeHost();
+    }, IDLE_CLOSE_MS);
+    this.idleTimer.unref?.();
+  }
+
+  private closeHost(): void {
     const host = this.host;
     this.host = null;
     if (host && host.exitCode === null) {
@@ -153,7 +178,7 @@ class WindowsProcessTableReader implements ProcessTableReader {
     const encoded = Buffer.from(WINDOWS_SNAPSHOT_SCRIPT, "utf16le").toString("base64");
     const powershell = this.options.powershellPath
       ?? `${process.env.SystemRoot ?? "C:\\Windows"}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`;
-    const host = spawn(powershell, ["-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", encoded], {
+    const host = (this.options.spawnHost ?? spawn)(powershell, ["-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", encoded], {
       windowsHide: true,
       stdio: ["pipe", "pipe", "pipe"],
     });

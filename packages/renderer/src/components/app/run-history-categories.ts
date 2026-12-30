@@ -13,6 +13,8 @@ export const runHistoryCategories = (organization: RunOrganizationSnapshot) => [
   },
 ];
 
+export type RunHistoryCategoryGroup = ReturnType<typeof buildRunHistoryCategories>[number];
+
 /** Scope each category independently, just like the sidebar. A child assigned to
  * another category becomes a root there without being duplicated under its parent. */
 export const buildRunHistoryCategories = ({ runs, orchestratedRuns, knownPrimaryRuns = runs, organization, expandedRunIds, searchRows }: {

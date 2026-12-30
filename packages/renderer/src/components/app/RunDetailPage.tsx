@@ -106,6 +106,7 @@ import { RunPrWatchControl } from "./RunPrWatchControl";
 import { writeClipboardText } from "../../lib/clipboard";
 import { LazyPanelErrorBoundary } from "./lazy-panel-error-boundary";
 import type { FilePanelView } from "./RunFilePanel";
+import { findLatestUserStep, findNewestUserStepForCommand } from "../../lib/latest-user-step";
 import { parseStepMetadataJson as safeParseMetadata } from "../../lib/parse-step-metadata";
 
 const CouncilPanel = lazy(() => import("./CouncilPanel").then((module) => ({ default: module.CouncilPanel })));
@@ -163,8 +164,7 @@ type RunDetailModelOption = {
 };
 
 const getLatestUserCommandOptions = (steps: RunDetail["steps"]) => {
-  const latestUserStep = [...steps].reverse().find((step) => safeParseMetadata(step.metadataJson).source === "user");
-  const metadata = latestUserStep ? safeParseMetadata(latestUserStep.metadataJson) : {};
+  const metadata = safeParseMetadata(findLatestUserStep(steps)?.metadataJson);
   const executionOptions = metadata.executionOptions && typeof metadata.executionOptions === "object" && !Array.isArray(metadata.executionOptions)
     ? metadata.executionOptions as ProviderExecutionOptions
     : undefined;
@@ -431,13 +431,7 @@ export const RunDetailPage = ({
     if (!restorePoint) {
       return null;
     }
-    const matchingUserSteps = [...orderedSteps]
-      .filter((step) => {
-        const metadata = safeParseMetadata(step.metadataJson);
-        return metadata.source === "user" && metadata.commandType === restorePoint.commandType;
-      })
-      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-    return matchingUserSteps[0]?.id ?? null;
+    return findNewestUserStepForCommand(orderedSteps, restorePoint.commandType)?.id ?? null;
   }, [orderedSteps, runDetail.latestPromptRestorePoint, runDetail.promptRestorePoints]);
 
   useEffect(() => {
