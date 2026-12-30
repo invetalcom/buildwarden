@@ -1,7 +1,7 @@
 {
   "name": "@buildwarden/desktop",
-  "version": "0.7.4",
-  "releaseDate": "2026-12-09",
+  "version": "0.7.5",
+  "releaseDate": "2026-12-30",
   "private": true,
   "type": "module",
   "main": "out/main/bootstrap.js",
@@ -132,7 +132,11 @@
     "win": {
       "icon": "build/icon.ico",
       "signExecutable": true,
-      "signExts": [".node", "winpty.dll", "conpty.dll"],
+      "signExts": [
+        ".node",
+        "winpty.dll",
+        "conpty.dll"
+      ],
       "files": [
         "!**/node_modules/node-pty/prebuilds/darwin-*/**",
         "!**/node_modules/node-pty/prebuilds/win32-!(${arch})/**"
