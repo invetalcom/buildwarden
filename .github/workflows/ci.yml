@@ -17,7 +17,7 @@ env:
 jobs:
   validate:
     name: Typecheck, lint, test, and build
-    runs-on: blacksmith-4vcpu-ubuntu-2604
+    runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6
