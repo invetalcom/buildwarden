@@ -23,23 +23,23 @@ jobs:
       matrix:
         include:
           - name: Windows installer
-            os: windows-latest
+            os: blacksmith-4vcpu-windows-2025
             command: pnpm build:win
             artifact: buildwarden-windows-installer
           - name: Windows portable
-            os: windows-latest
+            os: blacksmith-4vcpu-windows-2025
             command: pnpm build:win:portable
             artifact: buildwarden-windows-portable
           - name: Linux package
-            os: ubuntu-latest
+            os: blacksmith-4vcpu-ubuntu-2604
             command: pnpm build:linux
             artifact: buildwarden-linux
           - name: Linux AppImage
-            os: ubuntu-latest
+            os: blacksmith-4vcpu-ubuntu-2604
             command: pnpm build:linux:appimage
             artifact: buildwarden-linux-appimage
           - name: macOS package
-            os: macos-latest
+            os: blacksmith-6vcpu-macos-26
             command: pnpm build:mac
             artifact: buildwarden-macos
     steps:
